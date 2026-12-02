@@ -881,7 +881,7 @@ export class AppState {
         order: this.preset.services.length + 1
       },
       dlplus: {
-        enabled: true,
+        enabled: typeof svc.dlplus?.enabled === 'boolean' ? svc.dlplus.enabled : true,   // DL+ choice of the dialog
         offsetMode: 'bytes',
         maxLen: 128
       }

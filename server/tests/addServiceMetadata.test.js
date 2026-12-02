@@ -69,6 +69,14 @@ describe('addService — metadata and watchdog of the dialog', () => {
     assert.equal(saved.watchdog.silenceThresholdSec, 25);
   });
 
+  it('keeps the DL+ choice sent at creation (default: on)', () => {
+    const off = state.addService({ identity: { pi: '0xF1A3', ps8: 'NODLP' }, dlplus: { enabled: false } });
+    assert.equal(off.dlplus.enabled, false);
+    assert.equal(state.preset.services.find((s) => s.id === off.id).dlplus.enabled, false);
+    const dflt = state.addService({ identity: { pi: '0xF1A4', ps8: 'DLP' } });
+    assert.equal(dflt.dlplus.enabled, true);
+  });
+
   it('keeps the previous defaults when nothing is sent', () => {
     const svc = state.addService({ identity: { pi: '0xF1A2', ps8: 'EMPTY' } });
     assert.deepEqual(svc.watchdog, {
