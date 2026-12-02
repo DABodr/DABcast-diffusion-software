@@ -1,5 +1,7 @@
-// DAB+ allowed bitrates (ETSI EN 300 401)
+// DAB+ allowed bitrates (ETSI EN 300 401). 8 / 16 / 24: EEP-A only (EEP-B needs a multiple of 32);
+// odr-audioenc drops the PAD (DLS, slides) at 8 kbps, and at 16 kbps unless HE-AAC v2 or mono (issue #88)
 export const ALLOWED_BITRATES_KBPS = [
+  8, 16, 24,
   32, 40, 48, 56, 64, 72, 80, 88, 96,
   104, 112, 120, 128, 136, 144, 152, 160,
   192, 224, 256, 320, 384

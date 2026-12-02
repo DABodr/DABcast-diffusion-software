@@ -34,9 +34,27 @@ describe('validateService', () => {
     assert.ok(errors.some((e) => e.includes('PS8')));
   });
 
-  it('rejects invalid bitrate (e.g. 8)', () => {
-    const { errors } = validateService({ ...validSvc, dab: { bitrateKbps: 8 } }, ALLOWED_BITRATES_KBPS);
+  it('rejects invalid bitrate (e.g. 12)', () => {
+    const { errors } = validateService({ ...validSvc, dab: { bitrateKbps: 12 } }, ALLOWED_BITRATES_KBPS);
     assert.ok(errors.some((e) => e.includes('Bitrate')));
+  });
+
+  it('accepts the low bitrates 8, 16 and 24 in EEP-A (issue #88)', () => {
+    for (const bitrateKbps of [8, 16, 24]) {
+      const { errors } = validateService({ ...validSvc, dab: { bitrateKbps, eepMode: 'A' } }, ALLOWED_BITRATES_KBPS);
+      assert.deepEqual(errors.filter((e) => /bitrate|EEP/i.test(e)), [], `${bitrateKbps} kbps`);
+    }
+  });
+
+  it('refuses EEP-B below / outside multiples of 32 kbps, accepts it at 32 and 64', () => {
+    for (const bitrateKbps of [8, 16, 24, 40]) {
+      const { errors } = validateService({ ...validSvc, dab: { bitrateKbps, eepMode: 'B' } }, ALLOWED_BITRATES_KBPS);
+      assert.ok(errors.some((e) => e.includes('EEP-B')), `${bitrateKbps} kbps EEP-B`);
+    }
+    for (const bitrateKbps of [32, 64]) {
+      const { errors } = validateService({ ...validSvc, dab: { bitrateKbps, eepMode: 'B' } }, ALLOWED_BITRATES_KBPS);
+      assert.ok(!errors.some((e) => e.includes('EEP-B')), `${bitrateKbps} kbps EEP-B`);
+    }
   });
 
   it('accepts new high bitrate 384', () => {

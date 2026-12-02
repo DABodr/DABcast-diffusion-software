@@ -46,6 +46,9 @@ export function validateService(service, allowedBitrates) {
 
   if (!allowedBitrates.includes(Number(service.dab?.bitrateKbps))) {
     errors.push('Bitrate not allowed.');
+  } else if ((service.dab?.eepMode || 'A') === 'B' && Number(service.dab.bitrateKbps) % 32 !== 0) {
+    // ETSI EN 300 401 defines EEP-B only for n × 32 kbps (odr-dabmux does not check it: wrong sub-channel size)
+    errors.push('EEP-B protection needs a bitrate multiple of 32 kbps.');
   }
 
   // HE-AAC v2 (PS) requires stereo

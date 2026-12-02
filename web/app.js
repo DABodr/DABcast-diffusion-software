@@ -218,6 +218,16 @@ function padAuPerSec(codec, bitrate, sampleRate) {
 function padSizeValid(pad) {
   return Number.isInteger(pad) && (pad === 0 || pad === 6 || (pad >= 8 && pad <= 196));
 }
+// Below 24 kbps odr-audioenc can drop the PAD (no DLS, no slides) when the AAC frame has no room left.
+// Measured: never sent at 8 kbps; at 16 kbps only with HE-AAC v2 or mono ('AAC-LC' passes no flag:
+// odr-audioenc then takes HE-AAC v2 in stereo) — issue #88
+function lowBitratePadWarning(bitrate, codec, channels) {
+  if (bitrate > 0 && bitrate <= 8) return '⚠ At 8 kbps the PAD is not sent: no DLS and no slides on receivers';
+  if (bitrate > 8 && bitrate <= 16 && channels === 2 && codec === 'HE-AAC v1 (SBR)') {
+    return '⚠ At 16 kbps in stereo with HE-AAC v1, the PAD is not sent (no DLS, no slides): choose HE-AAC v2, or mono';
+  }
+  return '';
+}
 // PAD size → bitrate taken from the audio, and slide sending speed
 function updatePadHelp() {
   const el = $('#padHelp');
@@ -234,6 +244,12 @@ function updatePadHelp() {
   if (pad === 0) {
     el.textContent = 'PAD off: no DLS and no slides on receivers, the whole bitrate goes to the audio';
     el.classList.remove('over');
+    return;
+  }
+  const lowWarn = lowBitratePadWarning(Number($('#f_bitrate')?.value) || 0, $('#f_codec')?.value || '', Number($('#f_ch')?.value) || 2);
+  if (lowWarn) {
+    el.textContent = lowWarn;
+    el.classList.add('over');
     return;
   }
   if ($('#f_slideshow')?.value === '0') {
@@ -262,7 +278,7 @@ function updatePadHelp() {
     : share > 0.2 ? 'The PAD takes a large share of the bitrate: a smaller PAD leaves more for the audio' : '';
 }
 $('#f_padsize')?.addEventListener('input', updatePadHelp);
-for (const id of ['f_bitrate', 'f_codec', 'f_sr', 'f_slideshow']) $(`#${id}`)?.addEventListener('change', updatePadHelp);
+for (const id of ['f_bitrate', 'f_codec', 'f_sr', 'f_ch', 'f_slideshow']) $(`#${id}`)?.addEventListener('change', updatePadHelp);
 // PS8 / PS16 character counters
 function updatePsCounts() {
   for (const [id, max] of [['ps8', 8], ['ps16', 16]]) {
