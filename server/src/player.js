@@ -119,13 +119,14 @@ export function trimAligned(buf, maxBytes) {
 }
 const EARLY_MAX_BYTES = 48000 * 2 * 4;   // ~1 s of 48 kHz stereo float32
 
-// dablin prints "PCMOutput: format set; samplerate: 48000, channels: 2, output: 32bit float"
-// The sample format depends on dablin's AAC decoder: "32bit float" (FAAD2) or "16bit integer"
-// (fdk-aac, and MP2). Reading s16 as float32 makes garbage that crashes the MP3 encoder.
+// dablin up to 1.15 prints "PCMOutput: format set; samplerate: 48000, channels: 2, output: 32bit float"
+// ("32bit float" (FAAD2) or "16bit integer" (fdk-aac, and MP2)). dablin 1.16 (Debian 13) dropped the
+// float32 output: always 16-bit, line without "output:" — so no output info = s16 (issue #82).
+// Reading s16 as float32 makes garbage that crashes the MP3 encoder.
 export function parsePcmFormat(text) {
   const m = /samplerate:\s*(\d+),\s*channels:\s*(\d+)(?:,\s*output:\s*(\d+)\s*bit\s*(\w+))?/.exec(text);
   if (!m) return null;
-  const float = m[3] ? /float/i.test(m[4] || '') : true;   // no output info (old dablin): float32
+  const float = m[3] ? /float/i.test(m[4] || '') : false;   // no output info (dablin 1.16+): 16-bit
   return { rate: Number(m[1]), channels: Number(m[2]), float, bytes: float ? 4 : 2, ffmpegFormat: float ? 'f32le' : 's16le' };
 }
 
