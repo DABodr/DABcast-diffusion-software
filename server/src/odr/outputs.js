@@ -16,6 +16,7 @@
 // Pure functions: no I/O, used by muxBuilder (config text), the settings route and the UI.
 
 import { DAB_FREQ_TABLE } from '../defaults.js';
+import { shortLabelMismatch } from './validate.js';
 
 export const OUTPUT_TYPES = ['zmq', 'eti-tcp', 'edi-tcp', 'edi-udp', 'hackrf', 'sdr'];
 
@@ -199,7 +200,9 @@ export function clampImportedGains(dabmux) {
 // from the Settings screen (PATCH /api/settings) or an imported file. Only the fields given are checked
 // (a patch, a file); every value the Settings screen sends is accepted (an empty port field = 0).
 // Nothing may add a line to the .mux. Errors (array of strings, empty = valid).
-export function validateBaseSettings({ ensemble, dabmux } = {}) {
+// currentEnsemble: the saved ensemble, only used to check a label / short label pair when one of the two
+// is not in this patch
+export function validateBaseSettings({ ensemble, dabmux, currentEnsemble } = {}) {
   const errors = [];
   const given = (o, k) => o && typeof o === 'object' && o[k] !== undefined && o[k] !== null;
   const isPortOr0 = (v) => /^\d{1,5}$/.test(String(v)) && Number(v) <= 65535;
@@ -209,6 +212,14 @@ export function validateBaseSettings({ ensemble, dabmux } = {}) {
     if (given(ensemble, 'eccHex') && !/^0x[0-9A-F]{2}$/i.test(String(ensemble.eccHex))) errors.push('ECC must be 0x + 2 hexadecimal characters (ex: 0xE1)');
     if (given(ensemble, 'internationalTable') && !/^\d{1,3}$/.test(String(ensemble.internationalTable))) errors.push('International table must be a number (1 = default)');
     if (given(ensemble, 'localTimeOffset') && ensemble.localTimeOffset !== 'auto' && !isNum(ensemble.localTimeOffset, -24, 24)) errors.push('Local time offset must be "auto" or a number of hours (-24 to 24)');
+    // labels: same rule as odr-dabmux, which refuses the .mux (the whole multiplex stops) otherwise
+    if (given(ensemble, 'label') || given(ensemble, 'shortlabel')) {
+      const label = String(given(ensemble, 'label') ? ensemble.label : (currentEnsemble?.label ?? ''));
+      const short = String(given(ensemble, 'shortlabel') ? ensemble.shortlabel : (currentEnsemble?.shortlabel ?? ''));
+      if (label.length > 16) errors.push('Ensemble label must be at most 16 characters');
+      if (short.length > 8) errors.push('Ensemble short label must be at most 8 characters');
+      if (shortLabelMismatch(short, label)) errors.push('Ensemble label must contain all the characters of the short label, in the same order (spaces and upper / lower case included)');
+    }
   }
   if (dabmux !== undefined) {
     for (const k of ['telnetPort', 'managementPort', 'ediTcpListenPort', 'zmqPort']) {

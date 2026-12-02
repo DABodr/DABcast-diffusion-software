@@ -225,3 +225,25 @@ describe('outputs — multiplex settings written as they are into the .mux', () 
     assert.equal(validateBaseSettings({ dabmux: { hackrf: { dabBlock: '99Z' } } }).length, 1);
   });
 });
+
+describe('validateBaseSettings — ensemble labels (same rule as odr-dabmux)', () => {
+  const v = (ensemble, currentEnsemble) => validateBaseSettings({ ensemble, currentEnsemble }).filter((e) => e.startsWith('Ensemble label') || e.startsWith('Ensemble short'));
+  it('accepts a short label taken in order from the label', () => {
+    assert.deepEqual(v({ label: 'DBCST TEST', shortlabel: 'DBCST' }), []);
+    assert.deepEqual(v({ label: 'Radio Val Meuse', shortlabel: 'R V M' }), []);
+  });
+  it('refuses a short label with a space or a case the label does not have (odr-dabmux stopped the mux)', () => {
+    assert.equal(v({ label: 'DBCSTTEST', shortlabel: 'D TEST' }).length, 1);
+    assert.equal(v({ label: 'dbcst test', shortlabel: 'DBCST' }).length, 1);
+  });
+  it('checks the pair with the saved label when only one of the two is changed', () => {
+    assert.equal(v({ shortlabel: 'D TEST' }, { label: 'DBCSTTEST', shortlabel: 'DBCST' }).length, 1);
+    assert.equal(v({ label: 'dbcst test' }, { label: 'DBCST TEST', shortlabel: 'DBCST' }).length, 1);
+    assert.deepEqual(v({ label: 'DBCST RADIO' }, { label: 'DBCST TEST', shortlabel: 'DBCST' }), []);
+    assert.deepEqual(v({ idHex: '0xF895' }, { label: 'x', shortlabel: 'BAD' }), []);   // labels not in the patch: not checked
+  });
+  it('refuses labels longer than 16 / 8 characters', () => {
+    assert.equal(v({ label: 'A'.repeat(17), shortlabel: 'A' }).length, 1);
+    assert.equal(v({ label: 'ABCDEFGHIJ', shortlabel: 'ABCDEFGHI' }).length, 1);
+  });
+});

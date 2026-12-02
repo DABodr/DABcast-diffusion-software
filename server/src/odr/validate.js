@@ -4,7 +4,7 @@ const PI_REGEX = /^(?:0x)?[0-9a-fA-F]{4}$/;
 // upper / lower case included, found in the label in the same order. Spaces and case used to be ignored
 // here: odr-dabmux then refused the .mux ("short label ... is not subset of label") and the whole
 // multiplex stopped.
-function shortLabelMismatch(ps8, ps16) {
+export function shortLabelMismatch(ps8, ps16) {
   const short = String(ps8 || '');
   const long = String(ps16 || '');
   if (!short || !long) return false;
