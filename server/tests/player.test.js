@@ -10,7 +10,13 @@ describe('player — parsePcmFormat', () => {
   });
 
   it('handles 32 kHz mono services', () => {
-    assert.deepEqual(parsePcmFormat('samplerate: 32000, channels: 1'), { rate: 32000, channels: 1, float: true, bytes: 4, ffmpegFormat: 'f32le' });
+    assert.deepEqual(parsePcmFormat('samplerate: 32000, channels: 1, output: 32bit float'), { rate: 32000, channels: 1, float: true, bytes: 4, ffmpegFormat: 'f32le' });
+  });
+
+  it('reads the line of dablin 1.16+ (no output info, always 16-bit) as s16 — issue #82', () => {
+    const line = 'PCMOutput: format set; samplerate: 48000, channels: 2';
+    assert.deepEqual(parsePcmFormat(line), { rate: 48000, channels: 2, float: false, bytes: 2, ffmpegFormat: 's16le' });
+    assert.deepEqual(parsePcmFormat('samplerate: 32000, channels: 1'), { rate: 32000, channels: 1, float: false, bytes: 2, ffmpegFormat: 's16le' });
   });
 
   it('detects the 16-bit integer output of fdk-aac builds of dablin', () => {
