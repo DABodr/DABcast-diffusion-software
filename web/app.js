@@ -312,7 +312,7 @@ function updatePsCounts() {
   if (c16) {
     if (bad) c16.textContent = `⚠ PS8 not in PS16 · ${c16.textContent}`;
     c16.classList.toggle('over', bad);
-    c16.title = bad ? 'PS16 must contain all characters of PS8, in the same order' : '';
+    c16.title = bad ? 'PS16 must contain all characters of PS8, in the same order (spaces and upper / lower case included)' : '';
   }
   // Live hint for the PI: 4 hex digits, not used by another service (still checked on save)
   const piHint = $('#piHint');
@@ -709,13 +709,16 @@ function validateServiceForm() {
   return { errors, normalizedPi };
 }
 
+// Same rule as odr-dabmux (DabLabel::setFIG1ShortLabel): each character of the short label, spaces and
+// upper / lower case included, found in the label in the same order. Spaces and case used to be ignored
+// here: odr-dabmux then refused the .mux ("short label ... is not subset of label") and the whole
+// multiplex stopped.
 function shortLabelMismatch(ps8, ps16) {
-  const short = String(ps8 || '').toUpperCase();
-  const long = String(ps16 || '').toUpperCase();
+  const short = String(ps8 || '');
+  const long = String(ps16 || '');
   if (!short || !long) return false;
   let pos = 0;
   for (const ch of short) {
-    if (ch === ' ') continue;
     const idx = long.indexOf(ch, pos);
     if (idx === -1) return true;
     pos = idx + 1;

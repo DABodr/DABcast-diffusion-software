@@ -456,7 +456,7 @@ app.patch('/api/settings', (req, res) => {
   try {
     const patch = req.body || {};
     // ports, ensemble ID / ECC, HACKRF mode settings: checked BEFORE anything is changed (fields given only)
-    const baseErrors = validateBaseSettings({ ensemble: patch.ensemble, dabmux: patch.dabmux });
+    const baseErrors = validateBaseSettings({ ensemble: patch.ensemble, dabmux: patch.dabmux, currentEnsemble: settings.ensemble });
     if (baseErrors.length) throw new Error(baseErrors.join(' · '));
     // Transmitter outputs (NETWORK mode): normalized and checked BEFORE anything is changed
     if (patch.dabmux) {

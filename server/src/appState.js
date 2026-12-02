@@ -139,6 +139,13 @@ export function encoderErrorLine(text) {
   const lines = String(text || '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^In:\s*\[/.test(l) && ENC_ERROR_RE.test(l));
   return lines.length ? lines[lines.length - 1].slice(0, 200) : null;
 }
+// First line of odr-dabmux telling why it stops: its "<date> ERROR / ALERT / CRITICAL <message>" lines
+// (e.g. a short label not in its label) or the what() of an exception ("Address already in use").
+export function dabmuxErrorLine(line) {
+  const l = String(line || '').trim();
+  const m = /\b(?:ERROR|ALERT|CRITICAL)\s+(\S.*)$/.exec(l) || /^what\(\):\s*(\S.*)$/.exec(l);
+  return m ? m[1].slice(0, 200) : null;
+}
 // Restarts in a row without a stable run: the service is shown ERROR (not RUNNING) until it runs
 // FAILOVER_STABLE_MS (a wrong sound card or a dead stream used to show RUNNING between restarts)
 const ENC_LOOP_CRASHES = 2;
@@ -1933,12 +1940,16 @@ export class AppState {
       }
 
       const dabmuxCmd = buildDabMuxCommand(muxPath);
+      // why odr-dabmux stops (its stderr is only logged at DEBUG level): added to the messages below
+      let muxErrLine = null;
+      const muxWhy = () => (muxErrLine ? `: ${muxErrLine}` : '');
       this.pm.spawn('mux:odr-dabmux', dabmuxCmd.bin, dabmuxCmd.args, {
+        onStderr: (line) => { if (!muxErrLine) muxErrLine = dabmuxErrorLine(line); },
         onExit: (code) => {
           // any exit while ON AIR is a failure, a clean one (code 0) too: a stopped dabmux left the
           // dashboard ON AIR before. stopMux() clears muxRunning first, so a requested stop never lands here.
           if (this.muxRunning) {
-            this.logger.line('mux', `odr-dabmux crashed (code=${code}) — stopping all`, 'ERROR');
+            this.logger.line('mux', `odr-dabmux crashed (code=${code})${muxWhy()} — stopping all`, 'ERROR');
             this.stopMux().then(() => {
               this.muxStatus = 'fail';
             }).catch(() => {
@@ -1953,7 +1964,7 @@ export class AppState {
       await new Promise((resolve) => setTimeout(resolve, 500));
       stillWanted();
       // ON AIR is declared only with odr-dabmux alive: an exit during these 500 ms went unnoticed before
-      if (!this.pm.isRunning('mux:odr-dabmux')) throw new Error('odr-dabmux stopped at start-up (see the logs)');
+      if (!this.pm.isRunning('mux:odr-dabmux')) throw new Error(`odr-dabmux stopped at start-up${muxWhy() || ' (see the logs)'}`);
 
       const localHk = this._localHackrf();   // HACKRF mode, or the HackRF output of the NETWORK mode
       if (localHk) {

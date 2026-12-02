@@ -1,12 +1,15 @@
 const PI_REGEX = /^(?:0x)?[0-9a-fA-F]{4}$/;
 
-function shortLabelMismatch(ps8, ps16) {
-  const short = String(ps8 || '').toUpperCase();
-  const long = String(ps16 || '').toUpperCase();
+// Same rule as odr-dabmux (DabLabel::setFIG1ShortLabel): each character of the short label, spaces and
+// upper / lower case included, found in the label in the same order. Spaces and case used to be ignored
+// here: odr-dabmux then refused the .mux ("short label ... is not subset of label") and the whole
+// multiplex stopped.
+export function shortLabelMismatch(ps8, ps16) {
+  const short = String(ps8 || '');
+  const long = String(ps16 || '');
   if (!short || !long) return false;
   let pos = 0;
   for (const ch of short) {
-    if (ch === ' ') continue;
     const idx = long.indexOf(ch, pos);
     if (idx === -1) return true;
     pos = idx + 1;
@@ -41,7 +44,7 @@ export function validateService(service, allowedBitrates) {
   if (ps8.length > 8) errors.push('PS8 must be at most 8 characters.');
   if (ps16.length > 16) errors.push('PS16 must be at most 16 characters.');
   if (ps8 && ps16 && shortLabelMismatch(ps8, ps16)) {
-    errors.push('PS16 must contain all the characters of PS8, in the same order.');
+    errors.push('PS16 must contain all the characters of PS8, in the same order (spaces and upper / lower case included).');
   }
 
   if (!allowedBitrates.includes(Number(service.dab?.bitrateKbps))) {

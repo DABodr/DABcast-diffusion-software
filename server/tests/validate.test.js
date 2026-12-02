@@ -91,6 +91,16 @@ describe('validateService', () => {
     assert.ok(!errors.some((e) => e.includes('PS16')));
   });
 
+  it('applies the odr-dabmux rule: spaces and upper / lower case count (CR Xmas / CroonerRadioXmas)', () => {
+    const errs = (ps8, ps16) => validateService({ ...validSvc, identity: { ...validSvc.identity, ps8, ps16 } }, ALLOWED_BITRATES_KBPS).errors
+      .filter((e) => e.includes('PS16 must contain'));
+    assert.equal(errs('CR Xmas', 'CroonerRadioXmas').length, 1, 'space of PS8 missing in PS16 (odr-dabmux stopped the mux)');
+    assert.equal(errs('CROONER', 'Crooner Radio').length, 1, 'case differs');
+    assert.equal(errs('CRXmas', 'CroonerRadioXmas').length, 0);
+    assert.equal(errs('CR Xmas', 'Crooner Radio Xmas').length, 0);
+    assert.equal(errs('CROONER', 'CROONER RADIO').length, 0);
+  });
+
   it('skips PS8/PS16 check when PS16 is empty', () => {
     const svc = { ...validSvc, identity: { ...validSvc.identity, ps8: 'RVM', ps16: '' } };
     const { errors } = validateService(svc, ALLOWED_BITRATES_KBPS);

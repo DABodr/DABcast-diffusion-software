@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { encoderErrorLine } from '../src/appState.js';
+import { encoderErrorLine, dabmuxErrorLine } from '../src/appState.js';
 import { AppState, parseTimeMs, parseDurationMs, trackEndMs, TRACK_END_GRACE_MS, classifyItemType, findNearTitle } from '../src/appState.js';
 import { DEFAULT_SETTINGS } from '../src/defaults.js';
 
@@ -497,5 +497,18 @@ describe('sound card source: one ALSA device for one service (server side)', () 
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('dabmuxErrorLine — why odr-dabmux stops, shown in the ERROR line', () => {
+  it('reads its ERROR / ALERT lines and the what() of an exception', () => {
+    assert.equal(dabmuxErrorLine("2026-12-02Z21:01:48 ERROR Service short label CR Xmas is not subset of label 'CroonerRadioXmas'"),
+      "Service short label CR Xmas is not subset of label 'CroonerRadioXmas'");
+    assert.equal(dabmuxErrorLine('  what():  Address already in use'), 'Address already in use');
+  });
+  it('ignores normal lines and warnings', () => {
+    assert.equal(dabmuxErrorLine('2026-12-02Z21:01:48       ODR-DabMux 5.1.0 starting up'), null);
+    assert.equal(dabmuxErrorLine('2026-12-02Z21:01:48 WARN  Service short label undefined, truncating label S'), null);
+    assert.equal(dabmuxErrorLine(''), null);
   });
 });
