@@ -11,6 +11,7 @@ import { localHackrfOutput, sdrDeviceString, SDR_DEVICES } from './odr/outputs.j
 import { getDabmodValue } from './odr/dabmodRc.js';
 import { DEFAULT_FILTERTAPS } from './odr/filtertaps.js';
 import { validateService } from './odr/validate.js';
+import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
 import { buildDlPlusFileContent, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText } from './utils/dlplus.js';
@@ -141,6 +142,16 @@ export function encoderErrorLine(text) {
 // Restarts in a row without a stable run: the service is shown ERROR (not RUNNING) until it runs
 // FAILOVER_STABLE_MS (a wrong sound card or a dead stream used to show RUNNING between restarts)
 const ENC_LOOP_CRASHES = 2;
+
+// Encoder running but its odr-dabmux input receives nothing (state NoData) for this long, the encoder
+// itself running for at least as long (start-up prebuffering excluded): it is stopped, and the next
+// watchdog tick handles it as a crash (backup / restart). A blocked stream (GStreamer) may never end it.
+const NODATA_RESTART_MS = 30000;
+export function noDataRestartDue(rt, inputState, now) {
+  if (inputState !== 'NoData') { rt.noDataSinceMs = 0; return false; }   // unknown (no stats) = no action
+  if (!rt.noDataSinceMs) rt.noDataSinceMs = now;
+  return now - rt.noDataSinceMs >= NODATA_RESTART_MS && now - (rt.lastStartMs || 0) >= NODATA_RESTART_MS;
+}
 
 // Parse odr-audioenc VU meter: "In: [LLLLLL|RRRRRR] P"
 // Be tolerant to spacing after 'In:' (some builds use multiple spaces).
@@ -2129,6 +2140,7 @@ export class AppState {
 
       this._watchdogRunning = true;
       try {
+        const inputStats = await this._dabmuxInputStats();   // once per tick; null = not available (no action)
         for (const svc of this.preset.services.filter((s) => s.enabled && s.watchdog?.enabled)) {
           const rt = this.serviceRuntime.get(svc.id);
           if (!rt) continue;
@@ -2217,6 +2229,14 @@ export class AppState {
           }
 
           // --- ENCODER ALIVE ---
+          // ...but odr-dabmux receives nothing from it: stopped here, counted as a crash at the next tick
+          if (noDataRestartDue(rt, inputStats?.[svc.id]?.state, nowMs()) && !this._switchLocks.has(`switch:${svc.id}`)) {
+            this.logger.line(`svc:${svc.id}`, `encoder running but odr-dabmux gets no data from it for ${NODATA_RESTART_MS / 1000}s — encoder stopped, restarted as after a crash`, 'WARN');
+            rt.noDataSinceMs = 0;
+            await this.pm.stop(encKey);
+            continue;
+          }
+
           // Only reset crash counter after proven stability
           if (rt.consecutiveCrashes > 0 && rt.lastStartMs) {
             const upMs = nowMs() - rt.lastStartMs;
@@ -2322,6 +2342,20 @@ export class AppState {
 
     this.logger.line('watchdog', 'started');
     this._startProbeLoop();
+  }
+
+  // odr-dabmux input stats by service id (read-only query of the management port, same sub_N mapping
+  // as muxBuilder and /api/mux/stats); null when the port is off or the query fails
+  async _dabmuxInputStats() {
+    const port = Number(this.settings?.dabmux?.managementPort) || 0;
+    if (!port) return null;
+    const subToService = {};
+    this.preset.services.filter((s) => s.enabled !== false)
+      .sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0))
+      .forEach((s, i) => { subToService[`sub_${i + 1}`] = { id: s.id, name: s.id }; });
+    try {
+      return normalizeValues(JSON.parse(await queryDabmux(port, 'values', { timeoutMs: 1000 })), subToService);
+    } catch { return null; }
   }
 
   _stopWatchdog() {
