@@ -46,6 +46,9 @@ export function validateService(service, allowedBitrates) {
 
   if (!allowedBitrates.includes(Number(service.dab?.bitrateKbps))) {
     errors.push('Bitrate not allowed.');
+  } else if ((service.dab?.eepMode || 'A') === 'B' && Number(service.dab.bitrateKbps) % 32 !== 0) {
+    // ETSI EN 300 401 defines EEP-B only for n × 32 kbps (odr-dabmux does not check it: wrong sub-channel size)
+    errors.push('EEP-B protection needs a bitrate multiple of 32 kbps.');
   }
 
   // HE-AAC v2 (PS) requires stereo
@@ -53,6 +56,13 @@ export function validateService(service, allowedBitrates) {
   const channels = Number(service.audio?.channels);
   if (codec === 'HE-AAC v2 (PS)' && channels !== 2) {
     errors.push('HE-AAC v2 (PS) requires stereo (2 channels).');
+  }
+  // 8 kbps HE-AAC v1 in stereo: odr-audioenc writes superframes no receiver can decode (AU start
+  // addresses past the 110 bytes of the superframe); HE-AAC v2 or mono are fine (issue #88).
+  // Not for ZMQ / EDI direct inputs: the remote encoder chooses its codec.
+  const directInput = ['ZMQ', 'EDI'].includes(String(service.input?.mode || '').toUpperCase());
+  if (!directInput && Number(service.dab?.bitrateKbps) === 8 && (codec === '' || codec === 'HE-AAC v1 (SBR)') && channels !== 1) {
+    errors.push('8 kbps with HE-AAC v1 in stereo cannot be decoded by receivers: choose HE-AAC v2, or mono.');
   }
 
   const port = Number(service.network?.ediOutputTcp?.port);

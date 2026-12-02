@@ -3,12 +3,16 @@ import assert from 'node:assert/strict';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, PTY_LIST, DAB_CHANNELS } from '../src/defaults.js';
 
 describe('ALLOWED_BITRATES_KBPS', () => {
-  it('has 22 values (ETSI EN 300 401)', () => {
-    assert.equal(ALLOWED_BITRATES_KBPS.length, 22);
+  it('has 25 values (ETSI EN 300 401)', () => {
+    assert.equal(ALLOWED_BITRATES_KBPS.length, 25);
   });
 
-  it('starts at 32 (no 8/16/24)', () => {
-    assert.equal(ALLOWED_BITRATES_KBPS[0], 32);
+  it('starts at 8, with 16 and 24 (low bitrates, issue #88)', () => {
+    assert.deepEqual(ALLOWED_BITRATES_KBPS.slice(0, 4), [8, 16, 24, 32]);
+  });
+
+  it('only holds multiples of 8 (odr-dabmux / odr-audioenc)', () => {
+    assert.ok(ALLOWED_BITRATES_KBPS.every((b) => b % 8 === 0));
   });
 
   it('ends at 384', () => {

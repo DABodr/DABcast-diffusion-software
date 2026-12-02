@@ -5,6 +5,10 @@ import { estimateCU, sumCU, EEP_A, EEP_B } from '../src/cu.js';
 describe('estimateCU — ETSI EEP-A', () => {
   // ETSI EN 300 401 — protection 3: ceil(6 * br / 8)
   it('88 kbps prot 3 = 66 CU', () => assert.equal(estimateCU(88, 3), 66));
+  // low bitrates (issue #88), same as odr-dabmux getSizeCu(): 12n / 8n / 6n / 4n CU, n = kbps / 8
+  it('8 kbps prot 1/2/3/4 = 12/8/6/4 CU', () => assert.deepEqual([1, 2, 3, 4].map((p) => estimateCU(8, p)), [12, 8, 6, 4]));
+  it('16 kbps prot 1/2/3/4 = 24/16/12/8 CU', () => assert.deepEqual([1, 2, 3, 4].map((p) => estimateCU(16, p)), [24, 16, 12, 8]));
+  it('24 kbps prot 1/2/3/4 = 36/24/18/12 CU', () => assert.deepEqual([1, 2, 3, 4].map((p) => estimateCU(24, p)), [36, 24, 18, 12]));
   it('96 kbps prot 3 = 72 CU', () => assert.equal(estimateCU(96, 3), 72));
   it('128 kbps prot 3 = 96 CU', () => assert.equal(estimateCU(128, 3), 96));
   it('64 kbps prot 3 = 48 CU', () => assert.equal(estimateCU(64, 3), 48));
