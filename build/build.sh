@@ -53,7 +53,9 @@ npx esbuild "$SERVER_DIR/src/index.js" \
 # ── 3. Package server binary with pkg ─────────────────────────────────────────
 echo "[3/5] Packaging binary with @yao-pkg/pkg (Node.js 24 embedded)..."
 echo "      (First run may download pkg targets — please wait)"
-npx @yao-pkg/pkg@6.25.0 "$DIST_DIR/server.cjs" \
+# pkg's dependencies resolved as published before this date: a half-published Babel release
+# (2026-12-02, @babel/traverse 7.29.17 requiring a missing @babel/code-frame 7.29.17) broke the build
+npm_config_before=2026-12-01T00:00:00Z npx @yao-pkg/pkg@6.25.0 "$DIST_DIR/server.cjs" \
   --targets "$PKG_TARGET" \
   --no-bytecode --public \
   --output "$DIST_DIR/dabcast-bin"
