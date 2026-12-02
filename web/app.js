@@ -2318,6 +2318,15 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
 
 // ── Metadata tab: what is on air now for the edited service (refreshed with /api/state) ──
 const _liveSlideSizes = new Map();
+// DL+ artist / title as sent: tags placed in a free DLS text (rt.dlplusTags, JSON 'DLS text key'),
+// else the "Artist - Title" split of the DLS. null = no DL+ sent.
+function dlplusParts(rt, dls) {
+  if (!rt?.dlplusActive) return null;
+  if (rt.dlplusTags) return rt.dlplusTags;
+  const i = dls.indexOf(' - ');
+  return i >= 0 ? { artist: dls.slice(0, i), title: dls.slice(i + 3) } : null;
+}
+
 function renderMetaLive() {
   if (!dlg?.open || !$('#metaLive')) return;
   const svc = editingId ? STATE?.preset?.services?.find((x) => x.id === editingId) : null;
@@ -2358,10 +2367,10 @@ function renderMetaLive() {
   // DLS and DL+
   const dls = rt.currentDls || '';
   dlsEl.textContent = dls || '(empty)';
-  if (rt.dlplusActive && dls.includes(' - ')) {
-    const i = dls.indexOf(' - ');
-    dlpEl.innerHTML = `<div class="meta-live-dlp-on"><span class="pl-tag" title="DL+ active: artist and title tags sent with the DLS">DL+</span></div><div><span class="tag">ARTIST</span>${esc(dls.slice(0, i))}</div><div><span class="tag">TITLE</span>${esc(dls.slice(i + 3))}</div>`;
-  } else dlpEl.innerHTML = dls ? '<div class="muted">DL+: not sent (no “Artist - Title”)</div>' : '';
+  const dp = dlplusParts(rt, dls);
+  if (dp) {
+    dlpEl.innerHTML = `<div class="meta-live-dlp-on"><span class="pl-tag" title="DL+ active: artist and title tags sent with the DLS">DL+</span></div>${dp.artist ? `<div><span class="tag">ARTIST</span>${esc(dp.artist)}</div>` : ''}${dp.title ? `<div><span class="tag">TITLE</span>${esc(dp.title)}</div>` : ''}`;
+  } else dlpEl.innerHTML = dls ? '<div class="muted">DL+: not sent (no artist / title found)</div>' : '';
   // last update
   const ms = rt.metaStatus;
   const ago = (t) => { const sec = Math.max(0, Math.round((Date.now() - t) / 1000)); return sec < 60 ? `${sec} s ago` : `${Math.round(sec / 60)} min ago`; };
@@ -2509,10 +2518,8 @@ function renderPlayer() {
   // DLS / DL+ (same text as the services table)
   const dls = plDirect(svc) ? '' : (svc.runtime?.currentDls || (svc.metadata?.defaultDlsAllowed !== false ? (svc.metadata?.defaultDls || '') : ''));
   let dlp = '';
-  if (svc.runtime?.dlplusActive && dls.includes(' - ')) {
-    const i = dls.indexOf(' - ');
-    dlp = `<span class="pl-tag">DL+</span><b>${esc(dls.slice(i + 3))}</b> — ${esc(dls.slice(0, i))}`;
-  }
+  const dp = dlplusParts(svc.runtime, dls);
+  if (dp) dlp = `<span class="pl-tag">DL+</span>${[dp.title ? `<b>${esc(dp.title)}</b>` : '', esc(dp.artist || '')].filter(Boolean).join(' — ')}`;
   const dlpEl = $('#plDlplus');
   if (dlpEl._last !== dlp) { dlpEl.innerHTML = dlp; dlpEl._last = dlp; }
   $('#plDls').textContent = plDirect(svc) ? 'DLS, DL+ and slides are sent by the remote encoder (not shown here).' : (dls ? `DLS: ${dls}` : 'No DLS text');

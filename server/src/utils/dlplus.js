@@ -156,9 +156,10 @@ export function buildDlPlusFileContent({
  * (cut to maxPayloadLen first); a name not found in it, or cut by the limit, gets no tag. Never the
  * "Artist - Title" split: a free text with a " - " gets no invented tags.
  *
+ * @param {Object} [options.found] - filled with { artist, title }: the parts of the text really tagged ('' = no tag)
  * @returns {string|null} DL+ file content, or null when no tag was found (plain DLS)
  */
-export function buildDlPlusForText({ text, artist = '', title = '', offsetMode = 'bytes', maxPayloadLen = 128 }) {
+export function buildDlPlusForText({ text, artist = '', title = '', offsetMode = 'bytes', maxPayloadLen = 128, found = null }) {
   let payload = String(text ?? '').trim();
   if (len(offsetMode, payload) > maxPayloadLen) payload = truncate(offsetMode, payload, maxPayloadLen);
   const lower = payload.toLowerCase();
@@ -174,13 +175,14 @@ export function buildDlPlusForText({ text, artist = '', title = '', offsetMode =
         const end = i + ndl.length;
         if (taken.some(([a, b]) => i < b && end > a)) continue;
         taken.push([i, end]);
-        return { start: len(offsetMode, payload.slice(0, i)), length: len(offsetMode, payload.slice(i, end)) };
+        return { start: len(offsetMode, payload.slice(0, i)), length: len(offsetMode, payload.slice(i, end)), str: payload.slice(i, end) };
       }
     }
     return null;
   };
   const t = find(title);
   const a = find(artist);
+  if (found) { found.artist = a?.str || ''; found.title = t?.str || ''; }
   if (!t && !a) return null;
   let dlplus = '##### parameters { #####\nDL_PLUS=1\nDL_PLUS_ITEM_TOGGLE=0\nDL_PLUS_ITEM_RUNNING=1\n';
   if (a) dlplus += `DL_PLUS_TAG=4 ${a.start} ${a.length}\n`;

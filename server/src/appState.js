@@ -1074,15 +1074,18 @@ export class AppState {
     let content = dlsValue || '';
 
     let dlplusActive = false;
+    let dlplusTags = null;   // { artist, title } really tagged in a free text (shown by the UI), null otherwise
     if (dlplusEnabled && content && tags) {
+      const found = {};
       const withTags = buildDlPlusForText({
         text: content,
         artist: tags.artist,
         title: tags.title,
         offsetMode: svc.dlplus?.offsetMode || 'bytes',
-        maxPayloadLen: svc.dlplus?.maxLen || 128
+        maxPayloadLen: svc.dlplus?.maxLen || 128,
+        found
       });
-      if (withTags) { content = withTags; dlplusActive = true; }   // else plain DLS
+      if (withTags) { content = withTags; dlplusActive = true; dlplusTags = found; }   // else plain DLS
     } else if (dlplusEnabled && content) {
       // Parse "Artist - Title" format
       const { artist, title } = parseNowPlaying(content);
@@ -1103,7 +1106,7 @@ export class AppState {
 
     // Update runtime DL+ status
     const rt = this.serviceRuntime.get(svc.id);
-    if (rt) rt.dlplusActive = dlplusActive;
+    if (rt) { rt.dlplusActive = dlplusActive; rt.dlplusTags = dlplusTags; }
 
     // Write file atomically only if changed
     try {

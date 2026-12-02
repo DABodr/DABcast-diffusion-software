@@ -30,9 +30,14 @@ describe('buildDlPlusForText — DL+ tags inside a free DLS text', () => {
     assert.deepEqual(tags(chars), ['DL_PLUS_TAG=4 8 3', 'DL_PLUS_TAG=1 14 7']);
   });
 
-  it('finds a name written in another case', () => {
-    const c = buildDlPlusForText({ text: 'DAFT PUNK - one more time', artist: 'Daft Punk', title: 'One More Time' });
+  it('finds a name written in another case, and says what it tagged as written in the text', () => {
+    const found = {};
+    const c = buildDlPlusForText({ text: 'DAFT PUNK - one more time', artist: 'Daft Punk', title: 'One More Time', found });
     assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 0 9', 'DL_PLUS_TAG=1 12 13']);
+    assert.deepEqual(found, { artist: 'DAFT PUNK', title: 'one more time' });
+    const none = {};
+    buildDlPlusForText({ text: 'Get Lucky', artist: 'Daft Punk', title: 'Get Lucky', found: none });
+    assert.deepEqual(none, { artist: '', title: 'Get Lucky' });
   });
 
   it('tags only what is in the text; nothing found = null (plain DLS)', () => {
@@ -86,12 +91,14 @@ describe('metadata loop — JSON DLS key', () => {
     assert.deepEqual(tags(t.file()), ['DL_PLUS_TAG=4 21 9', 'DL_PLUS_TAG=1 8 9']);
     assert.equal(payload(t.file()), 'On air: Get Lucky by Daft Punk');
     assert.equal(t.rt.dlplusActive, true);
+    assert.deepEqual(t.rt.dlplusTags, { artist: 'Daft Punk', title: 'Get Lucky' });   // shown by the UI
     assert.match(t.rt.metaStatus.msg, /DLS ✓ · artist ✓ · title ✓/);
 
     api = { now: { text: 'The Morning - with Paul' } };   // free text, no artist / title: plain DLS
     await t.tick();
     assert.equal(t.file(), 'The Morning - with Paul');
     assert.equal(t.rt.dlplusActive, false);
+    assert.equal(t.rt.dlplusTags, null);
     t.done();
   });
 
@@ -109,6 +116,7 @@ describe('metadata loop — JSON DLS key', () => {
     t.state._fetchText = async () => JSON.stringify({ now: { text: 'ignored', artist: 'Daft Punk', title: 'Get Lucky' } });
     await t.tick();
     assert.equal(t.rt.currentDls, 'Daft Punk - Get Lucky');
+    assert.equal(t.rt.dlplusTags, null);   // "Artist - Title": the UI splits the DLS as before
     assert.match(t.rt.metaStatus.msg, /^JSON: artist ✓/);
     t.done();
   });
