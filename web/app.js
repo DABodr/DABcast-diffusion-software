@@ -333,7 +333,7 @@ function updateSourceVisibility() {
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
   // Metadata tab: text settings are not used for direct inputs (DLS / DL+ / slides from the remote encoder)
   $('#metaDirectNote')?.classList.toggle('hidden', !isDirect);
-  for (const id of ['f_meta_mode', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
+  for (const id of ['f_meta_mode', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
     const el = document.getElementById(id);
     if (el) el.disabled = isDirect;
   }
@@ -1296,6 +1296,7 @@ function openDialogFor(service) {
   $('#f_json_artist').value = service ? (service.metadata?.artistKey ?? 'artist') : '';
   $('#f_json_title').value = service ? (service.metadata?.titleKey ?? 'title') : '';
   $('#f_json_sls').value = service ? (service.metadata?.slsKey ?? 'slide') : '';
+  $('#f_json_dls').value = service?.metadata?.dlsKey || '';   // optional: empty = "Artist - Title"
   $('#f_json_start').value = service?.metadata?.startKey || '';
   $('#f_json_duration').value = service?.metadata?.durationKey || '';
   $('#f_json_trackmax').value = service?.metadata?.trackMaxMin ?? 8;
@@ -4480,7 +4481,7 @@ svcTableBody.addEventListener('click', async (e) => {
   }
 });
 
-const META_FIELD_IDS = ['f_meta_mode', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
+const META_FIELD_IDS = ['f_meta_mode', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
 // Metadata part of the service payload (used by OK and by the Metadata 'Validate' button)
 function metaPayload() {
   return {
@@ -4494,6 +4495,7 @@ function metaPayload() {
       artistKey: $('#f_json_artist').value.trim(),
       titleKey: $('#f_json_title').value.trim(),
       slsKey: $('#f_json_sls').value.trim(),
+      dlsKey: $('#f_json_dls').value.trim(),   // free DLS text of the feed (empty = "Artist - Title")
       startKey: $('#f_json_start').value.trim() || null,
       durationKey: $('#f_json_duration').value.trim() || null,
       trackMaxMin: Math.max(0, Math.min(60, Math.round(Number($('#f_json_trackmax').value)))) || 0,
