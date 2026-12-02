@@ -220,7 +220,8 @@ function padSizeValid(pad) {
 }
 // Below 24 kbps odr-audioenc can drop the PAD (no DLS, no slides) when the AAC frame has no room left.
 // Measured: never sent at 8 kbps; at 16 kbps only with HE-AAC v2 or mono ('AAC-LC' passes no flag:
-// odr-audioenc then takes HE-AAC v2 in stereo) — issue #88
+// odr-audioenc then takes HE-AAC v2 in stereo) — issue #88. 8 kbps HE-AAC v1 stereo is refused by the
+// server (undecodable superframes).
 function lowBitratePadWarning(bitrate, codec, channels) {
   if (bitrate > 0 && bitrate <= 8) return '⚠ At 8 kbps the PAD is not sent: no DLS and no slides on receivers';
   if (bitrate > 8 && bitrate <= 16 && channels === 2 && codec === 'HE-AAC v1 (SBR)') {

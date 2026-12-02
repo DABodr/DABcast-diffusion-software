@@ -46,6 +46,17 @@ describe('validateService', () => {
     }
   });
 
+  it('refuses 8 kbps HE-AAC v1 stereo (undecodable), accepts HE-AAC v2, mono, 16 kbps and direct inputs', () => {
+    const v1 = (bitrateKbps, channels, mode = 'GSTREAMER', codec = 'HE-AAC v1 (SBR)') => validateService({ ...validSvc,
+      input: { ...validSvc.input, mode }, dab: { bitrateKbps, eepMode: 'A' }, audio: { codec, channels } }, ALLOWED_BITRATES_KBPS).errors;
+    assert.ok(v1(8, 2).some((e) => e.includes('HE-AAC v1')));
+    assert.ok(v1(8, undefined, 'VLC', '').some((e) => e.includes('HE-AAC v1')));    // no codec saved = HE-AAC v1, stereo
+    assert.ok(!v1(8, 2, 'GSTREAMER', 'HE-AAC v2 (PS)').some((e) => e.includes('HE-AAC v1')));
+    assert.ok(!v1(8, 1).some((e) => e.includes('HE-AAC v1')));
+    assert.ok(!v1(16, 2).some((e) => e.includes('HE-AAC v1')));
+    assert.ok(!v1(8, 2, 'ZMQ').some((e) => e.includes('HE-AAC v1')));
+  });
+
   it('refuses EEP-B below / outside multiples of 32 kbps, accepts it at 32 and 64', () => {
     for (const bitrateKbps of [8, 16, 24, 40]) {
       const { errors } = validateService({ ...validSvc, dab: { bitrateKbps, eepMode: 'B' } }, ALLOWED_BITRATES_KBPS);
