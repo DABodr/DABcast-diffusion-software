@@ -14,7 +14,7 @@ processes to produce and multiplex DAB+ radio signals.
 **Stack:**
 - Backend: Node.js 24 (ESM `type: "module"`), Express 4, no TypeScript — the .deb embeds Node 24 LTS (pkg)
 - Frontend: Vanilla JS single-page app (`web/app.js`), no framework, no build step
-- Tests: Node.js built-in test runner (`node --test server/tests/*.test.js` — Node 24 no longer accepts a bare directory)  — **399 tests**; CI runs them on every PR (`.github/workflows/tests.yml`)
+- Tests: Node.js built-in test runner (`node --test server/tests/*.test.js` — Node 24 no longer accepts a bare directory)  — **409 tests**; CI runs them on every PR (`.github/workflows/tests.yml`)
 - Build: `esbuild` (bundle) → `@yao-pkg/pkg` (binary) → `dpkg-deb` (.deb package)
 - Targets: `./build.sh` → amd64 | `./build.sh arm64` → Raspberry Pi OS 64-bit
 - Service port: **9090** (default)
@@ -336,6 +336,7 @@ These are non-negotiable patterns. Breaking them causes runtime failures.
 | **ON AIR declaration** | `startMux()` declares ON AIR only if `mux:odr-dabmux` is still running after the 500 ms wait. `stopMux()` bumps `_muxGen`: a start in progress is cancelled (status `off`) instead of ending ON AIR. dabmux `onExit` treats any exit while `muxRunning` as a failure (code 0 too). |
 | **Encoder stop reason / restart loop** | `encoderErrorLine()` keeps the last error-looking stderr line of odr-audioenc in `rt.encLastError` (shown under the ERROR badge of the row, appended to the 'encoder died' log line; cleared after `FAILOVER_STABLE_MS` or an input change). `ENC_LOOP_CRASHES = 2` restarts in a row without a stable run → status `ERROR` (was RUNNING between restarts). Input changed while the encoder is down (restart loop): `rt.activeUri` is pointed at the new input, crash count reset and `encWasAlive = false` — the correction used to be ignored (the watchdog kept restarting the old input). |
 | **Encoder restarts ON AIR** | Gain / drift / input changes go through `_restartEncoderLatest()`: when a switch of the service is running (`_switchLocks`), the restart waits for it (up to 10 s) and uses the config saved now — the lock used to skip the second restart. `_startService` stops padenc when audioenc fails to start. |
+| **Encoder alive, no data in the mux** | Each watchdog tick reads the dabmux input states once (`_dabmuxInputStats()`: management port, read-only, same sub_N mapping as muxBuilder; null = port off / no answer → no action). An encoder alive whose input is `NoData` for `NODATA_RESTART_MS` (30 s) in a row, itself running ≥ 30 s (start-up prebuffering excluded), is stopped (`noDataRestartDue`, WARN log); the next tick counts it as a crash (usual backup / restart / ERROR loop). Skipped while a switch of the service runs (`_switchLocks`). `Silence` / `Unstable` never trigger it. Covers a blocked stream (GStreamer) that `-s 180` may never end — it stayed RUNNING until the mux was restarted (tester report after a package update). |
 
 ### Service identity
 | Invariant | Rule |
