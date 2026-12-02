@@ -853,12 +853,13 @@ export class AppState {
           port: svc.network?.ediOutputTcp?.port != null ? this._checkInputPort(svc.network.ediOutputTcp.port) : this._pickFreePort()
         }
       },
+      // watchdog / metadata of the dialog kept (same checks / merge as setService), defaults otherwise
       watchdog: {
-        enabled: true,
-        silenceThresholdSec: 10,
-        warningThresholdSec: 5,
-        switchToBackupOnSilence: true,
-        returnToMainAfterSec: 60
+        enabled: typeof svc.watchdog?.enabled === 'boolean' ? svc.watchdog.enabled : true,
+        silenceThresholdSec: Number.isInteger(svc.watchdog?.silenceThresholdSec) ? svc.watchdog.silenceThresholdSec : 10,
+        warningThresholdSec: Number.isInteger(svc.watchdog?.warningThresholdSec) ? svc.watchdog.warningThresholdSec : 5,
+        switchToBackupOnSilence: typeof svc.watchdog?.switchToBackupOnSilence === 'boolean' ? svc.watchdog.switchToBackupOnSilence : true,
+        returnToMainAfterSec: Number.isInteger(svc.watchdog?.returnToMainAfterSec) ? svc.watchdog.returnToMainAfterSec : 60
       },
       metadata: {
         mode: 'NONE',
@@ -873,7 +874,8 @@ export class AppState {
         slsFontColor: '',
         defaultDlsAllowed: true,
         defaultSlsAllowed: true,
-        dlsIncluded: false
+        dlsIncluded: false,
+        ...(svc.metadata && typeof svc.metadata === 'object' ? svc.metadata : {})
       },
       ui: {
         order: this.preset.services.length + 1
