@@ -14,7 +14,7 @@ import { validateService } from './odr/validate.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
-import { buildDlPlusFileContent, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText } from './utils/dlplus.js';
+import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText } from './utils/dlplus.js';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
   ? __APP_VERSION__
   : (() => { try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version; } catch { return '0.0.0'; } })();
@@ -1066,14 +1066,27 @@ export class AppState {
    * If DL+ is enabled, parses "Artist - Title" and generates DL+ tags.
    * Otherwise, writes plain DLS text.
    */
-  _writeDlsFile(svc, dlsValue) {
+  // tags = { artist, title } for a free DLS text (JSON 'DLS key'): DL+ tags where they appear in it
+  _writeDlsFile(svc, dlsValue, tags = null) {
     const dlsPath = this._getDlsRuntimePath(svc);
     const dlplusEnabled = svc.dlplus?.enabled !== false;
 
     let content = dlsValue || '';
 
     let dlplusActive = false;
-    if (dlplusEnabled && content) {
+    let dlplusTags = null;   // { artist, title } really tagged in a free text (shown by the UI), null otherwise
+    if (dlplusEnabled && content && tags) {
+      const found = {};
+      const withTags = buildDlPlusForText({
+        text: content,
+        artist: tags.artist,
+        title: tags.title,
+        offsetMode: svc.dlplus?.offsetMode || 'bytes',
+        maxPayloadLen: svc.dlplus?.maxLen || 128,
+        found
+      });
+      if (withTags) { content = withTags; dlplusActive = true; dlplusTags = found; }   // else plain DLS
+    } else if (dlplusEnabled && content) {
       // Parse "Artist - Title" format
       const { artist, title } = parseNowPlaying(content);
 
@@ -1093,7 +1106,7 @@ export class AppState {
 
     // Update runtime DL+ status
     const rt = this.serviceRuntime.get(svc.id);
-    if (rt) rt.dlplusActive = dlplusActive;
+    if (rt) { rt.dlplusActive = dlplusActive; rt.dlplusTags = dlplusTags; }
 
     // Write file atomically only if changed
     try {
@@ -1448,6 +1461,7 @@ export class AppState {
     ensureDir(slideDir);
 
     let dlsValue = '';
+    let dlsTags = null;   // { artist, title } when dlsValue is a free text (JSON 'DLS key')
     let slsUrl = '';
     const defaultDlsAllowed = svc.metadata?.defaultDlsAllowed !== false;
     const defaultSlsAllowed = svc.metadata?.defaultSlsAllowed !== false;
@@ -1503,10 +1517,15 @@ export class AppState {
             const slsKey = svc.metadata?.slsKey || 'slide';
             const artist = resolveFirst(data, artistKey);
             const title = resolveFirst(data, titleKey);
-            dlsValue = [artist, title].filter(Boolean).join(' - ');
+            // 'DLS key' (optional): the text of the feed goes on air as it is, artist / title only place the
+            // DL+ tags in it; empty key or empty text = "Artist - Title" (previous behaviour)
+            const dlsKey = svc.metadata?.dlsKey || '';
+            const freeDls = dlsKey ? resolveFirst(data, dlsKey) : '';
+            dlsValue = freeDls || [artist, title].filter(Boolean).join(' - ');
+            if (freeDls) dlsTags = { artist: cleanDlsText(artist), title: cleanDlsText(title) };
             let coverUrl = resolveFirst(data, slsKey);
-            this._logMeta(svc, 'json', `artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? 'yes' : 'none'}`);
-            metaStatus = { ok: Boolean(artist || title), msg: `JSON: artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? '✓' : '✗'}` };
+            this._logMeta(svc, 'json', `${dlsKey ? `dls=${freeDls ? 'OK' : 'none'} ` : ''}artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? 'yes' : 'none'}`);
+            metaStatus = { ok: Boolean(freeDls || artist || title), msg: `JSON: ${dlsKey ? `DLS ${freeDls ? '✓' : '✗'} · ` : ''}artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? '✓' : '✗'}` };
             // Track over (ad / jingle while the API still returns the last song): logo + default text
             if (dlsValue) {
               if (rt.trackKey !== dlsValue) { rt.trackKey = dlsValue; rt.trackFirstSeenMs = Date.now(); rt.trackOverLogged = false; }
@@ -1529,6 +1548,7 @@ export class AppState {
                 }
                 metaStatus = { ok: true, msg: `item over (${why}) → logo and default text until the next item` };
                 dlsValue = '';
+                dlsTags = null;
                 coverUrl = '';
               }
             }
@@ -1607,10 +1627,13 @@ export class AppState {
     // Text broken upstream (double UTF-8, lost character "�") repaired before it goes on air
     dlsValue = cleanDlsText(dlsValue);
     // Write DLS file to runtime directory (with DL+ support if enabled)
-    if (dlsValue !== rt.currentDls) {
+    // a free DLS text is also rewritten when only its artist / title (DL+ tags) change
+    const dlsTagsKey = dlsTags ? `${dlsTags.artist}\n${dlsTags.title}` : '';
+    if (dlsValue !== rt.currentDls || dlsTagsKey !== (rt.currentDlsTags || '')) {
       this._logMeta(svc, 'dls', `"${dlsValue}"`);
-      this._writeDlsFile(svc, dlsValue);
+      this._writeDlsFile(svc, dlsValue, dlsTags);
       rt.currentDls = dlsValue;
+      rt.currentDlsTags = dlsTagsKey;
     }
 
     // Download and convert SLS to 320x240 JPEG (skip for JSON — handled inline above)

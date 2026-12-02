@@ -333,7 +333,7 @@ function updateSourceVisibility() {
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
   // Metadata tab: text settings are not used for direct inputs (DLS / DL+ / slides from the remote encoder)
   $('#metaDirectNote')?.classList.toggle('hidden', !isDirect);
-  for (const id of ['f_meta_mode', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
+  for (const id of ['f_meta_mode', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
     const el = document.getElementById(id);
     if (el) el.disabled = isDirect;
   }
@@ -1296,6 +1296,7 @@ function openDialogFor(service) {
   $('#f_json_artist').value = service ? (service.metadata?.artistKey ?? 'artist') : '';
   $('#f_json_title').value = service ? (service.metadata?.titleKey ?? 'title') : '';
   $('#f_json_sls').value = service ? (service.metadata?.slsKey ?? 'slide') : '';
+  $('#f_json_dls').value = service?.metadata?.dlsKey || '';   // optional: empty = "Artist - Title"
   $('#f_json_start').value = service?.metadata?.startKey || '';
   $('#f_json_duration').value = service?.metadata?.durationKey || '';
   $('#f_json_trackmax').value = service?.metadata?.trackMaxMin ?? 8;
@@ -2317,6 +2318,15 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
 
 // ── Metadata tab: what is on air now for the edited service (refreshed with /api/state) ──
 const _liveSlideSizes = new Map();
+// DL+ artist / title as sent: tags placed in a free DLS text (rt.dlplusTags, JSON 'DLS text key'),
+// else the "Artist - Title" split of the DLS. null = no DL+ sent.
+function dlplusParts(rt, dls) {
+  if (!rt?.dlplusActive) return null;
+  if (rt.dlplusTags) return rt.dlplusTags;
+  const i = dls.indexOf(' - ');
+  return i >= 0 ? { artist: dls.slice(0, i), title: dls.slice(i + 3) } : null;
+}
+
 function renderMetaLive() {
   if (!dlg?.open || !$('#metaLive')) return;
   const svc = editingId ? STATE?.preset?.services?.find((x) => x.id === editingId) : null;
@@ -2357,10 +2367,10 @@ function renderMetaLive() {
   // DLS and DL+
   const dls = rt.currentDls || '';
   dlsEl.textContent = dls || '(empty)';
-  if (rt.dlplusActive && dls.includes(' - ')) {
-    const i = dls.indexOf(' - ');
-    dlpEl.innerHTML = `<div class="meta-live-dlp-on"><span class="pl-tag" title="DL+ active: artist and title tags sent with the DLS">DL+</span></div><div><span class="tag">ARTIST</span>${esc(dls.slice(0, i))}</div><div><span class="tag">TITLE</span>${esc(dls.slice(i + 3))}</div>`;
-  } else dlpEl.innerHTML = dls ? '<div class="muted">DL+: not sent (no “Artist - Title”)</div>' : '';
+  const dp = dlplusParts(rt, dls);
+  if (dp) {
+    dlpEl.innerHTML = `<div class="meta-live-dlp-on"><span class="pl-tag" title="DL+ active: artist and title tags sent with the DLS">DL+</span></div>${dp.artist ? `<div><span class="tag">ARTIST</span>${esc(dp.artist)}</div>` : ''}${dp.title ? `<div><span class="tag">TITLE</span>${esc(dp.title)}</div>` : ''}`;
+  } else dlpEl.innerHTML = dls ? '<div class="muted">DL+: not sent (no artist / title found)</div>' : '';
   // last update
   const ms = rt.metaStatus;
   const ago = (t) => { const sec = Math.max(0, Math.round((Date.now() - t) / 1000)); return sec < 60 ? `${sec} s ago` : `${Math.round(sec / 60)} min ago`; };
@@ -2508,10 +2518,8 @@ function renderPlayer() {
   // DLS / DL+ (same text as the services table)
   const dls = plDirect(svc) ? '' : (svc.runtime?.currentDls || (svc.metadata?.defaultDlsAllowed !== false ? (svc.metadata?.defaultDls || '') : ''));
   let dlp = '';
-  if (svc.runtime?.dlplusActive && dls.includes(' - ')) {
-    const i = dls.indexOf(' - ');
-    dlp = `<span class="pl-tag">DL+</span><b>${esc(dls.slice(i + 3))}</b> — ${esc(dls.slice(0, i))}`;
-  }
+  const dp = dlplusParts(svc.runtime, dls);
+  if (dp) dlp = `<span class="pl-tag">DL+</span>${[dp.title ? `<b>${esc(dp.title)}</b>` : '', esc(dp.artist || '')].filter(Boolean).join(' — ')}`;
   const dlpEl = $('#plDlplus');
   if (dlpEl._last !== dlp) { dlpEl.innerHTML = dlp; dlpEl._last = dlp; }
   $('#plDls').textContent = plDirect(svc) ? 'DLS, DL+ and slides are sent by the remote encoder (not shown here).' : (dls ? `DLS: ${dls}` : 'No DLS text');
@@ -4480,7 +4488,7 @@ svcTableBody.addEventListener('click', async (e) => {
   }
 });
 
-const META_FIELD_IDS = ['f_meta_mode', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
+const META_FIELD_IDS = ['f_meta_mode', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
 // Metadata part of the service payload (used by OK and by the Metadata 'Validate' button)
 function metaPayload() {
   return {
@@ -4494,6 +4502,7 @@ function metaPayload() {
       artistKey: $('#f_json_artist').value.trim(),
       titleKey: $('#f_json_title').value.trim(),
       slsKey: $('#f_json_sls').value.trim(),
+      dlsKey: $('#f_json_dls').value.trim(),   // free DLS text of the feed (empty = "Artist - Title")
       startKey: $('#f_json_start').value.trim() || null,
       durationKey: $('#f_json_duration').value.trim() || null,
       trackMaxMin: Math.max(0, Math.min(60, Math.round(Number($('#f_json_trackmax').value)))) || 0,

@@ -151,6 +151,47 @@ export function buildDlPlusFileContent({
 }
 
 /**
+ * DL+ for a free DLS text (JSON 'DLS key'): ITEM.ARTIST / ITEM.TITLE tags placed where the artist and
+ * title of the feed appear in the text (exact case first, then any case). The text is sent as it is
+ * (cut to maxPayloadLen first); a name not found in it, or cut by the limit, gets no tag. Never the
+ * "Artist - Title" split: a free text with a " - " gets no invented tags.
+ *
+ * @param {Object} [options.found] - filled with { artist, title }: the parts of the text really tagged ('' = no tag)
+ * @returns {string|null} DL+ file content, or null when no tag was found (plain DLS)
+ */
+export function buildDlPlusForText({ text, artist = '', title = '', offsetMode = 'bytes', maxPayloadLen = 128, found = null }) {
+  let payload = String(text ?? '').trim();
+  if (len(offsetMode, payload) > maxPayloadLen) payload = truncate(offsetMode, payload, maxPayloadLen);
+  const lower = payload.toLowerCase();
+  const taken = [];   // [start, end) already tagged (title and artist never overlap)
+  const find = (name) => {
+    const needle = String(name ?? '').trim();
+    if (!needle) return null;
+    const tries = [[payload, needle]];
+    // any case only when lower-casing keeps the string positions (true for Latin text)
+    if (lower.length === payload.length && needle.toLowerCase().length === needle.length) tries.push([lower, needle.toLowerCase()]);
+    for (const [hay, ndl] of tries) {
+      for (let i = hay.indexOf(ndl); i >= 0; i = hay.indexOf(ndl, i + 1)) {
+        const end = i + ndl.length;
+        if (taken.some(([a, b]) => i < b && end > a)) continue;
+        taken.push([i, end]);
+        return { start: len(offsetMode, payload.slice(0, i)), length: len(offsetMode, payload.slice(i, end)), str: payload.slice(i, end) };
+      }
+    }
+    return null;
+  };
+  const t = find(title);
+  const a = find(artist);
+  if (found) { found.artist = a?.str || ''; found.title = t?.str || ''; }
+  if (!t && !a) return null;
+  let dlplus = '##### parameters { #####\nDL_PLUS=1\nDL_PLUS_ITEM_TOGGLE=0\nDL_PLUS_ITEM_RUNNING=1\n';
+  if (a) dlplus += `DL_PLUS_TAG=4 ${a.start} ${a.length}\n`;
+  if (t) dlplus += `DL_PLUS_TAG=1 ${t.start} ${t.length}\n`;
+  dlplus += '##### parameters } #####\n';
+  return dlplus + payload;
+}
+
+/**
  * Write text file atomically (temp file + rename) only if content changed.
  * This avoids unnecessary disk I/O and inode updates.
  *
