@@ -229,6 +229,26 @@ function lowBitratePadWarning(bitrate, codec, channels) {
   }
   return '';
 }
+// 8 / 16 kbps (issue #88): what works, shown under the bitrate as soon as it is chosen (measured with
+// odr-audioenc + odr-dabmux + dablin: 8 kbps HE-AAC v1 stereo is undecodable and refused by the server)
+function updateLowRateNote() {
+  const el = $('#lowRateNote');
+  if (!el) return;
+  const bitrate = Number($('#f_bitrate')?.value) || 0;
+  const v1Stereo = $('#f_codec')?.value === 'HE-AAC v1 (SBR)' && Number($('#f_ch')?.value || 2) === 2;
+  let msg = '';
+  if (bitrate === 8) {
+    msg = (v1Stereo ? '⚠ 8 kbps: HE-AAC v1 in stereo cannot be decoded by receivers — choose HE-AAC v2, or mono (saving is refused otherwise). ' : '8 kbps: ')
+      + 'speech-grade audio, and no DLS and no slides at this bitrate.';
+  } else if (bitrate === 16) {
+    msg = v1Stereo ? '⚠ 16 kbps with HE-AAC v1 in stereo: no DLS and no slides — choose HE-AAC v2, or mono, to send the DLS.'
+      : '16 kbps: with this codec the DLS gets through.';
+  }
+  el.textContent = msg;
+  el.classList.toggle('hidden', !msg);
+  el.classList.toggle('over', v1Stereo && (bitrate === 8 || bitrate === 16));
+}
+for (const id of ['f_bitrate', 'f_codec', 'f_ch']) $(`#${id}`)?.addEventListener('change', updateLowRateNote);
 // PAD size → bitrate taken from the audio, and slide sending speed
 function updatePadHelp() {
   const el = $('#padHelp');
@@ -1329,6 +1349,7 @@ function openDialogFor(service) {
   applyMetaFold();
   updatePsCounts();
   updatePadHelp();
+  updateLowRateNote();
   updateCuImpact();
   ['f_uri_test', 'f_backup_test'].forEach((id) => { const el = document.getElementById(id); if (el) el.textContent = ''; });
 
