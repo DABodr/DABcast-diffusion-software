@@ -1084,8 +1084,18 @@ function render() {
     const slsImg = slsTd.querySelector('img.sls-thumb');
     if (slsImg) slsImg.style.opacity = slsOff ? '0.25' : '';
 
-    // Refresh slide list when track changes
-    _refreshSlideList(svc.id, svcKey, trackKey, false, airFiles);
+    // ZMQ/EDI direct input: the last slide decoded from the multiplex (/api/direct/slide) replaces
+    // the local slide rotation (DABcast's own slides are not sent for these services)
+    const dSlide = isDirectInput ? directMeta(svc)?.slide : null;
+    if (dSlide && slsImg) {
+      slideRotation.delete(svc.id);
+      const url = `/api/direct/slide?id=${encodeURIComponent(svc.id)}&v=${dSlide.at}`;
+      if (slsImg.getAttribute('src') !== url) { slsImg.src = url; slsImg.style.display = ''; }
+      slsTd.title = 'Slide read from the multiplex (sent by the external encoder)';
+    } else {
+      // Refresh slide list when track changes
+      _refreshSlideList(svc.id, svcKey, trackKey, false, airFiles);
+    }
 
     orderedRows.push(tr);
   }
@@ -1125,7 +1135,9 @@ svcTableBody.addEventListener('click', (e) => {
   if (!tr) return;
   const svcId = tr.dataset.serviceId;
   const rot = slideRotation.get(svcId);
-  if (!rot || !rot.files.length) return;
+  const dsvc = STATE?.preset?.services?.find((x) => x.id === svcId);
+  const decoded = !!(dsvc && plDirect(dsvc) && directMeta(dsvc)?.slide);   // slide read from the mux (no rotation)
+  if (!decoded && (!rot || !rot.files.length)) return;
   slidePreviewSvcId = svcId;
   const dlg = $('#dlgSlidePreview');
   const previewImg = $('#slidePreviewImg');
@@ -1174,6 +1186,8 @@ async function _forceRefreshSlides(svcId) {
 function _showSlide(svcId) {
   const rot = slideRotation.get(svcId);
   if (!rot) return;
+  const dsvc = STATE?.preset?.services?.find((x) => x.id === svcId);
+  if (dsvc && plDirect(dsvc) && directMeta(dsvc)?.slide) { slideRotation.delete(svcId); return; }   // decoded slide shown instead
   const tr = svcTableBody.querySelector(`tr[data-service-id="${svcId}"]`);
   if (!tr) return;
   const td = tr.children[16];   // SLS column

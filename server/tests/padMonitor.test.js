@@ -7,7 +7,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
   ETI_FRAME_LEN, crcCcitt, fireCode, parseEtiFrame, splitSuperframe, extractPad, decodeDabText,
-  createPadDecoder, createSuperframeSync, createPadMonitor,
+  createPadDecoder, createSuperframeSync, createPadMonitor, createMotAssembler,
 } from '../src/padMonitor.js';
 
 // ── Test encoders (the other way round) ──
@@ -246,5 +246,101 @@ describe('padMonitor — monitor', () => {
     m.sync();
     assert.equal(destroyed, 1);
     assert.deepEqual(m.state(), { connected: false, services: {} });
+  });
+});
+
+// MOT data group (header mode): type 3 = header, 4 = body; segment number, TransportId, CRC
+function motGroup(type, tid, segNum, last, data) {
+  return withCrc([0x40 | 0x20 | 0x10 | type, 0x00, (last ? 0x80 : 0) | (segNum >> 8), segNum & 0xFF,
+    0x10 | 0x02, tid >> 8, tid & 0xFF, (data.length >> 8) & 0x1F, data.length & 0xFF, ...data]);
+}
+// MOT header core: body size, header size 7, content type / subtype (2/1 = JFIF)
+const motHeader = (bodySize, ct = 2, sub = 1) => Buffer.from([bodySize >> 20, (bodySize >> 12) & 0xFF, (bodySize >> 4) & 0xFF,
+  (bodySize & 0x0F) << 4, 0x03, 0x80 | (ct << 1) | (sub >> 8), sub & 0xFF]);
+
+describe('padMonitor — MOT slideshow', () => {
+  const jpeg = (n, fill) => Buffer.concat([Buffer.from([0xFF, 0xD8]), Buffer.alloc(n - 2, fill)]);
+
+  it('reassembles a slide whose segments arrive out of order, once', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const img = jpeg(250, 7);
+    mot.dataGroup(motGroup(4, 0x1234, 1, false, img.subarray(100, 200)));
+    mot.dataGroup(motGroup(4, 0x1234, 2, true, img.subarray(200)));
+    mot.dataGroup(motGroup(3, 0x1234, 0, true, motHeader(img.length)));
+    assert.equal(files.length, 0);
+    mot.dataGroup(motGroup(4, 0x1234, 0, false, img.subarray(0, 100)));
+    assert.equal(files.length, 1);
+    assert.ok(files[0].data.equals(img));
+    assert.equal(files[0].contentType, 2);
+    for (const k of [0, 1, 2]) mot.dataGroup(motGroup(4, 0x1234, k, k === 2, img.subarray(k * 100, k * 100 + 100)));
+    assert.equal(files.length, 2);   // each repetition is reassembled (the decoder drops identical ones)
+    assert.ok(files[1].data.equals(img));
+  });
+
+  it('a TransportId reused for another picture with the same header is delivered again', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const a = jpeg(50, 1), b = jpeg(50, 2);
+    mot.dataGroup(motGroup(3, 1, 0, true, motHeader(a.length)));
+    mot.dataGroup(motGroup(4, 1, 0, true, a));
+    mot.dataGroup(motGroup(3, 1, 0, true, motHeader(b.length)));
+    mot.dataGroup(motGroup(4, 1, 0, true, b));
+    assert.equal(files.length, 2);
+    assert.ok(files[1].data.equals(b));
+  });
+
+  it('drops an object whose segments exceed the size limit, header or not', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const img = jpeg(200, 4);
+    mot.dataGroup(motGroup(4, 5, 1, true, img.subarray(100)));
+    const junk = Buffer.alloc(8000, 0xAA);
+    for (let k = 2; k < 80; k++) mot.dataGroup(motGroup(4, 5, k, false, junk));   // 624 kB > limit
+    mot.dataGroup(motGroup(3, 5, 0, true, motHeader(img.length)));
+    mot.dataGroup(motGroup(4, 5, 0, false, img.subarray(0, 100)));
+    assert.equal(files.length, 0);   // segment 1 was dropped with the oversized object
+    mot.dataGroup(motGroup(4, 5, 1, true, img.subarray(100)));
+    assert.equal(files.length, 1);
+  });
+
+  it('a TransportId reused for another picture (encoder restarted) is delivered again', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const a = jpeg(50, 1), b = jpeg(60, 2);
+    mot.dataGroup(motGroup(3, 1, 0, true, motHeader(a.length)));
+    mot.dataGroup(motGroup(4, 1, 0, true, a));
+    mot.dataGroup(motGroup(3, 1, 0, true, motHeader(b.length)));
+    mot.dataGroup(motGroup(4, 1, 0, true, b));
+    assert.deepEqual(files.map((f) => f.data.length), [50, 60]);
+  });
+
+  it('ignores a data group whose CRC is wrong', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const img = jpeg(40, 3);
+    mot.dataGroup(motGroup(3, 9, 0, true, motHeader(img.length)));
+    const g = motGroup(4, 9, 0, true, img); g[12] ^= 0xFF;
+    mot.dataGroup(g);
+    assert.equal(files.length, 0);
+  });
+
+  it('decodes the slide and the DLS sent by odr-padenc 3.0 (real PAD fixture), through ETI', () => {
+    // fixture: 200 PAD frames (58 bytes, length-prefixed) requested from odr-padenc 3.0 with one
+    // 320x240 JPEG slide (9469 bytes once processed by odr-padenc) and a DABcast DLS file
+    const raw = fs.readFileSync(fileURLToPath(new URL('./fixtures/padenc-sls-dls.pad', import.meta.url)));
+    const pads = [];
+    for (let i = 0; i < raw.length;) { const n = raw[i]; pads.push(n ? raw.subarray(i + 1, i + 1 + n) : null); i += 1 + n; }
+    const sfs = [];
+    for (let i = 0; i < pads.length; i += 3) sfs.push(superframe(pads.slice(i, i + 3)));
+    sfs.push(superframe([]));
+    const m = monitorFor([{ id: 'x', subchId: 5 }]);
+    m._data(etiOf(sfs, 5, 1));
+    const st = m.state().services.x;
+    assert.equal(st.dls, 'Edith Piaf - La Vie en rose');
+    assert.deepEqual(st.slide && { mime: st.slide.mime, size: st.slide.size }, { mime: 'image/jpeg', size: 9469 });
+    const sl = m.getSlide('x');
+    assert.deepEqual([...sl.data.subarray(0, 2)], [0xFF, 0xD8]);
+    assert.deepEqual([...sl.data.subarray(-2)], [0xFF, 0xD9]);
   });
 });

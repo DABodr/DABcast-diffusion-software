@@ -1589,6 +1589,12 @@ const padMonitor = createPadMonitor({
 });
 setInterval(() => padMonitor.sync(), 5000).unref();
 app.get('/api/direct/meta', (req, res) => { padMonitor.sync(); res.json(padMonitor.state()); });
+// last slide (MOT slideshow) decoded for a direct service: JPEG / PNG bytes, kept in memory only
+app.get('/api/direct/slide', (req, res) => {
+  const sl = padMonitor.getSlide(String(req.query.id || ''));
+  if (!sl) return res.status(404).json({ error: 'No slide received' });
+  res.set('Content-Type', sl.mime).set('Cache-Control', 'no-cache').send(sl.data);
+});
 
 // Lines below the requested level removed (lines without a level tag kept, old format)
 function filterLogLevel(content, level) {
