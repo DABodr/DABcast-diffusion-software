@@ -30,6 +30,7 @@ import { resetPassword, resolveDataDir } from './resetPassword.js';
 import { normalizeOutput, normalizeOutputs, normalizeEdiOptions, validateOutputs, outputsFromLegacy, sdrDeviceString, clampImportedGains, validateBaseSettings } from './odr/outputs.js';
 import { streamService, missingPlayerTools, acquireListenerSlot, playerListeners, playerLevels, playerLastError, PLAYER_MAX_LISTENERS } from './player.js';
 import { createLoudnessQueue, LOUDNESS_DURATIONS } from './loudness.js';
+import { createPadMonitor } from './padMonitor.js';
 import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
 import {
   LoginAttemptLimiter,
@@ -1569,6 +1570,25 @@ app.post('/api/levels/loudness', (req, res) => {
   res.json(loudness.state());
 });
 app.delete('/api/levels/loudness', (req, res) => { loudness.cancelAll(); res.json(loudness.state()); });
+
+// DLS / DL+ of the ZMQ / EDI direct inputs (sent by their external encoder), decoded from the mux
+// monitoring output like the player, without decoding audio (padMonitor.js). Read-only, one TCP
+// connection while the mux is on air with at least one direct service ON; display only.
+const padMonitor = createPadMonitor({
+  getTargets: () => {
+    if (!state.muxRunning) return null;
+    const txMode = (state.settings?.dabmux?.txMode || 'EASYDAB').toUpperCase();
+    if (!PLAYER_TX_MODES.includes(txMode)) return null;
+    // sub-channel id = position in the .mux (same filter and order as muxBuilder)
+    const sorted = [...(state.preset?.services || [])].filter((s) => s.enabled !== false).sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0));
+    const services = [];
+    sorted.forEach((s, idx) => { if (['ZMQ', 'EDI'].includes(String(s.input?.mode || '').toUpperCase())) services.push({ id: s.id, subchId: idx + 1 }); });
+    return { port: Number(state.settings?.dabmux?.easyDabOutput?.netPort) || 9901, services };
+  },
+  log: (m, l) => logger.line('direct', m, l),
+});
+setInterval(() => padMonitor.sync(), 5000).unref();
+app.get('/api/direct/meta', (req, res) => { padMonitor.sync(); res.json(padMonitor.state()); });
 
 // Lines below the requested level removed (lines without a level tag kept, old format)
 function filterLogLevel(content, level) {
