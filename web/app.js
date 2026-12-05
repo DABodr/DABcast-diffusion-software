@@ -59,6 +59,11 @@ const BUF_STARTUP_MS = 60000;
 const BUF_SETTLE_MS = 5000;     // = one clean stats reading (stats are read every 5 s)
 const _bufStartAct = new Map();   // service id -> last start-up activity (underrun rise / NoData / first reading)
 const _bufSettled = new Set();    // service ids whose start-up is over (settled on a clean reading)
+// ZMQ/EDI direct inputs: dabmux only knows the audio levels the external encoder sends (ZMQ header,
+// EDI ODRa TAG). An encoder that sends none leaves the peaks at -90 dB and dabmux reports "Silence".
+// Ids whose input reported a level above -90 dB since Start: never seen = no level info, not silence.
+const _levelsSeen = new Set();
+const isDirectId = (id) => ['ZMQ', 'EDI'].includes(String(STATE?.preset?.services?.find((s) => s.id === id)?.input?.mode || '').toUpperCase());
 let _bufStartFor = 0;             // muxSinceMs these belong to (new Start = reset)
 const muxStartingUp = () => Boolean(STATE?.muxRunning && STATE.muxSinceMs && Date.now() - STATE.muxSinceMs < BUF_STARTUP_MS);
 const inputStarting = (id) => muxStartingUp() && !_bufSettled.has(id);
@@ -75,9 +80,11 @@ function bufTag(inp, always = false) {
   // dabmux keeps "Unstable" for minutes after old glitches (e.g. start-up prebuffering):
   // with no new underrun in BUF_GLITCH_WINDOW_MS the input is healthy → show it as BUFFER OK
   if (inp.state === 'Unstable' && !inp.recentGlitch) [cls, label] = BUF_STATES.Streaming;
+  if (inp.noLevels) [cls, label] = BUF_STATES.Streaming;   // external encoder sends no audio levels
   if (!always && !label) return '';
   const d = inp.underrunsDelta > 0 ? ` (+${inp.underrunsDelta})` : '';
-  const note = inp.state === 'Unstable' && !inp.recentGlitch ? ` (past glitches only, no new underruns in the last ${BUF_GLITCH_WINDOW_MS / 1000} s)` : '';
+  const note = inp.state === 'Unstable' && !inp.recentGlitch ? ` (past glitches only, no new underruns in the last ${BUF_GLITCH_WINDOW_MS / 1000} s)`
+    : inp.noLevels ? ' (the external encoder sends no audio levels: no VU meter, silence cannot be detected)' : '';
   const tip = `Mux input: ${inp.state}${note} · fill ${inp.minFill}–${inp.maxFill} · underruns ${inp.underruns}${d} · overruns ${inp.overruns} · peak ${inp.peakLeft}/${inp.peakRight} dBFS`;
   return `<span class="buf-tag ${cls}" title="${esc(tip)}">${label}${d ? ' ▲' : ''}</span>`;
 }
@@ -103,7 +110,7 @@ function maybeFetchMuxStats() {
   _muxStatsAt = Date.now();
   api('/api/mux/stats').then((st) => {
     const prev = MUX_STATS?.inputs || {};
-    if (_bufStartFor !== STATE.muxSinceMs) { _bufStartAct.clear(); _bufSettled.clear(); _bufStartFor = STATE.muxSinceMs; }
+    if (_bufStartFor !== STATE.muxSinceMs) { _bufStartAct.clear(); _bufSettled.clear(); _levelsSeen.clear(); _bufStartFor = STATE.muxSinceMs; }
     const now = Date.now();
     for (const [id, inp] of Object.entries(st.inputs || {})) {
       if (prev[id] && Number.isFinite(inp.underruns)) inp.underrunsDelta = inp.underruns - prev[id].underruns;
@@ -116,6 +123,8 @@ function maybeFetchMuxStats() {
       } else if (inp.underrunsDelta > 0) _bufLastGlitchAt.set(id, now);   // settled: a new underrun is a real glitch
       inp.starting = inputStarting(id);
       inp.recentGlitch = now - (_bufLastGlitchAt.get(id) || 0) < BUF_GLITCH_WINDOW_MS;
+      if (Number(inp.peakLeft) > -90 || Number(inp.peakRight) > -90) _levelsSeen.add(id);
+      inp.noLevels = inp.state === 'Silence' && !_levelsSeen.has(id) && isDirectId(id);
     }
     MUX_STATS = st;
     recordLevels(st);
@@ -791,8 +800,8 @@ function renderStats(cap) {
   const settled = bufInputs.filter((i) => !(i.starting && i.state !== 'Streaming'));
   const bufStartingN = bufInputs.length - settled.length;
   const bufStarting = bufInputs.length > 0 && bufStartingN === bufInputs.length;
-  const bufOk = settled.filter((i) => i.state === 'Streaming' || (i.state === 'Unstable' && !i.recentGlitch)).length;
-  const bufBad = settled.filter((i) => i.state === 'NoData' || i.state === 'Silence').length;
+  const bufOk = settled.filter((i) => i.state === 'Streaming' || (i.state === 'Unstable' && !i.recentGlitch) || i.noLevels).length;
+  const bufBad = settled.filter((i) => i.state === 'NoData' || (i.state === 'Silence' && !i.noLevels)).length;
   const bufUnstable = settled.filter((i) => i.state === 'Unstable' && i.recentGlitch).length;
   const alarms = warn + err + bufBad;
   const card = (title, val, sub, valCls = '', tip = '', attrs = '') =>
