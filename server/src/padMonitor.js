@@ -122,9 +122,94 @@ export function decodeDabText(raw, charset) {
 // DL+ content types shown by the interface (TS 102 980 Annex A)
 export const DLPLUS_TYPES = { 1: 'title', 2: 'album', 4: 'artist', 9: 'band', 33: 'programmeNow' };
 
+// ── MOT slideshow (EN 301 234 + EN 300 401 §5.3.3 MSC data groups, TS 101 499 SLS) ──
+// MOT objects of one service, reassembled from their data groups (type 3 = header, 4 = body).
+// onFile({ transportId, contentType, contentSubType, data }) once an object is complete.
+const MOT_MAX_BODY = 512 * 1024;      // an SLS slide is ≤ 50 kB (Simple Profile); larger = ignored
+const MOT_MAX_OBJECTS = 4;            // objects being received at once (oldest dropped)
+export function createMotAssembler(onFile) {
+  const objects = new Map();          // transportId → { header: Map, headerLast, body: Map, bodyLast, info, done }
+
+  const complete = (segs, last) => {
+    if (last < 0) return null;
+    const parts = [];
+    for (let i = 0; i <= last; i++) { const p = segs.get(i); if (!p) return null; parts.push(p); }
+    return Buffer.concat(parts);
+  };
+
+  function check(tid, o) {
+    if (!o.info) {
+      const h = complete(o.header, o.headerLast);
+      if (!h || h.length < 7) return;
+      o.info = {
+        bodySize: (h[0] << 20) | (h[1] << 12) | (h[2] << 4) | (h[3] >> 4),
+        contentType: (h[5] >> 1) & 0x3F,
+        contentSubType: ((h[5] & 0x01) << 8) | h[6],
+      };
+    }
+    if (o.done || o.info.bodySize > MOT_MAX_BODY) return;
+    const body = complete(o.body, o.bodyLast);
+    if (!body || body.length !== o.info.bodySize) return;
+    o.done = true;
+    o.body = new Map();                // free the segments; the object stays known (repetitions ignored)
+    onFile({ transportId: tid, ...o.info, data: body });
+  }
+
+  // One MSC data group (CRC already checked by the caller when present)
+  function dataGroup(g) {
+    if (!g || g.length < 3) return;
+    const crcFlag = !!(g[0] & 0x40);
+    if (crcFlag && (g.length < 4 || crcCcitt(g, 0, g.length - 2) !== ((g[g.length - 2] << 8) | g[g.length - 1]))) return;
+    const ext = !!(g[0] & 0x80), segFlag = !!(g[0] & 0x20), uaFlag = !!(g[0] & 0x10), type = g[0] & 0x0F;
+    if (type !== 3 && type !== 4) return;
+    const end = g.length - (crcFlag ? 2 : 0);
+    let o = 2 + (ext ? 2 : 0);
+    let last = false, segNum = 0;
+    if (segFlag) { if (o + 2 > end) return; last = !!(g[o] & 0x80); segNum = ((g[o] & 0x7F) << 8) | g[o + 1]; o += 2; }
+    let tid = null;
+    if (uaFlag) {
+      if (o + 1 > end) return;
+      const tidFlag = !!(g[o] & 0x10), li = g[o] & 0x0F;
+      o++;
+      if (tidFlag && li >= 2 && o + 2 <= end) tid = (g[o] << 8) | g[o + 1];
+      o += li;
+    }
+    if (tid === null || o + 2 > end) return;
+    const segSize = ((g[o] & 0x1F) << 8) | g[o + 1];
+    o += 2;
+    const data = Buffer.from(g.subarray(o, Math.min(end, o + segSize)));
+    let obj = objects.get(tid);
+    if (!obj) {
+      obj = { header: new Map(), headerLast: -1, body: new Map(), bodyLast: -1, info: null, done: false };
+      objects.set(tid, obj);
+      while (objects.size > MOT_MAX_OBJECTS) objects.delete(objects.keys().next().value);
+    }
+    if (type === 3) {
+      // the same TransportId reused for another object (odr-padenc restarts its numbering at 0):
+      // a different first header segment starts the object again
+      if (obj.info && segNum === 0 && obj.header.get(0) && !obj.header.get(0).equals(data)) {
+        obj = { header: new Map(), headerLast: -1, body: new Map(), bodyLast: -1, info: null, done: false };
+        objects.set(tid, obj);
+      }
+      if (obj.info) return;
+      obj.header.set(segNum, data);
+      if (last) obj.headerLast = segNum;
+    } else {
+      if (obj.done) return;
+      obj.body.set(segNum, data);
+      if (last) obj.bodyLast = segNum;
+    }
+    check(tid, obj);
+  }
+
+  return { dataGroup };
+}
+
 // ── X-PAD / Dynamic Label decoder of one service ──
 const XPAD_LENS = [4, 6, 8, 12, 16, 24, 32, 48];
-export function createPadDecoder() {
+// MOT slideshow X-PAD application types: 12 = data group start, 13 = continuation (TS 101 499 / ODR-PadEnc)
+const MOT_APPTY = 12;
+export function createPadDecoder({ onSlide = null } = {}) {
   let lastCi = null;                  // { type, len } continued by an X-PAD without CI list
   let dg = Buffer.alloc(0);           // DL data group being assembled
   let dlSegs = new Map(), dlToggle = null;
@@ -222,6 +307,34 @@ export function createPadDecoder() {
     return dataGroup(group);
   }
 
+  // Data group length indicator (CI type 1): length of the next MOT data group
+  let dgli = Buffer.alloc(0), dgliLen = 0;
+  function dgliSubfield(start, data) {
+    if (start) dgli = Buffer.alloc(0);
+    else if (!dgli.length) return;
+    dgli = Buffer.concat([dgli, data]);
+    if (dgli.length < 4) return;
+    const g = dgli.subarray(0, 4);
+    dgli = Buffer.alloc(0);
+    if (crcCcitt(g, 0, 2) === ((g[2] << 8) | g[3])) dgliLen = ((g[0] & 0x3F) << 8) | g[1];
+  }
+  // MOT data group carried in X-PAD (start / continuation), length given by the DGLI before it
+  const mot = onSlide ? createMotAssembler((f) => {
+    const jpeg = f.data[0] === 0xFF && f.data[1] === 0xD8, png = f.data[0] === 0x89 && f.data[1] === 0x50;
+    if (f.contentType === 2 && (jpeg || png)) onSlide({ data: f.data, mime: png ? 'image/png' : 'image/jpeg', transportId: f.transportId });
+  }) : null;
+  let motParts = null, motLen = 0, motNeed = 0;
+  function motSubfield(start, data) {
+    if (start) { motNeed = dgliLen; dgliLen = 0; motParts = motNeed > 2 ? [] : null; motLen = 0; }
+    if (!motParts) return;
+    motParts.push(data);
+    motLen += data.length;
+    if (motLen < motNeed) return;
+    const g = Buffer.concat(motParts).subarray(0, motNeed);
+    motParts = null;
+    mot.dataGroup(g);
+  }
+
   // PAD of one AU. Returns true when a new / changed label is complete.
   function process(pad) {
     if (!pad || pad.fpad.length < 2) return false;
@@ -257,6 +370,12 @@ export function createPadDecoder() {
       if (ci.type === 2 || ci.type === 3) {
         if (dlSubfield(ci.type === 2, data)) changed = true;
         contType = 3;
+      } else if (mot && ci.type === 1) {
+        dgliSubfield(ciFlag, data);
+        contType = 1;
+      } else if (mot && (ci.type === MOT_APPTY || ci.type === MOT_APPTY + 1)) {
+        motSubfield(ci.type === MOT_APPTY, data);
+        contType = MOT_APPTY + 1;
       } else contType = ci.type === 1 ? 1 : (ci.type % 2 === 0 ? ci.type + 1 : ci.type);   // start → its continuation type
       offset += ci.len;
     }
@@ -298,7 +417,7 @@ export function createPadMonitor({ getTargets, log = () => {}, connect = (port) 
   };
 
   function entryFor(id) {
-    if (!results.has(id)) results.set(id, { dls: null, tags: [], artist: null, title: null, at: 0, superframes: 0, lastSf: 0 });
+    if (!results.has(id)) results.set(id, { dls: null, tags: [], artist: null, title: null, at: 0, superframes: 0, lastSf: 0, slide: null });
     return results.get(id);
   }
 
@@ -307,8 +426,12 @@ export function createPadMonitor({ getTargets, log = () => {}, connect = (port) 
     for (const t of list) {
       const old = bySubch.get(t.subchId);
       if (old && old.id === t.id) { next.set(t.subchId, old); continue; }
-      const pad = createPadDecoder();
       const r = entryFor(t.id);
+      // last complete slide (JPEG / PNG bytes, ≤ 512 kB) kept in memory, served by getSlide()
+      const pad = createPadDecoder({ onSlide: (sl) => {
+        if (r.slide && r.slide.data.equals(sl.data)) return;   // repetition of the slide on air
+        r.slide = { data: sl.data, mime: sl.mime, at: Date.now() };
+      } });
       const onAu = (au) => {
         if (!pad.process(extractPad(au))) return;
         const l = pad.label;
@@ -380,10 +503,13 @@ export function createPadMonitor({ getTargets, log = () => {}, connect = (port) 
     const now = Date.now();
     for (const [id, r] of results) {
       out[id] = { dls: r.dls, artist: r.artist, title: r.title, tags: r.tags, updatedAt: r.at || null,
-        receiving: now - r.lastSf < 5000 };
+        receiving: now - r.lastSf < 5000,
+        slide: r.slide ? { at: r.slide.at, mime: r.slide.mime, size: r.slide.data.length } : null };
     }
     return { connected: !!sock, services: out };
   }
 
-  return { sync, state, stop: () => { close(); bySubch = new Map(); results.clear(); }, _data: data, _stats: () => stats };
+  const getSlide = (id) => results.get(id)?.slide || null;
+
+  return { sync, state, getSlide, stop: () => { close(); bySubch = new Map(); results.clear(); }, _data: data, _stats: () => stats };
 }
