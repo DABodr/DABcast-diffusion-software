@@ -557,9 +557,13 @@ export class AppState {
     const idx = this.preset.services.findIndex((s) => s.id === id);
     if (idx === -1) throw new Error(`Unknown service: ${id}`);
 
-    // lock certain fields while ON AIR
-    const locked = this.muxRunning;
+    // lock certain fields while ON AIR — except for a service that is OFF (left out of the .mux, no
+    // encoder: same rule as deleteService) and stays OFF: nothing of it is on air, so editing it
+    // never needs a multiplex restart. Turning it ON still goes through Stop → PATCH → Start.
     const existing = this.preset.services[idx];
+    const offAir = existing.enabled === false && patch.enabled !== true
+      && !this.pm.isRunning(`svc:${id}:audioenc`) && !this.pm.isRunning(`svc:${id}:padenc`);
+    const locked = this.muxRunning && !offAir;
 
     const next = structuredClone(existing);
 

@@ -20,6 +20,7 @@ const MUX_RESTART_FIELDS = ['f_pi','f_ps8','f_ps16','f_bitrate','f_prot','f_sr',
 let restartSnapshot = null;   // field values when the edit dialog opened ON AIR (null otherwise)
 const restartFieldValues = () => MUX_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
 const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
+  && STATE.preset?.services?.find((s) => s.id === editingId)?.enabled !== false   // OFF service: not in the .mux, saved without restart
   && restartFieldValues().some((v, i) => v !== restartSnapshot[i]));
 // Fields whose ON AIR change restarts only this service's encoder (setService: source / URI, gain, drift)
 const ENC_RESTART_FIELDS = ['f_src', 'f_uri', 'f_gain', 'f_drift'];
@@ -1301,6 +1302,7 @@ function openDialogFor(service) {
 
   $('#dlgTitle').textContent = editingId ? `Edit: ${service?.identity?.ps8}` : 'Add service';
   $('#dlgLockHint').textContent = !locked ? ''
+    : editingId && service?.enabled === false ? 'ON AIR: this service is OFF — changes are saved without restarting the multiplex'
     : editingId ? 'ON AIR: changing identity, bitrate, protection or audio format restarts the whole multiplex on save · audio gain restarts only this service’s encoder (2–3 s) · encoder buffer alone applies at the next mux Start'
     : 'ON AIR: the new service is added OFF — press its ON button to put it on air (restarts the multiplex)';
 
