@@ -1,7 +1,7 @@
 // Tests for the web player helpers (no process is spawned here)
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePcmFormat, findBin, missingPlayerTools, acquireListenerSlot, playerListeners, makeMeter, playerLevels, makePcmSanitizer, trimAligned } from '../src/player.js';
+import { parsePcmFormat, findBin, missingPlayerTools, acquireListenerSlot, playerListeners, makeMeter, playerLevels, makePcmSanitizer, trimAligned, stopFfmpeg } from '../src/player.js';
 
 describe('player — parsePcmFormat', () => {
   it('reads the PCM format printed by dablin', () => {
@@ -141,4 +141,18 @@ describe('player — 16-bit integer PCM (fdk-aac builds of dablin)', () => {
     assert.deepEqual(parts.map((p) => p.length), [4, 8]);
     assert.deepEqual(Buffer.concat(parts), src);
   });
+});
+
+describe('player: stopping ffmpeg (stopFfmpeg)', () => {
+  // a real ffmpeg waiting for input from Node, as when the listener leaves: SIGTERM alone left it running
+  it('ends an ffmpeg whose input is still open', { skip: !findBin('ffmpeg') && 'ffmpeg not installed' }, async () => {
+    const { spawn } = await import('node:child_process');
+    const ff = spawn('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 's16le', '-ar', '48000', '-ac', '2', '-i', 'pipe:0', '-f', 'null', '-'], { stdio: ['pipe', 'ignore', 'ignore'] });
+    ff.stdin.write(Buffer.alloc(48000 * 4));
+    await new Promise((r) => setTimeout(r, 500));
+    const exited = new Promise((r) => ff.on('exit', () => r(true)));
+    stopFfmpeg(ff);
+    assert.equal(await Promise.race([exited, new Promise((r) => setTimeout(() => r(false), 2500))]), true);
+  });
+  it('accepts null (nothing started)', () => { stopFfmpeg(null); });
 });
