@@ -1135,7 +1135,9 @@ svcTableBody.addEventListener('click', (e) => {
   if (!tr) return;
   const svcId = tr.dataset.serviceId;
   const rot = slideRotation.get(svcId);
-  if (!rot || !rot.files.length) return;
+  const dsvc = STATE?.preset?.services?.find((x) => x.id === svcId);
+  const decoded = !!(dsvc && plDirect(dsvc) && directMeta(dsvc)?.slide);   // slide read from the mux (no rotation)
+  if (!decoded && (!rot || !rot.files.length)) return;
   slidePreviewSvcId = svcId;
   const dlg = $('#dlgSlidePreview');
   const previewImg = $('#slidePreviewImg');

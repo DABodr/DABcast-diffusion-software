@@ -127,8 +127,9 @@ export const DLPLUS_TYPES = { 1: 'title', 2: 'album', 4: 'artist', 9: 'band', 33
 // onFile({ transportId, contentType, contentSubType, data }) once an object is complete.
 const MOT_MAX_BODY = 512 * 1024;      // an SLS slide is ≤ 50 kB (Simple Profile); larger = ignored
 const MOT_MAX_OBJECTS = 4;            // objects being received at once (oldest dropped)
+const MOT_MAX_KEPT = MOT_MAX_BODY + 64 * 1024;   // bytes kept per object (header + body segments)
 export function createMotAssembler(onFile) {
-  const objects = new Map();          // transportId → { header: Map, headerLast, body: Map, bodyLast, info, done }
+  const objects = new Map();          // transportId → { header: Map, headerLast, body: Map, bodyLast, info, bytes }
 
   const complete = (segs, last) => {
     if (last < 0) return null;
@@ -147,11 +148,15 @@ export function createMotAssembler(onFile) {
         contentSubType: ((h[5] & 0x01) << 8) | h[6],
       };
     }
-    if (o.done || o.info.bodySize > MOT_MAX_BODY) return;
+    if (o.info.bodySize > MOT_MAX_BODY) return;
     const body = complete(o.body, o.bodyLast);
     if (!body || body.length !== o.info.bodySize) return;
-    o.done = true;
-    o.body = new Map();                // free the segments; the object stays known (repetitions ignored)
+    // free the segments and reassemble the next repetition too: a TransportId reused for another
+    // picture with the same header (same size) must not keep the old one; identical repetitions
+    // are ignored by the caller (byte comparison)
+    for (const p of o.body.values()) o.bytes -= p.length;
+    o.body = new Map();
+    o.bodyLast = -1;
     onFile({ transportId: tid, ...o.info, data: body });
   }
 
@@ -180,7 +185,7 @@ export function createMotAssembler(onFile) {
     const data = Buffer.from(g.subarray(o, Math.min(end, o + segSize)));
     let obj = objects.get(tid);
     if (!obj) {
-      obj = { header: new Map(), headerLast: -1, body: new Map(), bodyLast: -1, info: null, done: false };
+      obj = { header: new Map(), headerLast: -1, body: new Map(), bodyLast: -1, info: null, bytes: 0 };
       objects.set(tid, obj);
       while (objects.size > MOT_MAX_OBJECTS) objects.delete(objects.keys().next().value);
     }
@@ -188,17 +193,17 @@ export function createMotAssembler(onFile) {
       // the same TransportId reused for another object (odr-padenc restarts its numbering at 0):
       // a different first header segment starts the object again
       if (obj.info && segNum === 0 && obj.header.get(0) && !obj.header.get(0).equals(data)) {
-        obj = { header: new Map(), headerLast: -1, body: new Map(), bodyLast: -1, info: null, done: false };
+        obj = { header: new Map(), headerLast: -1, body: new Map(), bodyLast: -1, info: null, bytes: 0 };
         objects.set(tid, obj);
       }
       if (obj.info) return;
-      obj.header.set(segNum, data);
-      if (last) obj.headerLast = segNum;
-    } else {
-      if (obj.done) return;
-      obj.body.set(segNum, data);
-      if (last) obj.bodyLast = segNum;
-    }
+    } else if (obj.info && obj.info.bodySize > MOT_MAX_BODY) return;     // too large: never kept
+    const segs = type === 3 ? obj.header : obj.body;
+    const prev = segs.get(segNum);
+    obj.bytes += data.length - (prev ? prev.length : 0);
+    if (obj.bytes > MOT_MAX_KEPT) { objects.delete(tid); return; }      // oversized / never completed
+    segs.set(segNum, data);
+    if (last) { if (type === 3) obj.headerLast = segNum; else obj.bodyLast = segNum; }
     check(tid, obj);
   }
 

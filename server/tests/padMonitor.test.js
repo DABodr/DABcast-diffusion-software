@@ -274,7 +274,34 @@ describe('padMonitor — MOT slideshow', () => {
     assert.ok(files[0].data.equals(img));
     assert.equal(files[0].contentType, 2);
     for (const k of [0, 1, 2]) mot.dataGroup(motGroup(4, 0x1234, k, k === 2, img.subarray(k * 100, k * 100 + 100)));
-    assert.equal(files.length, 1);   // repetition of the same object: not delivered again
+    assert.equal(files.length, 2);   // each repetition is reassembled (the decoder drops identical ones)
+    assert.ok(files[1].data.equals(img));
+  });
+
+  it('a TransportId reused for another picture with the same header is delivered again', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const a = jpeg(50, 1), b = jpeg(50, 2);
+    mot.dataGroup(motGroup(3, 1, 0, true, motHeader(a.length)));
+    mot.dataGroup(motGroup(4, 1, 0, true, a));
+    mot.dataGroup(motGroup(3, 1, 0, true, motHeader(b.length)));
+    mot.dataGroup(motGroup(4, 1, 0, true, b));
+    assert.equal(files.length, 2);
+    assert.ok(files[1].data.equals(b));
+  });
+
+  it('drops an object whose segments exceed the size limit, header or not', () => {
+    const files = [];
+    const mot = createMotAssembler((f) => files.push(f));
+    const img = jpeg(200, 4);
+    mot.dataGroup(motGroup(4, 5, 1, true, img.subarray(100)));
+    const junk = Buffer.alloc(8000, 0xAA);
+    for (let k = 2; k < 80; k++) mot.dataGroup(motGroup(4, 5, k, false, junk));   // 624 kB > limit
+    mot.dataGroup(motGroup(3, 5, 0, true, motHeader(img.length)));
+    mot.dataGroup(motGroup(4, 5, 0, false, img.subarray(0, 100)));
+    assert.equal(files.length, 0);   // segment 1 was dropped with the oversized object
+    mot.dataGroup(motGroup(4, 5, 1, true, img.subarray(100)));
+    assert.equal(files.length, 1);
   });
 
   it('a TransportId reused for another picture (encoder restarted) is delivered again', () => {
