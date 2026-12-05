@@ -155,8 +155,10 @@ export function createPadDecoder() {
     if (cmd && cmd.length >= 4 && (cmd[0] >> 4) === 0) {     // DL Plus tags command
       const chars = Array.from(text);
       const nt = (cmd[0] & 0x03) + 1;
+      const itemRunning = (cmd[0] & 0x04) !== 0;           // TS 102 980 §5.2.1: ITEM.* not shown while 0
       for (let i = 0; i < nt && 3 + i * 3 < cmd.length; i++) {
         const type = cmd[1 + i * 3] & 0x7F;
+        if (!itemRunning && type >= 1 && type <= 11) continue;
         const start = cmd[2 + i * 3] & 0x7F;
         const len = (cmd[3 + i * 3] & 0x7F) + 1;
         if (type) tags.push({ type, text: chars.slice(start, start + len).join('') });

@@ -25,8 +25,8 @@ function dlGroups(text, { toggle = 0, charset = 15 } = {}) {
   });
 }
 // DL Plus tags command (TS 102 980): tags = [[type, start, length]]
-function dlPlusGroup(tags, { link = 0 } = {}) {
-  const body = [((tags.length - 1) & 0x03) | 0x04, ...tags.flatMap(([t, s, l]) => [t, s, l - 1])];
+function dlPlusGroup(tags, { link = 0, running = true } = {}) {
+  const body = [((tags.length - 1) & 0x03) | (running ? 0x04 : 0), ...tags.flatMap(([t, s, l]) => [t, s, l - 1])];
   return withCrc([0x60 | 0x10 | 0x02, (link << 7) | (body.length - 1), ...body]);
 }
 const removeLabelGroup = (toggle = 0) => withCrc([(toggle << 7) | 0x10 | 0x01, 0x00]);
@@ -180,6 +180,13 @@ describe('padMonitor — Dynamic Label', () => {
     feed(dec, dlGroups('Édith Piaf - La Vie en rose'));
     feed(dec, [dlPlusGroup([[4, 0, 10], [1, 13, 14]])]);
     assert.deepEqual(dec.label.tags, [{ type: 4, text: 'Édith Piaf' }, { type: 1, text: 'La Vie en rose' }]);
+  });
+
+  it('DL Plus with Item Running = 0: item tags (artist, title) are not shown, others are', () => {
+    const dec = createPadDecoder();
+    feed(dec, dlGroups('Pub - www.radio.fr'));
+    feed(dec, [dlPlusGroup([[4, 0, 3], [39, 6, 12]], { running: false })]);
+    assert.deepEqual(dec.label.tags, [{ type: 39, text: 'www.radio.fr' }]);
   });
 
   it('DL Plus of another label (link bit ≠ toggle) is not applied', () => {
