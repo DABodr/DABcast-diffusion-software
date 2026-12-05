@@ -67,13 +67,25 @@ function truncate(mode, s, maxLen) {
 }
 
 /**
+ * One DL_PLUS_TAG line as odr-padenc expects it: "<type> <start marker> <length marker>", copied as
+ * they are into the DL+ command (ETSI TS 102 980: length marker = length − 1, 0–127). Positions count
+ * characters of the text sent on air: odr-padenc converts the UTF-8 DLS file to EBU Latin (DABcast never
+ * passes -C), one byte per Unicode character, so UTF-8 byte offsets shifted the tags after an accent.
+ * A tag with nothing to cover (length < 1) is left out.
+ */
+function tagLine(type, start, length) {
+  if (!(length >= 1) || start < 0 || start > 127) return '';
+  return `DL_PLUS_TAG=${type} ${start} ${Math.min(length, 128) - 1}\n`;
+}
+
+/**
  * Build DL+ file content with parameters block and payload.
  *
  * @param {Object} options
  * @param {string} options.artist - Artist name
  * @param {string} options.title - Track title
  * @param {string} [options.url] - Optional homepage URL (PROGRAMME.HOMEPAGE tag 39)
- * @param {"bytes"|"chars"} [options.offsetMode="bytes"] - Offset calculation mode
+ * @param {"bytes"|"chars"} [options.offsetMode="bytes"] - Length limit mode (UTF-8 bytes or characters); tag positions are always EBU Latin characters
  * @param {number} [options.maxPayloadLen=128] - Maximum payload length before tag calculation
  * @returns {string} DL+ file content with parameters block
  */
@@ -112,18 +124,19 @@ export function buildDlPlusFileContent({
     url = lines[1] || ''; // URL might be cut off
   }
 
-  // Calculate offsets and lengths
-  const artLen = len(offsetMode, artist);
-  const sepLen = len(offsetMode, ' - ');
+  // Calculate offsets and lengths, in characters of the EBU Latin text sent by odr-padenc
+  const artLen = charLen(artist);
+  const sepLen = charLen(' - ');
   const titleStart = artLen + sepLen;
-  const titleLen = len(offsetMode, title);
+  // a title cut away by the limit keeps its original value above: tag only what is in the payload
+  const titleLen = Math.min(charLen(title), charLen(payload.split('\n')[0]) - titleStart);
 
   let urlStart = 0;
   let urlLen = 0;
   if (url) {
     const nowPlayingLine = `${artist} - ${title}`;
-    urlStart = len(offsetMode, nowPlayingLine) + len(offsetMode, '\n');
-    urlLen = len(offsetMode, url);
+    urlStart = charLen(nowPlayingLine) + charLen('\n');
+    urlLen = charLen(url);
   }
 
   // Build DL+ parameters block
@@ -134,14 +147,14 @@ export function buildDlPlusFileContent({
   dlplus += 'DL_PLUS_ITEM_RUNNING=1\n';
 
   // ITEM.ARTIST (tag 4)
-  dlplus += `DL_PLUS_TAG=4 0 ${artLen}\n`;
+  dlplus += tagLine(4, 0, artLen);
 
   // ITEM.TITLE (tag 1)
-  dlplus += `DL_PLUS_TAG=1 ${titleStart} ${titleLen}\n`;
+  dlplus += tagLine(1, titleStart, titleLen);
 
   if (url && urlLen > 0) {
     // PROGRAMME.HOMEPAGE (tag 39)
-    dlplus += `DL_PLUS_TAG=39 ${urlStart} ${urlLen}\n`;
+    dlplus += tagLine(39, urlStart, urlLen);
   }
 
   dlplus += '##### parameters } #####\n';
@@ -153,7 +166,7 @@ export function buildDlPlusFileContent({
 /**
  * DL+ for a free DLS text (JSON 'DLS key'): ITEM.ARTIST / ITEM.TITLE tags placed where the artist and
  * title of the feed appear in the text (exact case first, then any case). The text is sent as it is
- * (cut to maxPayloadLen first); a name not found in it, or cut by the limit, gets no tag. Never the
+ * (cut to maxPayloadLen first, in offsetMode units); positions are EBU Latin characters (see tagLine); a name not found in it, or cut by the limit, gets no tag. Never the
  * "Artist - Title" split: a free text with a " - " gets no invented tags.
  *
  * @param {Object} [options.found] - filled with { artist, title }: the parts of the text really tagged ('' = no tag)
@@ -175,7 +188,7 @@ export function buildDlPlusForText({ text, artist = '', title = '', offsetMode =
         const end = i + ndl.length;
         if (taken.some(([a, b]) => i < b && end > a)) continue;
         taken.push([i, end]);
-        return { start: len(offsetMode, payload.slice(0, i)), length: len(offsetMode, payload.slice(i, end)), str: payload.slice(i, end) };
+        return { start: charLen(payload.slice(0, i)), length: charLen(payload.slice(i, end)), str: payload.slice(i, end) };
       }
     }
     return null;
@@ -185,8 +198,8 @@ export function buildDlPlusForText({ text, artist = '', title = '', offsetMode =
   if (found) { found.artist = a?.str || ''; found.title = t?.str || ''; }
   if (!t && !a) return null;
   let dlplus = '##### parameters { #####\nDL_PLUS=1\nDL_PLUS_ITEM_TOGGLE=0\nDL_PLUS_ITEM_RUNNING=1\n';
-  if (a) dlplus += `DL_PLUS_TAG=4 ${a.start} ${a.length}\n`;
-  if (t) dlplus += `DL_PLUS_TAG=1 ${t.start} ${t.length}\n`;
+  if (a) dlplus += tagLine(4, a.start, a.length);
+  if (t) dlplus += tagLine(1, t.start, t.length);
   dlplus += '##### parameters } #####\n';
   return dlplus + payload;
 }
