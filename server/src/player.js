@@ -13,6 +13,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 
+// ffmpeg reads its input from Node (pipe): SIGTERM alone is ignored while it waits for data that will
+// never come, so each stopped listen / cancelled measurement left an ffmpeg running. Close its input
+// first (EOF: it ends), then SIGTERM, and SIGKILL if it is still there 3 s later.
+export function stopFfmpeg(ff) {
+  if (!ff) return;
+  try { ff.stdin?.destroy(); } catch { /* ignore */ }
+  try { ff.kill('SIGTERM'); } catch { /* ignore */ }
+  const t = setTimeout(() => { if (ff.exitCode === null && ff.signalCode === null) { try { ff.kill('SIGKILL'); } catch { /* ignore */ } } }, 3000);
+  t.unref?.();
+}
+
 export const PLAYER_MAX_LISTENERS = 2;
 const FORMAT_TIMEOUT_MS = 15000;   // dablin must find the service and report its PCM format
 
@@ -159,7 +170,7 @@ export function streamService({ port, subchId, dabPlus = true, key = '', req, re
     if (key) meters.delete(key);
     try { sock?.destroy(); } catch { /* ignore */ }
     try { dablin?.kill('SIGTERM'); } catch { /* ignore */ }
-    try { ffmpeg?.kill('SIGTERM'); } catch { /* ignore */ }
+    stopFfmpeg(ffmpeg);
     if (!res.headersSent) res.status(502).json({ error: why });
     else res.end();
     if (normal) {

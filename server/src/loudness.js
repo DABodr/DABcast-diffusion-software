@@ -11,7 +11,8 @@
 // measurement or on cancel. Results are kept in memory only.
 import net from 'node:net';
 import { spawn } from 'node:child_process';
-import { parsePcmFormat, makePcmSanitizer } from './player.js';
+import { parsePcmFormat, makePcmSanitizer, stopFfmpeg } from './player.js';
+
 
 export const LOUDNESS_DURATIONS = [30, 60, 120, 300];   // seconds of audio per service
 const FORMAT_TIMEOUT_MS = 15000;
@@ -54,7 +55,7 @@ export function measureLoudness({ port, subchId, seconds, dabPlus = true }, done
     clearTimeout(timer);
     try { sock?.destroy(); } catch { /* ignore */ }
     try { dablin?.kill('SIGTERM'); } catch { /* ignore */ }
-    try { ffmpeg?.kill('SIGTERM'); } catch { /* ignore */ }
+    stopFfmpeg(ffmpeg);
     done(r);
   };
   const fail = (error) => end({ ok: false, error });
