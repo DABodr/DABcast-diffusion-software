@@ -123,6 +123,20 @@ function maybeFetchMuxStats() {
     if (dlgLevels?.open) renderLevels();
   }).catch(() => { /* stats are best-effort */ });
 }
+// DLS / DL+ of the ZMQ/EDI direct inputs, decoded by the server from the mux output (/api/direct/meta),
+// fetched at most every 5 s while ON AIR with at least one direct service ON. Display only.
+let DIRECT_META = null;
+let _directMetaAt = 0;
+function maybeFetchDirectMeta() {
+  const any = STATE?.muxRunning && (STATE.preset?.services || []).some((s) => s.enabled !== false && ['ZMQ', 'EDI'].includes(String(s.input?.mode || '').toUpperCase()));
+  if (!any) { DIRECT_META = null; return; }
+  if (Date.now() - _directMetaAt < 5000) return;
+  _directMetaAt = Date.now();
+  api('/api/direct/meta').then((d) => { DIRECT_META = d; render(); }).catch(() => { /* best-effort */ });
+}
+// { dls, artist, title } read from the multiplex for a direct service, null when nothing decoded yet
+const directMeta = (svc) => (STATE?.muxRunning ? DIRECT_META?.services?.[svc.id] : null) || null;
+
 // v1.4 table view prefs (display only — never written to ui.order)
 const VIEW = { q: '', sort: 'order', compact: false };
 try { Object.assign(VIEW, JSON.parse(localStorage.getItem('dabcast.view') || '{}'), { q: '' }); } catch { /* ignore */ }
@@ -1013,11 +1027,14 @@ function render() {
       ['', vuMeter(!STATE.muxRunning ? null
         : ['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase()) ? muxPeakLevels(MUX_STATS?.inputs?.[svc.id])
         : svc.runtime?.audioLevels)],
-      // ZMQ/EDI direct: DLS / DL+ travel in the external encoder's PAD — DABcast's own DLS is not broadcast
+      // ZMQ/EDI direct: DLS / DL+ travel in the external encoder's PAD — DABcast's own DLS is not broadcast;
+      // the text shown is the one decoded from the multiplex output (/api/direct/meta)
       ['muted col-dls', isDirectInput
-        ? '<div class="dls-text" title="DLS and DL+ are sent by the external encoder (PAD of the ZMQ/EDI input)">from encoder</div>'
+        ? (directMeta(svc)?.dls != null
+          ? `<div class="dls-text" title="${esc(`${directMeta(svc).dls} — read from the multiplex (sent by the external encoder)`)}">${esc(directMeta(svc).dls)}</div>`
+          : '<div class="dls-text" title="DLS and DL+ are sent by the external encoder (PAD of the ZMQ/EDI input); none read from the multiplex yet">from encoder</div>')
         : `<div class="dls-text" title="${esc(dlsPreview)}">${esc(dlsPreview)}</div>`],
-      ['col-dlplus', svc.runtime?.dlplusActive && !isDirectInput ? '<span class="dlplus-icon" title="DL+ active">DL+</span>' : ''],
+      ['col-dlplus', (isDirectInput ? (directMeta(svc)?.artist || directMeta(svc)?.title) : svc.runtime?.dlplusActive) ? '<span class="dlplus-icon" title="DL+ active">DL+</span>' : ''],
       ['muted sls-cell', ''],  // placeholder — image handled separately
       ['row-actions col-actions', `<button class="btn btn-mini svc-toggle ${svc.enabled === false ? 'off' : 'on'}" data-act="toggle" data-id="${svc.id}" title="${svc.enabled === false ? 'Service OFF (not in the multiplex) — click to put it back on air' : 'Service ON — click to take it off the multiplex'}">${svc.enabled === false ? 'OFF' : 'ON'}</button><button class="btn btn-mini" data-act="edit" data-id="${svc.id}">Edit</button><button class="btn btn-mini" data-act="del" data-id="${svc.id}">Del</button>`],
     ];
@@ -1485,6 +1502,7 @@ async function refresh() {
     render();
     if (dlgMux.open) updateMuxRestartWarn();   // banner follows a Start / Stop while the panel is open
     maybeFetchMuxStats();
+    maybeFetchDirectMeta();
     maybeFetchSysLoad();
     if (STATE.mustChangePassword && !pwdDialogShown) {
       pwdDialogShown = true;
@@ -2557,13 +2575,14 @@ function renderPlayer() {
     `${svc.dab?.bitrateKbps ?? '?'} kbps`, plDirect(svc) ? `${svc.input.mode} input` : (svc.audio?.codec || 'HE-AAC v1'),
     ptyOpt ? ptyOpt.textContent : ''].filter(Boolean).join(' · ');
   // DLS / DL+ (same text as the services table)
-  const dls = plDirect(svc) ? '' : (svc.runtime?.currentDls || (svc.metadata?.defaultDlsAllowed !== false ? (svc.metadata?.defaultDls || '') : ''));
+  const dm = plDirect(svc) ? directMeta(svc) : null;   // direct input: DLS / DL+ read from the multiplex
+  const dls = plDirect(svc) ? (dm?.dls || '') : (svc.runtime?.currentDls || (svc.metadata?.defaultDlsAllowed !== false ? (svc.metadata?.defaultDls || '') : ''));
   let dlp = '';
-  const dp = dlplusParts(svc.runtime, dls);
+  const dp = dm ? (dm.artist || dm.title ? { artist: dm.artist, title: dm.title } : null) : dlplusParts(svc.runtime, dls);
   if (dp) dlp = `<span class="pl-tag">DL+</span>${[dp.title ? `<b>${esc(dp.title)}</b>` : '', esc(dp.artist || '')].filter(Boolean).join(' — ')}`;
   const dlpEl = $('#plDlplus');
   if (dlpEl._last !== dlp) { dlpEl.innerHTML = dlp; dlpEl._last = dlp; }
-  $('#plDls').textContent = plDirect(svc) ? 'DLS, DL+ and slides are sent by the remote encoder (not shown here).' : (dls ? `DLS: ${dls}` : 'No DLS text');
+  $('#plDls').textContent = plDirect(svc) && !dls ? 'DLS, DL+ and slides are sent by the remote encoder (no DLS read yet).' : (dls ? `DLS: ${dls}` : 'No DLS text');
   // Slide: the one shown in the services table (rotation + covers), else the logo
   // Slideshow disabled (pad.sls.enabled === false): nothing goes on air, so no slide here either
   const slideshowOff = svc.pad?.sls?.enabled === false;
