@@ -18,22 +18,22 @@ const payload = (content) => content.split('##### parameters } #####\n')[1];
 describe('buildDlPlusForText — DL+ tags inside a free DLS text', () => {
   it('places artist (4) and title (1) where they appear, text unchanged', () => {
     const c = buildDlPlusForText({ text: 'Now on Radio X: One More Time by Daft Punk', artist: 'Daft Punk', title: 'One More Time' });
-    assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 33 9', 'DL_PLUS_TAG=1 16 13']);
+    assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 33 8', 'DL_PLUS_TAG=1 16 12']);
     assert.equal(payload(c), 'Now on Radio X: One More Time by Daft Punk');
   });
 
-  it('counts UTF-8 bytes by default (accents), characters in chars mode', () => {
+  it('counts characters of the EBU Latin text (accents = 1), whatever the offset mode', () => {
     const text = 'Écoutez Zaz — Je veux';
     const bytes = buildDlPlusForText({ text, artist: 'Zaz', title: 'Je veux' });
-    assert.deepEqual(tags(bytes), ['DL_PLUS_TAG=4 9 3', 'DL_PLUS_TAG=1 17 7']);   // É = 2 bytes, — = 3 bytes
+    assert.deepEqual(tags(bytes), ['DL_PLUS_TAG=4 8 2', 'DL_PLUS_TAG=1 14 6']);   // odr-padenc: É, — = 1 byte each
     const chars = buildDlPlusForText({ text, artist: 'Zaz', title: 'Je veux', offsetMode: 'chars' });
-    assert.deepEqual(tags(chars), ['DL_PLUS_TAG=4 8 3', 'DL_PLUS_TAG=1 14 7']);
+    assert.deepEqual(tags(chars), ['DL_PLUS_TAG=4 8 2', 'DL_PLUS_TAG=1 14 6']);
   });
 
   it('finds a name written in another case, and says what it tagged as written in the text', () => {
     const found = {};
     const c = buildDlPlusForText({ text: 'DAFT PUNK - one more time', artist: 'Daft Punk', title: 'One More Time', found });
-    assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 0 9', 'DL_PLUS_TAG=1 12 13']);
+    assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 0 8', 'DL_PLUS_TAG=1 12 12']);
     assert.deepEqual(found, { artist: 'DAFT PUNK', title: 'one more time' });
     const none = {};
     buildDlPlusForText({ text: 'Get Lucky', artist: 'Daft Punk', title: 'Get Lucky', found: none });
@@ -41,7 +41,7 @@ describe('buildDlPlusForText — DL+ tags inside a free DLS text', () => {
   });
 
   it('tags only what is in the text; nothing found = null (plain DLS)', () => {
-    assert.deepEqual(tags(buildDlPlusForText({ text: 'The Morning show: Get Lucky', artist: 'Daft Punk', title: 'Get Lucky' })), ['DL_PLUS_TAG=1 18 9']);
+    assert.deepEqual(tags(buildDlPlusForText({ text: 'The Morning show: Get Lucky', artist: 'Daft Punk', title: 'Get Lucky' })), ['DL_PLUS_TAG=1 18 8']);
     assert.equal(buildDlPlusForText({ text: 'The Morning show with Paul', artist: 'Daft Punk', title: 'Get Lucky' }), null);
   });
 
@@ -58,7 +58,7 @@ describe('buildDlPlusForText — DL+ tags inside a free DLS text', () => {
 
   it('artist and title never share the same place', () => {
     const c = buildDlPlusForText({ text: 'Toto by Toto', artist: 'Toto', title: 'Toto' });
-    assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 8 4', 'DL_PLUS_TAG=1 0 4']);
+    assert.deepEqual(tags(c), ['DL_PLUS_TAG=4 8 3', 'DL_PLUS_TAG=1 0 3']);
   });
 });
 
@@ -88,7 +88,7 @@ describe('metadata loop — JSON DLS key', () => {
     t.state._fetchText = async () => JSON.stringify(api);
     await t.tick();
     assert.equal(t.rt.currentDls, 'On air: Get Lucky by Daft Punk');
-    assert.deepEqual(tags(t.file()), ['DL_PLUS_TAG=4 21 9', 'DL_PLUS_TAG=1 8 9']);
+    assert.deepEqual(tags(t.file()), ['DL_PLUS_TAG=4 21 8', 'DL_PLUS_TAG=1 8 8']);
     assert.equal(payload(t.file()), 'On air: Get Lucky by Daft Punk');
     assert.equal(t.rt.dlplusActive, true);
     assert.deepEqual(t.rt.dlplusTags, { artist: 'Daft Punk', title: 'Get Lucky' });   // shown by the UI
@@ -107,7 +107,7 @@ describe('metadata loop — JSON DLS key', () => {
     t.state._fetchText = async () => JSON.stringify({ now: { text: '', artist: 'Daft Punk', title: 'Get Lucky' } });
     await t.tick();
     assert.equal(t.rt.currentDls, 'Daft Punk - Get Lucky');
-    assert.deepEqual(tags(t.file()), ['DL_PLUS_TAG=4 0 9', 'DL_PLUS_TAG=1 12 9']);
+    assert.deepEqual(tags(t.file()), ['DL_PLUS_TAG=4 0 8', 'DL_PLUS_TAG=1 12 8']);
     t.done();
   });
 
