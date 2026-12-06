@@ -545,6 +545,7 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .meta-adv .meta-help { margin-bottom: 8px; }
 .meta-inline { display: flex; flex-direction: row !important; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .meta-inline input { width: 80px; }
+.meta-inline.hidden { display: none; }   /* .meta-inline (display:flex) comes after .hidden: json-only rows stayed visible in ICY / manual mode */
 .meta-logo-col { text-align: center; flex-shrink: 0; }
 .meta-logo-note { font-size: 11px; color: var(--muted); margin-top: 4px; }
 .meta-card #slsImgWrap { width: 200px; height: 150px; border-radius: 8px; }
