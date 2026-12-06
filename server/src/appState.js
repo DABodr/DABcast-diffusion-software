@@ -7,7 +7,7 @@ import { ensureDir, readJson, writeJson, safeExists } from './fsutil.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
 import { convertToSlide as convertSlideImage } from './slideImage.js';
 import { buildAudioEncCommand, buildDabMuxCommand, buildPadEncCommand, buildDabModConfig, buildHackrfTransferCommand, buildProbeCommand } from './odr/commandBuilder.js';
-import { localHackrfOutput, sdrDeviceString, SDR_DEVICES } from './odr/outputs.js';
+import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN } from './odr/outputs.js';
 import { getDabmodValue } from './odr/dabmodRc.js';
 import { DEFAULT_FILTERTAPS } from './odr/filtertaps.js';
 import { validateService } from './odr/validate.js';
@@ -1724,9 +1724,11 @@ export class AppState {
         this.logger.line('mux', `SDR TX gain ${txGain} above the ${SDR_DEVICES[hk.device].label} maximum: ${gmax} used — set it in Multiplex & modulator`, 'WARN');
         txGain = gmax;
       }
-      if (digitalGain > 1) {
-        this.logger.line('mux', `SDR digital gain ${digitalGain} would clip the signal: 1 used — set it in Multiplex & modulator`, 'WARN');
-        digitalGain = 1;
+      if (digitalGain > SDR_MAX_DIGITAL_GAIN) {
+        this.logger.line('mux', `SDR digital gain ${digitalGain} above ${SDR_MAX_DIGITAL_GAIN}: ${SDR_MAX_DIGITAL_GAIN} used — set it in Multiplex & modulator`, 'WARN');
+        digitalGain = SDR_MAX_DIGITAL_GAIN;
+      } else if (digitalGain > 1) {
+        this.logger.line('mux', `SDR digital gain ${digitalGain} (above 1): more power, but the signal is clipped (distortion, spill on the adjacent channels)`, 'WARN');
       }
     }
     const dabmodConfig = buildDabModConfig({
