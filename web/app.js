@@ -3470,7 +3470,7 @@ function renderMuxStats(container, stats) {
 
 // System and components (operating system, ODR-mmbTools, GStreamer, VLC, dablin…): installed version,
 // newest one the system's package sources offer, newest published upstream. Loaded once per opening.
-const SYS_DOT = { ok: ['ok', 'up to date'], update: ['warn', 'update available'], source: ['info', 'built from source (not checked)'], missing: ['err', 'missing (required)'], absent: ['off', 'not installed'] };
+const SYS_DOT = { ok: ['ok', 'up to date'], update: ['warn', 'update available'], source: ['info', 'built from source (not checked)'], present: ['info', 'installed, not from a package (version not checked)'], unknown: ['off', 'could not be checked'], missing: ['err', 'missing (required)'], absent: ['off', 'not installed'] };
 const shortVer = (v) => (v ? String(v).replace(/^\d+:/, '').replace(/[+~-].*$/, '') : '—');
 function renderSysComponents(el, r) {
   if (!el) return;
@@ -3486,6 +3486,7 @@ function renderSysComponents(el, r) {
   if (missing.length) summary = `<div class="sys-summary err">✗ Missing: ${esc(missing.map((c) => c.name).join(', '))} — DABcast cannot run a multiplex without ${missing.length > 1 ? 'them' : 'it'} (install-tools.sh installs everything)</div>`;
   else if (updates.length) summary = `<div class="sys-summary warn">⚠ ${updates.length} update${updates.length > 1 ? 's' : ''} available for this system: <code>sudo apt update &amp;&amp; sudo apt full-upgrade</code></div>`;
   else summary = '<div class="sys-summary ok">✓ Everything DABcast needs is installed and up to date for this system</div>';
+  if (r.aptOk === false) summary += '<div class="sys-note">The package database did not answer in time: available versions could not be checked (try ↻ again).</div>';
   if (listsDays != null && listsDays > 7) summary += `<div class="sys-note">The package list was last refreshed ${listsDays} days ago: run <code>sudo apt update</code> to see newer versions.</div>`;
   if (upstream.length) summary += `<div class="sys-note">Newer releases on GitHub, not yet in your distribution's packages: ${esc(upstream.map((c) => `${c.name} ${c.upstream}`).join(', '))}.</div>`;
   const groups = new Map();
@@ -3493,8 +3494,8 @@ function renderSysComponents(el, r) {
     if (!groups.has(c.group)) groups.set(c.group, '');
     let rows = '';
     const [cls, label] = SYS_DOT[c.status] || ['off', c.status];
-    const binVer = c.sourceBuild ? _odrBinVersions?.[c.name] : null;
-    const installed = c.installed ? shortVer(c.installed) : (c.sourceBuild ? (binVer ? `${binVer} (source)` : 'source build') : '—');
+    const binVer = (c.sourceBuild || c.status === 'present') ? _odrBinVersions?.[c.name] : null;
+    const installed = c.installed ? shortVer(c.installed) : (c.sourceBuild ? (binVer ? `${binVer} (source)` : 'source build') : c.status === 'present' ? (binVer || 'installed') : '—');
     // same version number, new Debian revision (security fix…): show the revision, not "6.9.11 → 6.9.11"
     const noEpoch = (v) => String(v || '').replace(/^\d+:/, '');
     const latest = c.status !== 'update' ? ''

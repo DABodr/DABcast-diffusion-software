@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseOsRelease, parseAptPolicy, upstreamOf, newestTag, componentStatus, COMPONENTS } from '../src/systemCheck.js';
+import { parseOsRelease, parseAptPolicy, parseDpkgQuery, upstreamOf, newestTag, componentStatus, COMPONENTS } from '../src/systemCheck.js';
 
 describe('systemCheck — operating system', () => {
   it('reads PRETTY_NAME, id, version and codename of /etc/os-release', () => {
@@ -35,6 +35,16 @@ vlc:
   });
 });
 
+describe('systemCheck — dpkg-query', () => {
+  it('keeps installed packages only', () => {
+    const d = parseDpkgQuery('odr-dabmux\tii \t5.1.0+ds-1~bpo12+1\nvlc\trc \t3.0.21-1\nffmpeg:arm64\tii \t7:5.1.9-0+deb12u1\n');
+    assert.equal(d.get('odr-dabmux'), '5.1.0+ds-1~bpo12+1');
+    assert.equal(d.get('vlc'), undefined);   // removed, config files only
+    assert.equal(d.get('ffmpeg'), '7:5.1.9-0+deb12u1');
+    assert.equal(parseDpkgQuery('').size, 0);
+  });
+});
+
 describe('systemCheck — versions', () => {
   it('keeps the upstream part of a Debian version', () => {
     assert.equal(upstreamOf('5.1.0+ds-1~bpo12+1'), '5.1.0');
@@ -57,6 +67,8 @@ describe('systemCheck — status of a component', () => {
     assert.equal(componentStatus({ role: 'required', installed: null, candidate: '2' }), 'missing');
     assert.equal(componentStatus({ role: 'optional', installed: null, candidate: '2' }), 'absent');
     assert.equal(componentStatus({ role: 'recommended', installed: null, candidate: null }), 'absent');
+    // program found but no package info (installed by hand, or apt gave no answer): never 'missing'
+    assert.equal(componentStatus({ role: 'required', installed: null, candidate: null, binFound: true }), 'present');
   });
   it('lists the ODR-mmbTools, GStreamer, VLC, dablin, ffmpeg and ImageMagick', () => {
     const pkgs = COMPONENTS.map((c) => c.pkg);
