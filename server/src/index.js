@@ -1294,9 +1294,16 @@ function tailText(file, maxBytes = 400 * 1024) {
     } finally { fs.closeSync(fd); }
   } catch { return null; }
 }
+// Local time with its UTC offset: "2026-12-06T15:30:00+01:00"
+function localIsoTime(d = new Date()) {
+  const off = -d.getTimezoneOffset(), p = (n) => String(Math.floor(Math.abs(n))).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+    + `${off >= 0 ? '+' : '-'}${p(off / 60)}:${p(off % 60)}`;
+}
 app.get('/api/system/diagnostic', async (req, res) => {
   try {
     const { auth, ...safeSettings } = settings;   // no username / password hash
+    if (safeSettings.license?.key) safeSettings.license = { ...safeSettings.license, key: '(hidden)' };   // file meant to be shared
     const runtime = {};
     for (const svc of state.preset?.services || []) {
       const rt = state.serviceRuntime.get(svc.id) || {};
@@ -1316,7 +1323,8 @@ app.get('/api/system/diagnostic', async (req, res) => {
     const runtimeDir = path.resolve(dataDir, 'runtime');
     const body = {
       diagnostic: 1,
-      generatedAt: new Date().toISOString(),
+      generatedAt: localIsoTime(),   // server local time with its offset (was UTC: one hour off in France)
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || null,   // log lines (logTail) stay in UTC ('Z')
       dabcast: { version: APP_VER, node: process.version, uptimeSec: Math.round(process.uptime()), binary: typeof process.pkg !== 'undefined' },
       system: await systemReport().catch((e) => ({ error: String(e.message || e) })),
       odrBinaryVersions: app._odrVersionsCache || null,

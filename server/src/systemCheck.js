@@ -53,6 +53,17 @@ export function parseAptPolicy(text) {
   return out;
 }
 
+// `dpkg-query -W -f='${Package}\t${db:Status-Abbrev}\t${Version}\n' p1 p2…` → Map pkg → installed version
+// (fast: reads the dpkg database only; 'ii' = installed)
+export function parseDpkgQuery(text) {
+  const out = new Map();
+  for (const line of String(text || '').split('\n')) {
+    const [pkg, st, ver] = line.split('\t');
+    if (pkg && ver && /^ii/.test(st || '')) out.set(pkg.replace(/:.*$/, ''), ver.trim());
+  }
+  return out;
+}
+
 // Debian version → upstream part: "7:5.1.9-0+deb12u1" → "5.1.9", "5.1.0+ds-1~bpo12+1" → "5.1.0"
 export function upstreamOf(debVersion) {
   if (!debVersion) return null;
@@ -70,10 +81,12 @@ export function newestTag(names) {
   return best;
 }
 
-// Status of one component: ok | update | source | missing | absent (optional / recommended not installed)
-export function componentStatus({ role, installed, candidate, sourceBuild }) {
-  if (!installed && !sourceBuild) return role === 'required' ? 'missing' : 'absent';
+// Status of one component: ok | update | source | present | missing | absent (optional / recommended not installed)
+// present = its program is on the system but no package says so (installed by hand into /usr/bin…)
+export function componentStatus({ role, installed, candidate, sourceBuild, binFound }) {
   if (!installed && sourceBuild) return 'source';
+  if (!installed && binFound) return 'present';
+  if (!installed) return role === 'required' ? 'missing' : 'absent';
   if (candidate && candidate !== installed) return 'update';
   return 'ok';
 }
@@ -116,7 +129,14 @@ export async function systemReport({ force = false } = {}) {
     const arch = (await run('dpkg', ['--print-architecture'], 3000)).trim() || ({ x64: 'amd64', arm64: 'arm64', arm: 'armhf' }[os.arch()] || os.arch());
     const model = readText('/proc/device-tree/model').replace(/\0/g, '').trim() || null;
     const pkgs = [...new Set(COMPONENTS.flatMap((c) => [c.pkg, ...(c.alt || [])]))];
-    const policy = parseAptPolicy(await run('apt-cache', ['policy', ...pkgs]));
+    // apt-cache rebuilds its cache in memory when not run as root: seconds on a busy Pi, and killed at the
+    // timeout it prints nothing (buffered output) — so the installed versions come from dpkg-query first.
+    const [policyText, dpkgText] = await Promise.all([
+      run('apt-cache', ['policy', ...pkgs], 30000),
+      run('dpkg-query', ['-W', '-f=${Package}\t${db:Status-Abbrev}\t${Version}\n', ...pkgs], 8000),
+    ]);
+    const policy = parseAptPolicy(policyText);
+    const dpkg = parseDpkgQuery(dpkgText);
     let listsAt = null;
     try {
       for (const f of fs.readdirSync('/var/lib/apt/lists')) {
@@ -127,7 +147,8 @@ export async function systemReport({ force = false } = {}) {
     const upstream = new Map(await Promise.all([...new Set(COMPONENTS.filter((c) => c.upstream).map((c) => c.upstream))]
       .map(async (repo) => [repo, await upstreamVersion(repo)])));
     const components = COMPONENTS.map((c) => {
-      const p = [c.pkg, ...(c.alt || [])].map((n) => ({ n, ...(policy.get(n) || {}) })).find((x) => x.installed) || { n: c.pkg, ...(policy.get(c.pkg) || {}) };
+      const p = [c.pkg, ...(c.alt || [])].map((n) => ({ n, ...(policy.get(n) || {}), installed: policy.get(n)?.installed || dpkg.get(n) || null }))
+        .find((x) => x.installed) || { n: c.pkg, ...(policy.get(c.pkg) || {}) };
       const path = c.bin ? findBin(c.bin) : null;
       const sourceBuild = Boolean(path && path.startsWith('/usr/local/'));
       const up = c.upstream ? upstream.get(c.upstream) : null;
@@ -136,12 +157,15 @@ export async function systemReport({ force = false } = {}) {
         group: c.group, name: c.name, role: c.role, note: c.note || null, package: p.n,
         installed: p.installed || null, candidate: p.candidate || null, path, sourceBuild,
         upstream: up || null, upstreamNewer: Boolean(up && mine && compareVersions(up, mine) > 0),
-        status: componentStatus({ role: c.role, installed: p.installed, candidate: p.candidate, sourceBuild }),
+        // no package database answered at all: a component without a program to look for is unknown, not missing
+        status: (!policy.size && !dpkg.size && !path) ? 'unknown'
+          : componentStatus({ role: c.role, installed: p.installed, candidate: p.candidate, sourceBuild, binFound: Boolean(path) }),
       };
     });
     report = {
       os: { ...osr, arch, kernel: os.release(), model },
       aptListsAt: listsAt ? new Date(listsAt).toISOString() : null,
+      aptOk: policy.size > 0,   // false: apt-cache gave no answer (available versions unknown)
       components,
       at: new Date().toISOString(),
     };
