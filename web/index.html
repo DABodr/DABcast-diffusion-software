@@ -700,9 +700,10 @@
               <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Titles source <span class="meta-fold-sum" id="metaSumSource"></span></div>
               <div class="meta-mode-row">
               <div class="seg" id="metaModeSeg" role="radiogroup" aria-label="Metadata mode">
+                <button type="button" data-mode="OFF" role="radio" title="No text (DLS) sent to the encoder">None</button>
+                <button type="button" data-mode="NONE" role="radio">Manual text</button>
                 <button type="button" data-mode="STREAM" role="radio">Stream (ICY)</button>
                 <button type="button" data-mode="JSON" role="radio">JSON API</button>
-                <button type="button" data-mode="NONE" role="radio">Manual text</button>
               </div>
               <button type="button" class="btn btn-sm btn-success" id="btnMetaApply" title="Save the metadata settings now and keep this window open (no audio restart)">Validate</button>
               </div>
@@ -710,6 +711,7 @@
                 <option value="STREAM">Stream (ICY)</option>
                 <option value="JSON">JSON (API)</option>
                 <option value="NONE">None (manual)</option>
+                <option value="OFF">None (no DLS) — saved as NONE + defaultDlsAllowed false</option>
               </select>
               <p class="meta-help" id="metaModeHelp"></p>
 
@@ -776,7 +778,7 @@
             </div>
 
             <!-- 2. Text sent (DLS) -->
-            <div class="meta-card" data-fold="text">
+            <div class="meta-card" data-fold="text" id="metaTextCard">
               <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Text (DLS) <span class="meta-fold-sum" id="metaSumText"></span></div>
               <label class="meta-full">
                 <span id="dlsTextLabel">Default text</span>
@@ -1102,6 +1104,7 @@
         <button class="icon" value="cancel" aria-label="Close">✕</button>
       </div>
       <div class="pl-layout">
+        <button type="button" class="pl-list-toggle" id="plListToggle" aria-controls="plList" aria-expanded="false"></button>
         <div class="pl-list" id="plList"></div>
         <div class="pl-main">
           <div class="pl-now">
@@ -1258,8 +1261,8 @@
         </div>
         <p class="meta-help" id="webPortMsg">Save &amp; restart saves the port and restarts DABcast: the interface reopens at the new port. ON AIR, the multiplex is cut for about 10 s (autoStart puts it back on air).</p>
       </div>
-      <div class="meta-card" id="autoUpdCard">
-        <div class="meta-card-title">Automatic updates</div>
+      <div class="meta-card" id="autoUpdCard" data-fold="autoupd">
+        <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Automatic updates <span class="meta-fold-sum" id="metaSumAutoUpd"></span></div>
         <label class="au-check"><input type="checkbox" id="au_on" /> Install new versions automatically</label>
         <div class="grid2">
           <label>

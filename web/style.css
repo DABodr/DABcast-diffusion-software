@@ -487,12 +487,16 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .about-grid .about-label { color: var(--muted); }
 .about-grid .about-value { font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; color: #fff; }
 .about-sep { grid-column: 1 / -1; border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+/* "?" dialog: labels on one line, a long value ("Bug reports & questions") wraps instead (phones) */
+.legal-grid { grid-template-columns: auto minmax(0, 1fr); }
+.legal-grid .about-label { white-space: nowrap; }
 .modal-legal { width: min(520px, calc(100vw - 20px)); }
 .modal-player { width: min(960px, calc(100vw - 20px)); }
 .pl-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; margin-top: 14px; }
 .pl-list { display: flex; flex-direction: column; gap: 4px; max-height: 340px; overflow-y: auto; }
 .pl-list button { text-align: left; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 7px 10px; font-size: 13px; cursor: pointer; flex-shrink: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pl-list button:hover { border-color: var(--blue); }
+.pl-list-toggle { display: none; width: 100%; text-align: left; background: var(--surface2); border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 9px 12px; font-size: 14px; font-weight: 600; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* phones only (media query below) */
 .pl-list button.active { background: var(--blue); border-color: var(--blue); color: #fff; font-weight: 600; }
 .pl-list button .pl-live { float: right; font-size: 10px; }
 .pl-now { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
@@ -546,6 +550,7 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .meta-adv .meta-help { margin-bottom: 8px; }
 .meta-inline { display: flex; flex-direction: row !important; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .meta-inline input { width: 80px; }
+.meta-card.hidden, .meta-card label.hidden { display: none; }   /* same: Titles source 'None' hides the Text (DLS) block, 'Manual text' the 'Send this text' menu */
 .meta-inline.hidden { display: none; }   /* .meta-inline (display:flex) comes after .hidden: json-only rows stayed visible in ICY / manual mode */
 .meta-logo-col { text-align: center; flex-shrink: 0; }
 .meta-logo-note { font-size: 11px; color: var(--muted); margin-top: 4px; }
@@ -603,6 +608,8 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
   .pl-layout { grid-template-columns: minmax(0, 1fr); }
   .pl-list { flex-direction: row; flex-wrap: wrap; max-height: none; }
   .pl-list button { flex: 1 1 calc(33% - 4px); }
+  .pl-list-toggle { display: block; }
+  .pl-layout:not(.pl-list-open) .pl-list { display: none; }
   .pl-art { margin: 0 auto; }
   .pl-art.empty { width: 100%; max-width: 320px; }
   .pl-now { flex-direction: column; align-items: stretch; }
@@ -825,6 +832,16 @@ body { background: var(--bg); font-family: Inter, ui-sans-serif, system-ui, -app
 .onair { border-radius: 24px; padding: 8px 18px; letter-spacing: .06em; background: var(--surface3); border-color: transparent; }
 .onair.on { background: linear-gradient(135deg, #1a7a3a, #27ae60); color: #fff; border-color: transparent; box-shadow: 0 0 20px rgba(39,174,96,.4); animation: none; }
 .onair.fail { background: rgba(231,76,60,.18); border-color: rgba(231,76,60,.5); }
+/* ON AIR sparkles: the green glow breathes and a light sheen crosses the pill every few seconds (CSS only) */
+.onair.on { position: relative; overflow: hidden; animation: onairGlow 2.4s ease-in-out infinite; }
+.onair.on::after {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; pointer-events: none;
+  background: linear-gradient(105deg, transparent, rgba(255,255,255,.55), transparent);
+  transform: translateX(-120%) skewX(-20deg); animation: onairSheen 3.6s ease-in-out infinite;
+}
+@keyframes onairGlow { 0%, 100% { box-shadow: 0 0 12px rgba(39,174,96,.35); } 50% { box-shadow: 0 0 26px rgba(39,174,96,.75), 0 0 6px rgba(120,255,170,.6); } }
+@keyframes onairSheen { 0%, 55% { transform: translateX(-120%) skewX(-20deg); } 85%, 100% { transform: translateX(330%) skewX(-20deg); } }
+@media (prefers-reduced-motion: reduce) { .onair.on { animation: none; } .onair.on::after { display: none; } }
 .main { padding: 14px 16px 30px; }
 .card { border-radius: 8px; box-shadow: none; }
 .card-head { padding: 12px 16px; background: var(--card); }
