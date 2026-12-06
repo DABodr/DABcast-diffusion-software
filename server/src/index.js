@@ -31,6 +31,7 @@ import { normalizeOutput, normalizeOutputs, normalizeEdiOptions, validateOutputs
 import { streamService, missingPlayerTools, acquireListenerSlot, playerListeners, playerLevels, playerLastError, PLAYER_MAX_LISTENERS } from './player.js';
 import { createLoudnessQueue, LOUDNESS_DURATIONS } from './loudness.js';
 import { createPadMonitor } from './padMonitor.js';
+import { systemReport } from './systemCheck.js';
 import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
 import {
   LoginAttemptLimiter,
@@ -1266,6 +1267,74 @@ app.get('/api/system/info', (req, res) => {
       diskUsedPct,
       versions: app._odrVersionsCache
     });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+
+// Sys. info: operating system + components DABcast relies on (installed / newest available / upstream).
+// Read-only (dpkg-query, apt-cache, GitHub tags), cached 10 min; ?refresh=1 rebuilds it.
+app.get('/api/system/components', async (req, res) => {
+  try { res.json(await systemReport({ force: req.query.refresh === '1' })); } catch (e) { res.status(500).json({ error: String(e.message || e) }); }
+});
+
+// Sys. info → 'Download diagnostic': one JSON file a user can send when something goes wrong (read-only).
+// Never the credentials: settings.auth is left out, the Telegram token lives in its own file (not read),
+// the session secret is never read. Stream addresses and recent logs are included (needed to analyse).
+function tailText(file, maxBytes = 400 * 1024) {
+  try {
+    const st = fs.statSync(file);
+    const fd = fs.openSync(file, 'r');
+    try {
+      const len = Math.min(st.size, maxBytes);
+      const buf = Buffer.alloc(len);
+      fs.readSync(fd, buf, 0, len, st.size - len);
+      const text = buf.toString('utf8');
+      return st.size > len ? text.slice(text.indexOf('\n') + 1) : text;   // drop the cut first line
+    } finally { fs.closeSync(fd); }
+  } catch { return null; }
+}
+app.get('/api/system/diagnostic', async (req, res) => {
+  try {
+    const { auth, ...safeSettings } = settings;   // no username / password hash
+    const runtime = {};
+    for (const svc of state.preset?.services || []) {
+      const rt = state.serviceRuntime.get(svc.id) || {};
+      runtime[svc.id] = {
+        status: rt.status ?? null, activeUri: rt.activeUri ?? null, consecutiveCrashes: rt.consecutiveCrashes ?? 0,
+        encLastError: rt.encLastError ?? null, currentDls: rt.currentDls ?? null, pendingRestart: rt.pendingRestart ?? null,
+        lastStartMs: rt.lastStartMs ?? null, lastSwitchMs: rt.lastSwitchMs ?? null,
+      };
+    }
+    let memTotalMb = null, memAvailableMb = null;
+    try {
+      const mi = fs.readFileSync('/proc/meminfo', 'utf8');
+      const t = mi.match(/MemTotal:\s+(\d+)/), a = mi.match(/MemAvailable:\s+(\d+)/);
+      if (t) memTotalMb = Math.round(Number(t[1]) / 1024);
+      if (a) memAvailableMb = Math.round(Number(a[1]) / 1024);
+    } catch { /* ignore */ }
+    const runtimeDir = path.resolve(dataDir, 'runtime');
+    const body = {
+      diagnostic: 1,
+      generatedAt: new Date().toISOString(),
+      dabcast: { version: APP_VER, node: process.version, uptimeSec: Math.round(process.uptime()), binary: typeof process.pkg !== 'undefined' },
+      system: await systemReport().catch((e) => ({ error: String(e.message || e) })),
+      odrBinaryVersions: app._odrVersionsCache || null,
+      resources: { cpuPct: _cpuPct, cores: os.cpus().length, memTotalMb, memAvailableMb, disk: diskUsage() },
+      mux: {
+        running: state.muxRunning, status: state.muxStatus ?? null, sinceMs: state.muxSinceMs ?? null,
+        config: tailText(path.join(runtimeDir, 'current.mux'), 256 * 1024),
+        dabmodIni: tailText(path.join(runtimeDir, 'dabmod.ini'), 64 * 1024),
+        inputStats: _muxStatsCache.body && Date.now() - _muxStatsCache.at < 60000 ? _muxStatsCache.body : null,
+      },
+      settings: safeSettings,
+      preset: state.preset,
+      runtime,
+      logTail: tailText(path.resolve(dataDir, 'logs', 'dabweb.log')),
+    };
+    const stamp = body.generatedAt.slice(0, 16).replace(/[:T]/g, '-');
+    res.set('Content-Disposition', `attachment; filename="dabcast-diagnostic-${stamp}.json"`);
+    res.type('application/json').send(JSON.stringify(body, null, 2));
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }

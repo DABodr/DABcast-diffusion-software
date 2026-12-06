@@ -3407,6 +3407,7 @@ $('#lufsApplyAll')?.addEventListener('click', async (e) => {
 
 // ── About dialog ──
 const dlgAbout = $('#dlgAbout');
+let _odrBinVersions = null;   // { 'ODR-DabMux': '5.1.0', … } from /api/system/info (binary --version)
 let aboutTimer = null;
 
 function renderAboutGrid(grid, info) {
@@ -3417,12 +3418,8 @@ function renderAboutGrid(grid, info) {
   // same reading as the System card of the header: used and free (the bare "93 %" read as free space)
   const freeGb = SYS_LOAD?.disk?.freeGb;
   html += row('Disk', info.diskUsedPct != null ? `${info.diskUsedPct} % used${freeGb != null ? ` · ${freeGb} GB free` : ''}` : 'N/A');
-  if (info.versions) {
-    html += '<hr class="about-sep">';
-    for (const [name, ver] of Object.entries(info.versions)) {
-      html += row(name, ver ? `v${ver}` : 'N/A');
-    }
-  }
+  // ODR versions: shown in the System and components card (binary versions kept for source builds)
+  if (info.versions) _odrBinVersions = info.versions;
   grid.innerHTML = html;
 }
 
@@ -3471,6 +3468,54 @@ function renderMuxStats(container, stats) {
   container.innerHTML = html;
 }
 
+// System and components (operating system, ODR-mmbTools, GStreamer, VLC, dablin…): installed version,
+// newest one the system's package sources offer, newest published upstream. Loaded once per opening.
+const SYS_DOT = { ok: ['ok', 'up to date'], update: ['warn', 'update available'], source: ['info', 'built from source (not checked)'], missing: ['err', 'missing (required)'], absent: ['off', 'not installed'] };
+const shortVer = (v) => (v ? String(v).replace(/^\d+:/, '').replace(/[+~-].*$/, '') : '—');
+function renderSysComponents(el, r) {
+  if (!el) return;
+  if (!r || r.error) { el.innerHTML = `<div class="about-card-title">System and components</div><div class="mux-stats-off">${esc(r?.error || 'unavailable')}</div>`; return; }
+  const o = r.os || {};
+  const sys = [o.name, o.arch, o.model].filter(Boolean).join(' · ');
+  const comps = r.components || [];
+  const missing = comps.filter((c) => c.status === 'missing');
+  const updates = comps.filter((c) => c.status === 'update');
+  const upstream = comps.filter((c) => c.upstreamNewer);
+  const listsDays = r.aptListsAt ? Math.floor((Date.now() - Date.parse(r.aptListsAt)) / 86400000) : null;
+  let summary;
+  if (missing.length) summary = `<div class="sys-summary err">✗ Missing: ${esc(missing.map((c) => c.name).join(', '))} — DABcast cannot run a multiplex without ${missing.length > 1 ? 'them' : 'it'} (install-tools.sh installs everything)</div>`;
+  else if (updates.length) summary = `<div class="sys-summary warn">⚠ ${updates.length} update${updates.length > 1 ? 's' : ''} available for this system: <code>sudo apt update &amp;&amp; sudo apt full-upgrade</code></div>`;
+  else summary = '<div class="sys-summary ok">✓ Everything DABcast needs is installed and up to date for this system</div>';
+  if (listsDays != null && listsDays > 7) summary += `<div class="sys-note">The package list was last refreshed ${listsDays} days ago: run <code>sudo apt update</code> to see newer versions.</div>`;
+  if (upstream.length) summary += `<div class="sys-note">Newer releases on GitHub, not yet in your distribution's packages: ${esc(upstream.map((c) => `${c.name} ${c.upstream}`).join(', '))}.</div>`;
+  const groups = new Map();
+  for (const c of comps) {
+    if (!groups.has(c.group)) groups.set(c.group, '');
+    let rows = '';
+    const [cls, label] = SYS_DOT[c.status] || ['off', c.status];
+    const binVer = c.sourceBuild ? _odrBinVersions?.[c.name] : null;
+    const installed = c.installed ? shortVer(c.installed) : (c.sourceBuild ? (binVer ? `${binVer} (source)` : 'source build') : '—');
+    // same version number, new Debian revision (security fix…): show the revision, not "6.9.11 → 6.9.11"
+    const noEpoch = (v) => String(v || '').replace(/^\d+:/, '');
+    const latest = c.status !== 'update' ? ''
+      : shortVer(c.candidate) !== shortVer(c.installed) ? shortVer(c.candidate) : `rev. ${noEpoch(c.candidate).split(/[-+~]/).pop()}`;
+    const up = (latest ? `<span class="sys-new" title="Available for this system: ${esc(c.candidate)}">→ ${esc(latest)}</span> ` : '')
+      + (c.upstream ? `<span class="sys-up${c.upstreamNewer ? ' newer' : ''}" title="Newest release published by Opendigitalradio on GitHub">GitHub ${esc(c.upstream)}</span>` : '');
+    const tip = [label, c.installed && `package ${c.package} ${c.installed}`, c.candidate && c.candidate !== c.installed && `available ${c.candidate}`, c.path, c.note, c.role !== 'required' && c.role].filter(Boolean).join(' · ');
+    rows += `<span class="sys-dot ${cls}" title="${esc(label)}"></span><span class="sys-name" title="${esc(tip)}">${esc(c.name)}</span><span class="sys-ver">${esc(installed)}</span><span class="sys-upcell">${up}</span>`;
+    groups.set(c.group, groups.get(c.group) + rows);
+  }
+  const boxes = `<div class="sys-grid">${[...groups].map(([g, rows]) => `<div class="sys-group">${esc(g)}</div>${rows}`).join('')}</div>`;
+  el.innerHTML = `<div class="about-card-title">System and components <a href="#" class="sys-refresh" title="Check again now">↻</a></div>`
+    + `<div class="sys-os">${esc(sys || 'unknown system')}${o.kernel ? ` <span class="muted">· kernel ${esc(o.kernel)}</span>` : ''}</div>${summary}${boxes}`;
+  el.querySelector('.sys-refresh')?.addEventListener('click', (e) => { e.preventDefault(); loadSysComponents(el, true); });
+}
+async function loadSysComponents(el, force = false) {
+  if (!el) return;
+  if (!el.innerHTML || force) el.innerHTML = '<div class="about-card-title">System and components</div><div class="mux-stats-off">Checking the components…</div>';
+  try { renderSysComponents(el, await api(`/api/system/components${force ? '?refresh=1' : ''}`)); } catch (e) { renderSysComponents(el, { error: e.message || String(e) }); }
+}
+
 async function _refreshAbout(grid, statsEl) {
   const [info, stats] = await Promise.allSettled([
     api('/api/system/info'),
@@ -3490,6 +3535,7 @@ async function showAbout() {
   if (verEl && STATE?.appVersion) verEl.textContent = `DABcast v${STATE.appVersion}`;
   renderAboutUpdateRow($('#aboutUpdateRow'));
   dlgAbout.showModal();
+  loadSysComponents($('#aboutComponents'));   // once per opening (cached 10 min on the server)
   try {
     await _refreshAbout(grid, statsEl);
   } catch (e) {
