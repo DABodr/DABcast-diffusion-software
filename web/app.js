@@ -2282,7 +2282,7 @@ function renderNetOutputs() {
         + netField(o, i, 'bandwidth', 'Bandwidth (Hz, 0 = auto)', 'type="number" min="0" step="1"')
         + netField(o, i, 'txAntenna', 'TX antenna', 'placeholder="default"')
         + sel('gainmode', 'Gain mode', fromSel('m_hackrf_gainmode', o.gainmode))
-        + netField(o, i, 'digitalGain', 'Digital gain (≤ 1)', 'type="number" min="0.05" max="1" step="0.05" title="At most 1: above, the signal is clipped (distortion, spill on adjacent channels). For more power raise the TX gain."')
+        + netField(o, i, 'digitalGain', 'Digital gain (≤ 4)', 'type="number" min="0.05" max="4" step="0.05" title="1 = clean signal. Above 1: more power (about +6 dB at 2, +11 dB at 4 in Var mode; Fix mode gives more) but the signal is clipped: distortion, spill on the adjacent channels. Raise the TX gain first."')
         + sel('rate', 'Sample rate', fromSel('m_hackrf_rate', o.rate))
         + netField(o, i, 'maxFramesQueued', 'Max frames queued', 'type="number" min="1" max="2000"')
         + netField(o, i, 'port', 'Internal EDI port', 'type="number" min="1024" max="65535"')
@@ -2361,7 +2361,7 @@ $('#netOutputs')?.addEventListener('change', (e) => {
   // SDR gains blocked to what the device accepts (HackRF above 61 dB: the value is refused, gain 0)
   const el = e.target;
   const o = NET_OUTPUTS[Number(el.dataset.net)];
-  const max = el.dataset.key === 'txGain' ? SDR_DEVICE_UI[o?.device]?.maxTxGain : (el.dataset.key === 'digitalGain' && o?.type === 'sdr' ? 1 : undefined);
+  const max = el.dataset.key === 'txGain' ? SDR_DEVICE_UI[o?.device]?.maxTxGain : (el.dataset.key === 'digitalGain' && o?.type === 'sdr' ? 4 : undefined);
   if (max !== undefined && el.value !== '' && Number(el.value) > max) { el.value = max; o[el.dataset.key] = max; }
   updateMuxRestartWarn();
 });

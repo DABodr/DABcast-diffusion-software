@@ -163,22 +163,26 @@ describe('outputs — SDR gain limits', () => {
     assert.match(v({ device: 'hackrf', txGain: -3 }), /TX gain must be 0-61/);
     assert.equal(v({ device: 'lime', txGain: 70 }), '');
   });
-  it('digital gain above 0 and at most 1 (above 1 the signal is clipped)', () => {
+  it('digital gain above 0 and at most 4 (above 1 the signal is clipped, allowed for more power)', () => {
     const v = (x) => validateOutputs(normalizeOutputs([{ type: 'sdr', device: 'hackrf', ...x }])).join();
     assert.equal(v({ digitalGain: 1 }), '');
     assert.equal(v({ digitalGain: 0.8 }), '');
-    assert.match(v({ digitalGain: 1.5 }), /digital gain must be above 0 and at most 1/);
+    assert.equal(v({ digitalGain: 4 }), '');
+    assert.match(v({ digitalGain: 4.5 }), /digital gain must be above 0 and at most 4/);
     assert.match(v({ digitalGain: 0 }), /digital gain/);
   });
 });
 
 describe('outputs — imported file: gains brought back to the limits', () => {
-  it('clamps a HackRF sdr output saved before 1.10.7 (TX gain 63, digital gain 2), even when OFF', () => {
-    const dm = { outputs: normalizeOutputs([{ id: 'sdr1', name: 'HackRF', enabled: false, type: 'sdr', device: 'hackrf', txGain: 63, digitalGain: 2 }]) };
+  it('clamps a HackRF sdr output out of range (TX gain 63, digital gain 6), even when OFF; digital gain 2 kept', () => {
+    const dm = { outputs: normalizeOutputs([{ id: 'sdr1', name: 'HackRF', enabled: false, type: 'sdr', device: 'hackrf', txGain: 63, digitalGain: 6 }]) };
     const notes = clampImportedGains(dm);
     assert.equal(dm.outputs[0].txGain, 61);
-    assert.equal(dm.outputs[0].digitalGain, 1);
+    assert.equal(dm.outputs[0].digitalGain, 4);
     assert.equal(notes.length, 2);
+    const dm2 = { outputs: normalizeOutputs([{ type: 'sdr', device: 'hackrf', txGain: 61, digitalGain: 2 }]) };
+    assert.deepEqual(clampImportedGains(dm2), []);
+    assert.equal(dm2.outputs[0].digitalGain, 2);
     assert.deepEqual(validateOutputs([...dm.outputs, normalizeOutput({ type: 'zmq', port: 18081 })]), []);
   });
   it('clamps the hackrf output and the HACKRF mode settings; leaves valid values and non-numbers alone', () => {

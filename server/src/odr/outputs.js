@@ -25,6 +25,10 @@ export const OUTPUT_TYPES = ['zmq', 'eti-tcp', 'edi-tcp', 'edi-udp', 'hackrf', '
 // masterClockRate 0 = not set (driver default); bandwidth 0 = automatic (odr-dabmod).
 // HackRF: 61 = VGA 47 + the 14 dB amplifier (= hackrf_transfer -x 47 -a 1); no settable master clock (the
 // LimeSDR value of the ODR example fails); 1.75 MHz bandwidth as hackrf_transfer -b.
+// SDR output digital gain (odr-dabmod [modulator] digital_gain): above 1 the samples are clipped — more power
+// (about +6 dB at 2, +11 dB at 4 in Var mode) but a distorted signal with spill on the adjacent channels
+export const SDR_MAX_DIGITAL_GAIN = 4;
+
 export const SDR_DEVICES = {
   // maxTxGain: the HackRF refuses a higher value and then transmits at gain 0 (seen: 70 → "Actual TX gain: 0")
   hackrf: { label: 'HackRF', driver: 'hackrf', txGain: 61, maxTxGain: 61, masterClockRate: 0, bandwidth: 1750000 },
@@ -142,8 +146,8 @@ export function validateOutputs(list, { reserved = new Map(), ediOptions = norma
       if (gmax !== undefined) {
         if (!(Number.isFinite(o.txGain) && o.txGain >= 0 && o.txGain <= gmax)) errors.push(`${label}: TX gain must be 0-${gmax} dB for this device`);
       } else if (!(Number.isFinite(o.txGain) && o.txGain >= -50 && o.txGain <= 100)) errors.push(`${label}: TX gain must be -50 to 100 dB`);
-      // above 1 the samples are clipped (distorted signal, spill on the adjacent channels): raise the TX gain instead
-      if (!(Number.isFinite(o.digitalGain) && o.digitalGain > 0 && o.digitalGain <= 1)) errors.push(`${label}: digital gain must be above 0 and at most 1 (above 1 the signal is clipped: raise the TX gain instead)`);
+      // above 1 the samples are clipped (distorted signal, spill on the adjacent channels): allowed up to SDR_MAX_DIGITAL_GAIN
+      if (!(Number.isFinite(o.digitalGain) && o.digitalGain > 0 && o.digitalGain <= SDR_MAX_DIGITAL_GAIN)) errors.push(`${label}: digital gain must be above 0 and at most ${SDR_MAX_DIGITAL_GAIN}`);
       if (!(Number.isInteger(o.masterClockRate) && o.masterClockRate >= 0)) errors.push(`${label}: master clock rate must be 0 (not set) or a rate in Hz`);
       if (!(Number.isInteger(o.bandwidth) && o.bandwidth >= 0)) errors.push(`${label}: bandwidth must be 0 (automatic) or a value in Hz`);
       if (!(Number.isInteger(o.maxFramesQueued) && o.maxFramesQueued >= 1 && o.maxFramesQueued <= 2000)) errors.push(`${label}: max frames queued must be 1-2000`);
@@ -185,7 +189,7 @@ export function clampImportedGains(dabmux) {
     if (o.type === 'sdr') {
       const gmax = SDR_DEVICES[o.device]?.maxTxGain;
       clamp(o, 'txGain', gmax !== undefined ? 0 : -50, gmax ?? 100, 'TX gain', o.name);
-      if (o.digitalGain > 1) clamp(o, 'digitalGain', 0, 1, 'digital gain', o.name);
+      if (o.digitalGain > SDR_MAX_DIGITAL_GAIN) clamp(o, 'digitalGain', 0, SDR_MAX_DIGITAL_GAIN, 'digital gain', o.name);
     }
     if (o.type === 'hackrf' || o.type === 'sdr') clamp(o, 'maxFramesQueued', 1, 2000, 'max frames queued', o.name);
   }
