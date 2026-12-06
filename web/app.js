@@ -1494,6 +1494,8 @@ function openDialogFor(service) {
   $('#f_json_logoevery').value = service?.metadata?.logoEverySec ?? 40;
   $('#f_dlplus_enabled').value = service?.dlplus?.enabled !== false ? 'yes' : 'no';
   $('#f_json_default_dls').value = service?.metadata?.defaultDlsAllowed !== false ? 'yes' : 'no';
+  // manual text not sent = 'None' button (no DLS); saved back as NONE + defaultDlsAllowed false
+  if ($('#f_meta_mode').value === 'NONE' && $('#f_json_default_dls').value === 'no') $('#f_meta_mode').value = 'OFF';
   $('#jsonTestStatus').textContent = '';
   $('#jsonTestStatus').className = 'json-status';
   const cpb = $('#coverPreviewBox'); if (cpb) cpb.style.display = 'none';
@@ -2482,6 +2484,7 @@ const META_MODE_HELP = {
   STREAM: 'Titles come from the audio stream (ICY StreamTitle), read every 5 s. The default text is sent when the stream gives no title.',
   JSON: 'Titles and covers come from a now-playing API, read every “Refresh” seconds. A track cover is sent alone while it plays.',
   NONE: 'No title source: the text below is sent as is.',
+  OFF: 'No text (DLS) is sent to the encoder.',
 };
 function updateMetaModeVisibility() {
   const mode = ($('#f_meta_mode')?.value || 'STREAM').toUpperCase();
@@ -2498,18 +2501,25 @@ function updateMetaModeVisibility() {
   const manual = mode === 'NONE';
   if ($('#dlsTextLabel')) $('#dlsTextLabel').textContent = manual ? 'Text sent on air' : 'Default text (when there is no title)';
   if ($('#dlsAllowedLabel')) $('#dlsAllowedLabel').textContent = manual ? 'Send this text' : 'Send default text';
+  // 'None' sends no DLS: no text block; manual text is always sent ('None' covers 'No')
+  $('#metaTextCard')?.classList.toggle('hidden', mode === 'OFF');
+  $('#dlsAllowedLabel')?.parentElement?.classList.toggle('hidden', manual);
+  updateMetaSummaries();   // folded 'Titles source' shows the button just made active
 }
 $('#metaModeSeg')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-mode]');
   const sel = $('#f_meta_mode');
   if (!b || !sel || sel.disabled) return;
+  // 'None' = no DLS (defaultDlsAllowed false); leaving it sends the text again
+  if (b.dataset.mode === 'OFF') $('#f_json_default_dls').value = 'no';
+  else if (sel.value === 'OFF' || b.dataset.mode === 'NONE') $('#f_json_default_dls').value = 'yes';
   sel.value = b.dataset.mode;
   sel.dispatchEvent(new Event('change'));
 });
 
 // ── Metadata tab: foldable blocks. Default: only 'Titles source' open; the viewer's choice is kept
 // in this browser. A folded block shows a one-line summary in its title. ──
-const META_FOLD_DEFAULT = { source: false, text: true, logo: true, advanced: true, failover: true, coding: false };   // true = folded
+const META_FOLD_DEFAULT = { source: false, text: true, logo: true, advanced: true, failover: true, coding: false, autoupd: true };   // true = folded
 function metaFoldState() {
   try { return { ...META_FOLD_DEFAULT, ...JSON.parse(localStorage.getItem('dabcast.metaFold') || '{}') }; } catch { return { ...META_FOLD_DEFAULT }; }
 }
@@ -2745,6 +2755,11 @@ function renderPlayer() {
     || '<span class="lv-note">No service on air</span>';
   const box = $('#plList');
   if (box._last !== listHtml) { box.innerHTML = listHtml; box._last = listHtml; }
+  // phones: the station list folds under one line (current station); a choice folds it again
+  const cur = list.find((s) => s.id === PL.svcId);
+  $('#plListToggle').textContent = `${PL.listOpen ? '▾' : '▸'} Stations (${list.length})${cur ? ` · ${cur.identity?.ps8 || cur.id}` : ''}`;
+  $('#plListToggle').setAttribute('aria-expanded', PL.listOpen ? 'true' : 'false');
+  dlgPlayer.querySelector('.pl-layout')?.classList.toggle('pl-list-open', Boolean(PL.listOpen));
   const ens = STATE.settings?.ensemble || {};
   $('#plSub').textContent = STATE.muxRunning ? `${ens.label || 'Ensemble'} · decoded from the multiplex output` : 'Multiplex off air';
   const svc = list.find((s) => s.id === PL.svcId);
@@ -2995,6 +3010,7 @@ function plStop() {
 }
 $('#btnPlayer')?.addEventListener('click', async () => {
   PL.svcId = PL.svcId || null;
+  PL.listOpen = false;   // phones: the station list opens folded
   resetInfo(dlgPlayer);   // the explanation opens hidden (ⓘ)
   dlgPlayer.showModal();
   plStatus('');
@@ -3009,8 +3025,10 @@ $('#btnPlayer')?.addEventListener('click', async () => {
 $('#plList')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-pl]');
   if (!b) return;
+  PL.listOpen = false;   // phones: the list folds once a station is chosen
   if (PL.playing) plPlay(b.dataset.pl); else { PL.svcId = b.dataset.pl; renderPlayer(); }
 });
+$('#plListToggle')?.addEventListener('click', () => { PL.listOpen = !PL.listOpen; renderPlayer(); });
 $('#plPlay')?.addEventListener('click', () => { if (PL.playing) plStop(); else plPlay(); });
 $('#plVol')?.addEventListener('input', plSetVolume);
 dlgPlayer?.addEventListener('close', () => { if (PL.playing) plStop(); });
@@ -3697,6 +3715,7 @@ async function showAbout() {
   renderAboutUpdateRow($('#aboutUpdateRow'));
   dlgAbout.showModal();
   loadSysComponents($('#aboutComponents'));   // once per opening (cached 10 min on the server)
+  if (!$('#btnCheckUpdate')?.disabled) $('#btnCheckUpdate')?.click();   // same check as the button (read-only: latest release on GitHub)
   try {
     await _refreshAbout(grid, statsEl);
   } catch (e) {
@@ -3861,6 +3880,9 @@ function showAuth() {
   $('#a_pass').value = '';
   $('#a_pass2').value = '';
   $('#authError').classList.add('hidden');
+  // Automatic updates: folded at each opening (its summary says whether it is on)
+  try { localStorage.setItem('dabcast.metaFold', JSON.stringify({ ...metaFoldState(), autoupd: true })); } catch { /* ignore */ }
+  applyMetaFold();
   dlg.showModal();
   loadWebPort();
   loadAutoUpdate();
@@ -3874,6 +3896,8 @@ function renderAutoUpdate(c) {
   $('#au_delay').value = String(c.delayDays);
   $('#au_days').innerHTML = AU_DAYS.map((d, i) => `<label><input type="checkbox" data-au-day="${i + 1}" ${c.days.includes(i + 1) ? 'checked' : ''}> ${d}</label>`).join('');
   $('#au_now').textContent = `server time ${c.serverTime}`;
+  if ($('#metaSumAutoUpd')) $('#metaSumAutoUpd').textContent = !c.enabled ? 'off'
+    : `on · ${c.time} · ${c.days.length === 7 ? 'every day' : c.days.map((d) => AU_DAYS[d - 1]).join(' ')}`;
   const l = c.last;
   $('#autoUpdLast').innerHTML = [
     `Installed: v${esc(c.current)}`,
@@ -4792,7 +4816,7 @@ const META_FIELD_IDS = ['f_meta_mode', 'f_default_dls', 'f_sls_url', 'f_json_url
 function metaPayload() {
   return {
     metadata: {
-      mode: $('#f_meta_mode').value,
+      mode: $('#f_meta_mode').value === 'OFF' ? 'NONE' : $('#f_meta_mode').value,   // 'None' button = NONE without DLS
       defaultDls: $('#f_default_dls').value.trim() || null,
       slsUrl: $('#f_sls_url').value.trim() || null,
       url: $('#f_json_url').value.trim() || null,
@@ -4807,7 +4831,7 @@ function metaPayload() {
       trackMaxMin: Math.max(0, Math.min(60, Math.round(Number($('#f_json_trackmax').value)))) || 0,
       logoEverySec: $('#f_json_logoevery').value === '' ? 40 : Math.max(0, Math.min(3600, Math.round(Number($('#f_json_logoevery').value)))) || 0,
       dlsIncluded: true,
-      defaultDlsAllowed: $('#f_json_default_dls').value === 'yes'
+      defaultDlsAllowed: $('#f_meta_mode').value !== 'OFF' && $('#f_json_default_dls').value === 'yes'
     },
     dlplus: {
       enabled: $('#f_dlplus_enabled').value !== 'no'
