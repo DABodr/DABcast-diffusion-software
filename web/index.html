@@ -308,6 +308,13 @@
   <input type="file" id="fileImportService" accept=".dct" multiple hidden />
   <input type="file" id="fileUploadLogo" accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp" hidden />
 
+  <!-- phones: actions of the selected row (the ON / Edit / Del column is hidden), fixed at the bottom of the screen -->
+  <div class="svc-actbar hidden" id="svcActBar" role="toolbar" aria-label="Selected service">
+    <span class="svc-actbar-name" id="svcActName"></span>
+    <button type="button" class="btn btn-sm svc-toggle" data-bar-act="toggle"></button>
+    <button type="button" class="btn btn-sm" data-bar-act="edit">Edit</button>
+    <button type="button" class="btn btn-sm" data-bar-act="del">Del</button>
+  </div>
   <dialog id="dlgService" class="modal">
     <form method="dialog" class="modal-body modal-service" id="svcForm">
       <div class="modal-head">

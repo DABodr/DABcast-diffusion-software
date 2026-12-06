@@ -968,6 +968,7 @@ function render() {
   $('#svcMove')?.classList.toggle('hidden', !selectedServiceId || STATE.muxRunning || viewActive || !STATE.preset.services.some((s) => s.id === selectedServiceId));
   if (!services.length) {
     svcTableBody.innerHTML = `<tr><td class="muted" colspan="18">No service found.</td></tr>`;
+    updateActBar();   // no row: no bar
     return;
   }
 
@@ -1041,11 +1042,14 @@ function render() {
         : svc.runtime?.audioLevels)],
       // ZMQ/EDI direct: DLS / DL+ travel in the external encoder's PAD — DABcast's own DLS is not broadcast;
       // the text shown is the one decoded from the multiplex output (/api/direct/meta)
-      ['muted col-dls', isDirectInput
+      ['muted col-dls', (isDirectInput
         ? (directMeta(svc)?.dls != null
           ? `<div class="dls-text" title="${esc(`${directMeta(svc).dls} — read from the multiplex (sent by the external encoder)`)}">${esc(directMeta(svc).dls)}</div>`
           : '<div class="dls-text" title="DLS and DL+ are sent by the external encoder (PAD of the ZMQ/EDI input); none read from the multiplex yet">from encoder</div>')
-        : `<div class="dls-text" title="${esc(dlsPreview)}">${esc(dlsPreview)}</div>`],
+        : `<div class="dls-text" title="${esc(dlsPreview)}">${esc(dlsPreview)}</div>`)
+        + dlsMark(svc.enabled === false ? '' : isDirectInput ? directMeta(svc)?.dls : dlsPreview,   // OFF: nothing is sent
+          isDirectInput ? false : !svc.runtime?.currentDls || svc.runtime.currentDls === svc.metadata?.defaultDls,
+          isDirectInput ? Boolean(directMeta(svc)?.artist || directMeta(svc)?.title) : Boolean(svc.runtime?.dlplusActive))],
       ['col-dlplus', (isDirectInput ? (directMeta(svc)?.artist || directMeta(svc)?.title) : svc.runtime?.dlplusActive) ? '<span class="dlplus-icon" title="DL+ active">DL+</span>' : ''],
       ['muted sls-cell', ''],  // placeholder — image handled separately
       ['row-actions col-actions', `<button class="btn btn-mini svc-toggle ${svc.enabled === false ? 'off' : 'on'}" data-act="toggle" data-id="${svc.id}" title="${svc.enabled === false ? 'Service OFF (not in the multiplex) — click to put it back on air' : 'Service ON — click to take it off the multiplex'}">${svc.enabled === false ? 'OFF' : 'ON'}</button><button class="btn btn-mini" data-act="edit" data-id="${svc.id}">Edit</button><button class="btn btn-mini" data-act="del" data-id="${svc.id}">Del</button>`],
@@ -1126,7 +1130,36 @@ function render() {
 
   // Setup drag & drop for service reordering
   setupDragAndDrop();
+  updateActBar();
 }
+
+// Phones: the bar shows the ON / Edit / Del buttons of the selected row; they press the row's own
+// buttons (same confirmations and ON AIR rules), their label / disabled / title are copied from them
+function updateActBar() {
+  const bar = $('#svcActBar');
+  if (!bar) return;
+  const row = selectedServiceId ? svcTableBody.querySelector(`tr[data-service-id="${CSS.escape(selectedServiceId)}"]`) : null;
+  const svc = row && STATE?.preset?.services.find((s) => s.id === selectedServiceId);
+  bar.classList.toggle('hidden', !svc);
+  document.body.classList.toggle('has-actbar', Boolean(svc));
+  if (!svc) return;
+  $('#svcActName').textContent = svc.identity?.ps8 || svc.id;
+  for (const b of bar.querySelectorAll('[data-bar-act]')) {
+    const src = row.querySelector(`[data-act="${b.dataset.barAct}"]`);
+    b.disabled = !src || src.disabled;
+    b.title = src?.title || '';
+    if (b.dataset.barAct === 'toggle' && src) {
+      b.textContent = src.textContent;
+      b.classList.toggle('on', src.classList.contains('on'));
+      b.classList.toggle('off', src.classList.contains('off'));
+    }
+  }
+}
+$('#svcActBar')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bar-act]');
+  const row = b && selectedServiceId && svcTableBody.querySelector(`tr[data-service-id="${CSS.escape(selectedServiceId)}"]`);
+  row?.querySelector(`[data-act="${b.dataset.barAct}"]`)?.click();
+});
 
 // --- Slide preview popup ---
 let slidePreviewSvcId = null;
@@ -1233,6 +1266,33 @@ setInterval(() => {
     _showSlide(svcId);
   }
 }, 5000);
+
+// Phones: the DLS and DL+ columns become one mark (green ✓ = DLS sent, grey ✓ = default text,
+// — = none, DL+ badge = DLS with DL+ tags); a tap shows the whole text (showDlsBubble)
+function dlsMark(text, isDefault, dlplus) {
+  const t = String(text || '').trim();
+  const cls = !t ? 'none' : (isDefault && !dlplus ? 'def' : 'ok');
+  const inner = !t ? '—' : (dlplus ? '<span class="dlplus-icon">DL+</span>' : '✓');
+  return `<button type="button" class="dls-mark ${cls}" data-dls="${esc(t)}" aria-label="DLS: ${esc(t || 'none')}">${inner}</button>`;
+}
+function showDlsBubble(mark) {
+  let b = document.getElementById('dlsBubble');
+  if (!b) { b = document.createElement('div'); b.id = 'dlsBubble'; b.className = 'dls-bubble'; document.body.appendChild(b); }
+  const svcId = mark.closest('tr[data-service-id]')?.dataset.serviceId || '';
+  if (!b.hidden && b.dataset.svc === svcId) { b.hidden = true; return; }   // same mark again: close (the mark itself is redrawn by refresh)
+  b.dataset.svc = svcId;
+  b.textContent = mark.dataset.dls || 'No DLS';
+  b.hidden = false;
+  const r = mark.getBoundingClientRect();
+  const w = Math.min(280, window.innerWidth - 16);
+  b.style.width = `${w}px`;
+  b.style.left = `${Math.max(8, Math.min(r.left + r.width / 2 - w / 2, window.innerWidth - w - 8)) + window.scrollX}px`;
+  b.style.top = `${r.bottom + 6 + window.scrollY}px`;
+}
+document.addEventListener('click', (e) => {   // a tap anywhere else (bubble included) closes it
+  const b = document.getElementById('dlsBubble');
+  if (b && !b.hidden && !e.target.closest('.dls-mark')) b.hidden = true;   // the bubble itself too
+});
 
 // Drag & drop for service reordering
 function setupDragAndDrop() {
@@ -4612,6 +4672,8 @@ async function toggleService(svc, btn) {
 }
 
 svcTableBody.addEventListener('click', async (e) => {
+  const mark = e.target.closest('.dls-mark');
+  if (mark) { showDlsBubble(mark); return; }   // phones: whole DLS text, the row is not selected
   const btn = e.target.closest('button');
   const row = e.target.closest('tr');
 
