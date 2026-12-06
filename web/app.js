@@ -148,7 +148,8 @@ function maybeFetchDirectMeta() {
 const directMeta = (svc) => (STATE?.muxRunning ? DIRECT_META?.services?.[svc.id] : null) || null;
 
 // v1.4 table view prefs (display only — never written to ui.order)
-const VIEW = { q: '', sort: 'order', compact: false };
+// compact by default on phones (≤ 820 px, same limit as the mobile layout) until the user picks Full / Compact
+const VIEW = { q: '', sort: 'order', compact: Boolean(window.matchMedia?.('(max-width: 820px)').matches) };
 try { Object.assign(VIEW, JSON.parse(localStorage.getItem('dabcast.view') || '{}'), { q: '' }); } catch { /* ignore */ }
 function saveView() { try { localStorage.setItem('dabcast.view', JSON.stringify({ sort: VIEW.sort, compact: VIEW.compact })); } catch { /* ignore */ } }
 function viewSort(list) {
