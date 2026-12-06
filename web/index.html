@@ -282,6 +282,7 @@
               <th>PS8 / PS16</th>
               <th class="col-pid hide-mobile">PID</th>
               <th class="col-pty hide-mobile">PTY</th>
+              <th class="col-lang hide-mobile">Lng</th>
               <th class="col-bitrate">Bitrate</th>
               <th class="col-cu">CU</th>
               <th class="col-prot">Prot</th>
@@ -311,10 +312,21 @@
   <!-- phones: actions of the selected row (the ON / Edit / Del column is hidden), fixed at the bottom of the screen -->
   <div class="svc-actbar hidden" id="svcActBar" role="toolbar" aria-label="Selected service">
     <span class="svc-actbar-name" id="svcActName"></span>
+    <button type="button" class="btn btn-sm" data-bar-info title="Details of this service" aria-label="Details of this service">?</button>
     <button type="button" class="btn btn-sm svc-toggle" data-bar-act="toggle"></button>
     <button type="button" class="btn btn-sm" data-bar-act="edit">Edit</button>
     <button type="button" class="btn btn-sm" data-bar-act="del">Del</button>
   </div>
+  <!-- phones: details of the selected row (columns hidden on a small screen), opened by "?" in the bar -->
+  <dialog id="dlgSvcInfo" class="modal">
+    <form method="dialog" class="modal-body modal-svcinfo">
+      <div class="modal-head">
+        <div><div class="modal-title" id="svcInfoTitle"></div><div class="modal-sub" id="svcInfoSub"></div></div>
+        <button class="icon" value="cancel" aria-label="Close">✕</button>
+      </div>
+      <div id="svcInfoBody"></div>
+    </form>
+  </dialog>
   <dialog id="dlgService" class="modal">
     <form method="dialog" class="modal-body modal-service" id="svcForm">
       <div class="modal-head">
@@ -501,8 +513,8 @@
               </label>
             </div>
           </div>
-          <div class="meta-card">
-            <div class="meta-card-title">DAB coding</div>
+          <div class="meta-card" data-fold="coding">
+            <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">DAB coding <span class="meta-fold-sum" id="metaSumCoding"></span></div>
             <div class="grid3">
               <label>
                 <span>Bitrate (kbps)</span>
@@ -637,8 +649,8 @@
             <button type="button" class="btn btn-sm" id="btnSwap">Swap main/backup</button>
           </div>
 
-          <div class="meta-card span2" id="f_failover_card">
-            <div class="meta-card-title">Failover</div>
+          <div class="meta-card span2" id="f_failover_card" data-fold="failover">
+            <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Failover <span class="meta-fold-sum" id="metaSumFail"></span></div>
             <div class="grid3">
               <label id="f_switch_row">
                 <span>Switch to backup on failure</span>
@@ -921,6 +933,7 @@
       <div class="lv-tabs spi-tabs" role="tablist">
         <button type="button" class="lv-tab" data-spitab="logos">Logos</button>
         <button type="button" class="lv-tab" data-spitab="epg">Programme guide</button>
+        <button type="button" class="info-btn spi-epg-info" data-info-for="#dlgSpi .epg-hint" title="How the programme guide is sent" aria-label="How the programme guide is sent">ⓘ</button>
       </div>
       <div id="spiLogos">
       <div class="spi-wrap">
@@ -978,7 +991,7 @@
           </div>
           <div class="epg-preview" id="epgPreview"></div>
         </div>
-        <p class="hint">The guide covers today and the next 6 days: one programme information document per service and per day, added to the SPI carousel (receivers show it in their EPG). The carousel is rebuilt at Start, after each change, at midnight and after each fetch (guides on the web are fetched every 6 hours, the last good guide is kept on error); odr-dabmux picks it up at the next turn of the carousel, without interrupting the broadcast. Times of the weekly grid are local time of the server. A bigger guide makes the carousel longer: watch the cycle time above.</p>
+        <p class="hint epg-hint info-text">The guide covers today and the next 6 days: one programme information document per service and per day, added to the SPI carousel (receivers show it in their EPG). The carousel is rebuilt at Start, after each change, at midnight and after each fetch (guides on the web are fetched every 6 hours, the last good guide is kept on error); odr-dabmux picks it up at the next turn of the carousel, without interrupting the broadcast. Times of the weekly grid are local time of the server. A bigger guide makes the carousel longer: watch the cycle time above.</p>
       </div>
       <input type="file" id="spiFile" accept="image/jpeg,image/png,image/webp" hidden />
     </form>
@@ -1011,7 +1024,7 @@
     <form method="dialog" class="modal-body modal-levels">
       <div class="modal-head">
         <div>
-          <div class="modal-title">Audio levels</div>
+          <div class="modal-title">Audio levels <button type="button" class="info-btn" data-info-for="#dlgLevels .lv-hint" title="How peaks and loudness are measured" aria-label="How peaks and loudness are measured">ⓘ</button></div>
           <div class="modal-sub">Peaks measured by odr-dabmux over a sliding window (measured while this page is open)</div>
         </div>
         <button class="icon" value="cancel" aria-label="Close">✕</button>
@@ -1042,7 +1055,7 @@
         <button id="lvApplyAll" class="btn btn-sm btn-primary" type="button" disabled>Apply all</button>
       </div>
       <div id="lvTable"></div>
-      <p class="hint">Typical peak = median of the peaks (silence ignored). Max = highest peak measured; in red above -3 dBFS: AAC encoding raises the decoded peaks by 1-3 dB, so higher peaks can crackle in receivers — the suggestion then lowers the gain, unless they are isolated (fewer than 3 samples above -3 dBFS and no encoder clipping): those only prevent a boost. CLIP = odr-audioenc reported clipping in the window: at least -2 dB is suggested. A longer analysis window (15-30 min, songs + ads + jingles) gives a more reliable suggestion. A boost is limited to +6 dB per step: apply, then measure again. Peaks are not perceived loudness: two stations with the same peaks can sound different depending on their processing — use the suggestion as a starting point. Apply saves the gain and restarts only that service's encoder (2–3 s gap on that service, the multiplex keeps running).</p>
+      <p class="hint lv-hint info-text">Typical peak = median of the peaks (silence ignored). Max = highest peak measured; in red above -3 dBFS: AAC encoding raises the decoded peaks by 1-3 dB, so higher peaks can crackle in receivers — the suggestion then lowers the gain, unless they are isolated (fewer than 3 samples above -3 dBFS and no encoder clipping): those only prevent a boost. CLIP = odr-audioenc reported clipping in the window: at least -2 dB is suggested. A longer analysis window (15-30 min, songs + ads + jingles) gives a more reliable suggestion. A boost is limited to +6 dB per step: apply, then measure again. Peaks are not perceived loudness: two stations with the same peaks can sound different depending on their processing — use the suggestion as a starting point. Apply saves the gain and restarts only that service's encoder (2–3 s gap on that service, the multiplex keeps running).</p>
       </div>
       <div id="lvLufs" hidden>
         <div class="lv-bar">
@@ -1070,7 +1083,7 @@
         </div>
         <div id="lufsInfo" class="lv-note"></div>
         <div id="lufsTable"></div>
-        <p class="hint">Loudness = perceived volume (EBU R128, integrated over the measurement), decoded from the multiplex as receivers get it: after the encoder gain and the AAC encoding. One service at a time, read-only for the broadcast. The suggested gain brings each station to the target without pushing its true peak above -1 dBTP: when the peaks leave no room, the boost is limited (LIMITED) — the station is already as loud as its processing allows. A true peak near 0 dBTP with no added gain usually means the source itself is clipped: lowering the gain makes it quieter, not cleaner — see with the station. Measure during music rather than talk or jingles, ideally 2–5 min. Apply saves the gain and restarts only that service's encoder (2–3 s gap on that service); measure again afterwards.</p>
+        <p class="hint lv-hint info-text">Loudness = perceived volume (EBU R128, integrated over the measurement), decoded from the multiplex as receivers get it: after the encoder gain and the AAC encoding. One service at a time, read-only for the broadcast. The suggested gain brings each station to the target without pushing its true peak above -1 dBTP: when the peaks leave no room, the boost is limited (LIMITED) — the station is already as loud as its processing allows. A true peak near 0 dBTP with no added gain usually means the source itself is clipped: lowering the gain makes it quieter, not cleaner — see with the station. Measure during music rather than talk or jingles, ideally 2–5 min. Apply saves the gain and restarts only that service's encoder (2–3 s gap on that service); measure again afterwards.</p>
       </div>
       <div class="modal-actions">
         <div class="spacer"></div>
@@ -1083,7 +1096,7 @@
     <form method="dialog" class="modal-body modal-player">
       <div class="modal-head">
         <div>
-          <div class="modal-title">Player</div>
+          <div class="modal-title">Player <button type="button" class="info-btn" data-info-for="#dlgPlayer .pl-hint" title="How the player works" aria-label="How the player works">ⓘ</button></div>
           <div class="modal-sub" id="plSub">Decoded from the multiplex output</div>
         </div>
         <button class="icon" value="cancel" aria-label="Close">✕</button>
@@ -1113,7 +1126,7 @@
           </div>
         </div>
       </div>
-      <p class="hint pl-hint">Audio decoded from the multiplex output (as a DAB receiver hears it), re-encoded to MP3 for the browser, a few seconds behind live. DLS, DL+ and slides are the ones DABcast sends; ZMQ/EDI direct inputs carry their own, not shown here.</p>
+      <p class="hint pl-hint info-text">Audio decoded from the multiplex output (as a DAB receiver hears it), re-encoded to MP3 for the browser, a few seconds behind live. DLS, DL+ and slides are the ones DABcast sends; for ZMQ/EDI direct inputs, the ones of the external encoder, read from the multiplex.</p>
     </form>
   </dialog>
 

@@ -581,6 +581,22 @@ function ptyCell(pty) {
   const name = full.replace(/^\d+\s*-\s*/, '');
   return `<span title="PTY ${esc(full)}">${esc(name)}</span>`;
 }
+// Language column: short code of the DAB language (ETSI TS 101 756 table 9), full name on hover
+const LANG_CODE = { '0x00': '—', '0x01': 'SQ', '0x02': 'BR', '0x03': 'CA', '0x04': 'HR', '0x05': 'CY', '0x06': 'CS', '0x07': 'DA', '0x08': 'DE', '0x09': 'EN',
+  '0x0A': 'ES', '0x0B': 'EO', '0x0C': 'ET', '0x0D': 'EU', '0x0E': 'FO', '0x0F': 'FR', '0x10': 'FY', '0x11': 'GA', '0x12': 'GD', '0x13': 'GL', '0x14': 'IS',
+  '0x15': 'IT', '0x16': 'SE', '0x17': 'LA', '0x18': 'LV', '0x19': 'LB', '0x1A': 'LT', '0x1B': 'HU', '0x1C': 'MT', '0x1D': 'NL', '0x1E': 'NO', '0x1F': 'OC',
+  '0x20': 'PL', '0x21': 'PT', '0x22': 'RO', '0x23': 'RM', '0x24': 'SR', '0x25': 'SK', '0x26': 'SL', '0x27': 'FI', '0x28': 'SV', '0x29': 'TR', '0x2A': 'VLS',
+  '0x2B': 'WA', '0x40': 'BG♪', '0x41': 'ZU', '0x42': 'VI', '0x43': 'UZ', '0x44': 'UR', '0x45': 'UK', '0x46': 'TH', '0x47': 'TE', '0x48': 'TT', '0x49': 'TA',
+  '0x4A': 'TG', '0x4B': 'SW', '0x4C': 'SRN', '0x4D': 'SO', '0x4E': 'SI', '0x4F': 'SN', '0x50': 'SH', '0x51': 'RUE', '0x52': 'RU', '0x53': 'QU', '0x54': 'PS',
+  '0x55': 'PA', '0x56': 'FA', '0x57': 'PAP', '0x58': 'OR', '0x59': 'NE', '0x5A': 'ND', '0x5B': 'MR', '0x5C': 'MO', '0x5D': 'MS', '0x5E': 'MG', '0x5F': 'MK',
+  '0x60': 'LO', '0x61': 'KO', '0x62': 'KM', '0x63': 'KK', '0x64': 'KN', '0x65': 'JA', '0x66': 'ID', '0x67': 'HI', '0x68': 'HE', '0x69': 'HA', '0x6A': 'GN',
+  '0x6B': 'GU', '0x6C': 'EL', '0x6D': 'KA', '0x6E': 'FF', '0x6F': 'PRS', '0x70': 'CV', '0x71': 'ZH', '0x72': 'MY', '0x73': 'BG', '0x74': 'BN', '0x75': 'BE',
+  '0x76': 'BM', '0x77': 'AZ', '0x78': 'AS', '0x79': 'HY', '0x7A': 'AR', '0x7B': 'AM' };
+function langCell(hex) {
+  const h = String(hex || '0x0F').toUpperCase().replace(/^0X/, '0x');
+  const full = document.querySelector(`#f_lang option[value="${h}"]`)?.textContent || h;
+  return `<span title="Language ${esc(full)}">${esc(LANG_CODE[h] || h)}</span>`;
+}
 function streamDot(isActive, hasUri, isOnAir, isWarn = false) {
   if (!hasUri) return '';
   const cls = isActive ? (isWarn ? 'dot warn' : 'dot ok') : (isOnAir ? 'dot err' : 'dot');
@@ -967,7 +983,7 @@ function render() {
   // phones (no drag & drop, no arrow keys): ▲ ▼ for the selected row, same rules as the keys
   $('#svcMove')?.classList.toggle('hidden', !selectedServiceId || STATE.muxRunning || viewActive || !STATE.preset.services.some((s) => s.id === selectedServiceId));
   if (!services.length) {
-    svcTableBody.innerHTML = `<tr><td class="muted" colspan="18">No service found.</td></tr>`;
+    svcTableBody.innerHTML = `<tr><td class="muted" colspan="19">No service found.</td></tr>`;
     updateActBar();   // no row: no bar
     return;
   }
@@ -1027,6 +1043,7 @@ function render() {
       ['', `<div class="ps"${ps8Title ? ` title="${esc(ps8Title)}"` : ''}>${esc(ps8)}</div><div class="muted">${esc(ps16)}</div>`],
       ['col-pid hide-mobile', esc(svc.id)],
       ['col-pty hide-mobile', ptyCell(svc.identity?.pty)],
+      ['col-lang hide-mobile', langCell(svc.identity?.languageHex)],
       ['col-bitrate', `${svc.dab.bitrateKbps} kbps`],
       ['col-cu', `${svc.cu ?? ''}`],
       ['col-prot', esc(String(svc.dab.protectionLevel ?? 3))],
@@ -1055,7 +1072,7 @@ function render() {
       ['row-actions col-actions', `<button class="btn btn-mini svc-toggle ${svc.enabled === false ? 'off' : 'on'}" data-act="toggle" data-id="${svc.id}" title="${svc.enabled === false ? 'Service OFF (not in the multiplex) — click to put it back on air' : 'Service ON — click to take it off the multiplex'}">${svc.enabled === false ? 'OFF' : 'ON'}</button><button class="btn btn-mini" data-act="edit" data-id="${svc.id}">Edit</button><button class="btn btn-mini" data-act="del" data-id="${svc.id}">Del</button>`],
     ];
 
-    const SLS_COL = 16;
+    const SLS_COL = 17;   // index of the SLS cell (Lang column added after PTY)
 
     if (isNew) {
       tr.innerHTML = cells.map(([cls, html]) => `<td${cls ? ` class="${cls}"` : ''}>${html}</td>`).join('');
@@ -1155,7 +1172,36 @@ function updateActBar() {
     }
   }
 }
+// "?" of the bar: everything the phone table hides, for the selected service (read-only, built at opening)
+function showSvcInfo(svc) {
+  const rt = svc.runtime || {};
+  const opt = (sel, v) => document.querySelector(`${sel} option[value="${CSS.escape(String(v))}"]`)?.textContent || String(v ?? '—');
+  const direct = ['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase());
+  const active = rt.activeUri ? (rt.activeUri === svc.input?.uri ? 'main' : rt.activeUri === svc.input?.backupUri ? 'backup' : rt.activeUri) : '—';
+  const dls = direct ? directMeta(svc)?.dls : rt.currentDls;
+  const tags = direct ? directMeta(svc) : dlplusParts(rt, rt.currentDls || '');
+  const sections = [
+    ['Identity', [['PS8', svc.identity?.ps8], ['PS16', svc.identity?.ps16], ['PI', `0x${svc.id}`], ['PTY', opt('#f_pty', svc.identity?.pty ?? 10)], ['Language', opt('#f_lang', svc.identity?.languageHex || '0x0F')]]],
+    ['DAB coding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', svc.audio?.codec || 'HE-AAC v1'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
+      ['Channels', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'], ['Sample rate', `${(svc.audio?.sampleRateHz ?? 48000) / 1000} kHz`], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
+    ['Source', direct ? [['Input', `${svc.input.mode} (external encoder)`]]
+      : [['Input', svc.input?.mode || '—'], ['Main', svc.input?.uri || '—'], ['Backup', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
+    ['Now', [['Status', svc.enabled === false ? 'OFF (not in the multiplex)' : (rt.status || '—')], ['DLS', dls || '—'],
+      ...(tags?.artist || tags?.title ? [['DL+', `${tags.artist || '—'} / ${tags.title || '—'}`]] : []), ...(rt.encLastError ? [['Last error', rt.encLastError]] : [])]],
+  ];
+  $('#svcInfoTitle').textContent = svc.identity?.ps8 || svc.id;
+  $('#svcInfoSub').textContent = svc.identity?.ps16 || '';
+  $('#svcInfoBody').innerHTML = sections.map(([h, rows]) => `<div class="svcinfo-sec">${esc(h)}</div><dl class="svcinfo">${
+    rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${/^[a-z]+:\/\//i.test(String(v)) ? ' class="svcinfo-url" title="Tap: whole address"' : ''}>${esc(String(v ?? '—'))}</dd>`).join('')}</dl>`).join('');
+  $('#dlgSvcInfo').showModal();
+}
+$('#svcInfoBody')?.addEventListener('click', (e) => e.target.closest('.svcinfo-url')?.classList.toggle('open'));   // long stream address: 2 lines / all
 $('#svcActBar')?.addEventListener('click', (e) => {
+  if (e.target.closest('[data-bar-info]')) {
+    const svc = selectedServiceId && STATE?.preset?.services.find((s) => s.id === selectedServiceId);
+    if (svc) showSvcInfo(svc);
+    return;
+  }
   const b = e.target.closest('[data-bar-act]');
   const row = b && selectedServiceId && svcTableBody.querySelector(`tr[data-service-id="${CSS.escape(selectedServiceId)}"]`);
   row?.querySelector(`[data-act="${b.dataset.barAct}"]`)?.click();
@@ -1226,7 +1272,7 @@ function _showSlide(svcId) {
   if (dsvc && plDirect(dsvc) && directMeta(dsvc)?.slide) { slideRotation.delete(svcId); return; }   // decoded slide shown instead
   const tr = svcTableBody.querySelector(`tr[data-service-id="${svcId}"]`);
   if (!tr) return;
-  const td = tr.children[16];   // SLS column
+  const td = tr.children[17];   // SLS column (same index as SLS_COL in render)
   const img = td?.querySelector('img');
   if (!img) return;
   if (!rot.files.length) {   // last picture removed: the thumbnail goes too (it stayed shown before)
@@ -1367,6 +1413,7 @@ function openDialogFor(service) {
     : editingId && service?.enabled === false ? 'ON AIR: this service is OFF — changes are saved without restarting the multiplex'
     : editingId ? 'ON AIR: changing identity, bitrate, protection or audio format restarts the whole multiplex on save · audio gain restarts only this service’s encoder (2–3 s) · encoder buffer alone applies at the next mux Start'
     : 'ON AIR: the new service is added OFF — press its ON button to put it on air (restarts the multiplex)';
+  $('#dlgLockHint').classList.remove('open');   // phones: one line, a tap shows it all
 
   // --- General tab ---
   $('#f_pi').value = (service?.identity?.pi || '').replace(/^0x/i, '');
@@ -1453,6 +1500,11 @@ function openDialogFor(service) {
   $('#btnMetaApply')?.classList.toggle('hidden', !editingId);   // new service: saved by OK only
   updateMetaModeVisibility();
   renderMetaLive();
+  // each opening starts the same way (unfolding / folding stays possible meanwhile): Titles source, Text,
+  // Advanced buffers folded; Station logo unfolded on a computer, folded on a phone (same width as the mobile CSS);
+  // DAB coding and Failover unfolded for a new service, folded when editing
+  const phone = window.matchMedia('(max-width: 820px)').matches;
+  try { localStorage.setItem('dabcast.metaFold', JSON.stringify({ ...metaFoldState(), source: true, text: true, advanced: true, logo: phone, coding: Boolean(editingId), failover: Boolean(editingId) })); } catch { /* ignore */ }
   applyMetaFold();
   updatePsCounts();
   updatePadHelp();
@@ -1517,7 +1569,8 @@ function openDialogFor(service) {
 }
 
 // Same dialog height on the three tabs (the tallest one); recomputed when a block is (un)folded,
-// so folding shrinks the dialog again and unfolding grows it
+// so folding shrinks the dialog again and unfolding grows it. Capped at what fits the screen: a long
+// Metadata tab (blocks unfolded) no longer leaves General / Audio with an empty area and OK off screen.
 function equalizeSvcTabs() {
   const panels = [...document.querySelectorAll('#dlgService .tabpanel')];
   panels.forEach((p) => { p.style.minHeight = ''; });
@@ -1528,7 +1581,24 @@ function equalizeSvcTabs() {
     if (hidden) p.classList.add('hidden');
     return h;
   }));
-  panels.forEach((p) => { p.style.minHeight = `${tallest}px`; });
+  const dlg = $('#dlgService'), active = panels.find((p) => !p.classList.contains('hidden'));
+  const chrome = dlg && active ? dlg.scrollHeight - active.offsetHeight : 0;   // title, tabs, buttons…
+  const fit = window.innerHeight - 40 - chrome;   // the dialog itself stops 38 px short of the screen (browser default)
+  panels.forEach((p) => { p.style.minHeight = `${Math.max(0, Math.min(tallest, fit))}px`; });
+}
+window.addEventListener('resize', () => { if ($('#dlgService')?.open) equalizeSvcTabs(); });   // phone turned
+$('#dlgLockHint')?.addEventListener('click', (e) => { e.currentTarget.classList.toggle('open'); equalizeSvcTabs(); });
+// ⓘ of a dialog title: shows / hides the explanation(s) it names (hidden again at each opening)
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('.info-btn');
+  if (!b) return;
+  const show = !b.classList.contains('active');
+  b.classList.toggle('active', show);
+  document.querySelectorAll(b.dataset.infoFor).forEach((t) => t.classList.toggle('open', show));
+});
+function resetInfo(dlg) {
+  dlg.querySelectorAll('.info-btn').forEach((b) => b.classList.remove('active'));
+  dlg.querySelectorAll('.info-text').forEach((t) => t.classList.remove('open'));
 }
 
 function setActiveTab(tab) {
@@ -2439,7 +2509,7 @@ $('#metaModeSeg')?.addEventListener('click', (e) => {
 
 // ── Metadata tab: foldable blocks. Default: only 'Titles source' open; the viewer's choice is kept
 // in this browser. A folded block shows a one-line summary in its title. ──
-const META_FOLD_DEFAULT = { source: false, text: true, logo: true, advanced: true };   // true = folded
+const META_FOLD_DEFAULT = { source: false, text: true, logo: true, advanced: true, failover: true, coding: false };   // true = folded
 function metaFoldState() {
   try { return { ...META_FOLD_DEFAULT, ...JSON.parse(localStorage.getItem('dabcast.metaFold') || '{}') }; } catch { return { ...META_FOLD_DEFAULT }; }
 }
@@ -2451,6 +2521,13 @@ function updateMetaSummaries() {
   const size = ($('#slsSize')?.textContent || '').split(' / ')[0];
   const every = $('#f_json_logoevery')?.value;
   const json = ($('#f_meta_mode')?.value || '').toUpperCase() === 'JSON';
+  const eep = (editingId && STATE?.preset?.services?.find((x) => x.id === editingId)?.dab?.eepMode) || 'A';
+  if ($('#metaSumCoding')) $('#metaSumCoding').textContent = [`${$('#f_bitrate')?.value || '—'} kbps`,
+    ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
+    `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
+  const ret = Number($('#f_return')?.value || 0);
+  if ($('#metaSumFail')) $('#metaSumFail').textContent = $('#f_switch')?.value === '0' ? 'no automatic switch'
+    : `switch to backup · ${ret > 0 ? `back to main after ${ret} s` : 'no automatic return'}`;
   if ($('#metaSumAdv')) $('#metaSumAdv').textContent = `ZMQ ${$('#f_zbuf')?.value || '—'} / ${$('#f_zpre')?.value || '—'} · encoder ${$('#f_encbuf')?.value || '—'} ms`;
   if ($('#metaSumLogo')) $('#metaSumLogo').textContent = [size ? `logo ${size}` : 'no logo', json ? (Number(every) > 0 ? `logo every ${every} s` : 'cover only') : ''].filter(Boolean).join(' · ');
 }
@@ -2918,6 +2995,7 @@ function plStop() {
 }
 $('#btnPlayer')?.addEventListener('click', async () => {
   PL.svcId = PL.svcId || null;
+  resetInfo(dlgPlayer);   // the explanation opens hidden (ⓘ)
   dlgPlayer.showModal();
   plStatus('');
   renderPlayer();
@@ -2990,6 +3068,7 @@ function openLevels() {
   $('#lvTarget').value = String(LEVEL_TARGET);
   $('#lvWindow').value = String(LEVEL_WINDOW_MS / 60000);
   renderLevels();
+  resetInfo(dlgLevels);   // the explanations open hidden (ⓘ)
   dlgLevels.showModal();
 }
 $('#statsRow')?.addEventListener('click', (e) => { if (e.target.closest('[data-act="levels"]')) openLevels(); });
@@ -3076,6 +3155,8 @@ function setSpiTab(tab) {
   $('#spiEpg').hidden = tab !== 'epg';
   const logoActions = dlgSpi?.querySelector('.spi-actions');   // Get all from slideshow logos / Keep existing: logos only
   if (logoActions) logoActions.style.display = tab === 'logos' ? '' : 'none';
+  const epgInfo = dlgSpi?.querySelector('.spi-epg-info');   // ⓘ: explanation of the guide tab only
+  if (epgInfo) epgInfo.style.display = tab === 'epg' ? '' : 'none';
   if (tab === 'epg') renderEpgList();
 }
 function renderEpgList() {
@@ -3210,6 +3291,7 @@ $('#btnSpi')?.addEventListener('click', async () => {
   try { await loadSpi(); } catch (e) { alert(e.message || String(e)); return; }
   epgEditId = null;
   setSpiTab(SPI_TAB);
+  resetInfo(dlgSpi);   // the explanation opens hidden (ⓘ)
   dlgSpi.showModal();
 });
 // settings banner: saved at once (nothing broadcast yet)
