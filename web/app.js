@@ -1726,6 +1726,21 @@ function logLineLevel(line) {
   return m ? m[1] : 'INFO'; // old format without level → treat as INFO
 }
 
+// The log file is written in UTC ('…Z'): shown in the local time of this browser, "2026-11-23 16:52:32"
+function logLocalTime(line) {
+  const m = /^\[(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z)\]/.exec(line);
+  if (!m) return line;
+  const d = new Date(m[1]);
+  if (Number.isNaN(d.getTime())) return line;
+  const p = (n) => String(n).padStart(2, '0');
+  return `[${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}]${line.slice(m[0].length)}`;
+}
+
+// Service scope shown with its PS8: [svc:F9A3:audioenc] → [F9A3 FIP Rock:audioenc] (unknown id: unchanged)
+function logServiceName(line, names) {
+  return line.replace(/^(\[[^\]]+\]\s+(?:\[[A-Z]+\]\s+)?\[)svc:([^\]:]+)(?=[\]:])/, (all, head, id) => (names.has(id) ? `${head}${id} ${names.get(id)}` : all));
+}
+
 function filterLogsByTab(tab) {
   if (!LOGS_TEXT) return '';
 
@@ -1795,7 +1810,8 @@ function renderLogs() {
     btn.classList.toggle('active', btn.dataset.logtab === activeLogTab);
   });
   const pre = $('#logsPre');
-  let lines = filterLogsByTab(activeLogTab).split('\n');
+  const names = new Map((STATE?.preset?.services || []).filter((s) => String(s.identity?.ps8 || '').trim()).map((s) => [String(s.id), String(s.identity.ps8).trim()]));
+  let lines = filterLogsByTab(activeLogTab).split('\n').map((l) => logServiceName(logLocalTime(l), names));   // after the tab filters (they read the raw lines)
   const q = ($('#logSearch')?.value || '').trim().toLowerCase();
   if (q) lines = lines.filter((l) => l.toLowerCase().includes(q));
   const count = $('#logCount');
