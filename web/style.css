@@ -832,16 +832,19 @@ body { background: var(--bg); font-family: Inter, ui-sans-serif, system-ui, -app
 .onair { border-radius: 24px; padding: 8px 18px; letter-spacing: .06em; background: var(--surface3); border-color: transparent; }
 .onair.on { background: linear-gradient(135deg, #1a7a3a, #27ae60); color: #fff; border-color: transparent; box-shadow: 0 0 20px rgba(39,174,96,.4); animation: none; }
 .onair.fail { background: rgba(231,76,60,.18); border-color: rgba(231,76,60,.5); }
-/* ON AIR sparkles: the green glow breathes and a light sheen crosses the pill every few seconds (CSS only) */
-.onair.on { position: relative; overflow: hidden; animation: onairGlow 2.4s ease-in-out infinite; }
+/* ON AIR sparkles: a static green glow, and a light sheen that crosses the pill 3 times when the
+   multiplex goes ON AIR (and again on hover), then stops. No endless animation: Chromium on a
+   Raspberry Pi showing this page used a full CPU core to redraw an infinite box-shadow animation. */
+.onair.on { position: relative; overflow: hidden; box-shadow: 0 0 22px rgba(39,174,96,.6), 0 0 6px rgba(120,255,170,.45); }
 .onair.on::after {
   content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: 45%; pointer-events: none;
   background: linear-gradient(105deg, transparent, rgba(255,255,255,.55), transparent);
-  transform: translateX(-120%) skewX(-20deg); animation: onairSheen 3.6s ease-in-out infinite;
+  transform: translateX(-120%) skewX(-20deg); animation: onairSheen 3.6s ease-in-out 3;
 }
-@keyframes onairGlow { 0%, 100% { box-shadow: 0 0 12px rgba(39,174,96,.35); } 50% { box-shadow: 0 0 26px rgba(39,174,96,.75), 0 0 6px rgba(120,255,170,.6); } }
+.onair.on:hover::after { animation: onairSheenHover 1.6s ease-in-out 1; }
 @keyframes onairSheen { 0%, 55% { transform: translateX(-120%) skewX(-20deg); } 85%, 100% { transform: translateX(330%) skewX(-20deg); } }
-@media (prefers-reduced-motion: reduce) { .onair.on { animation: none; } .onair.on::after { display: none; } }
+@keyframes onairSheenHover { 0% { transform: translateX(-120%) skewX(-20deg); } 100% { transform: translateX(330%) skewX(-20deg); } }
+@media (prefers-reduced-motion: reduce) { .onair.on::after { display: none; } }
 .main { padding: 14px 16px 30px; }
 .card { border-radius: 8px; box-shadow: none; }
 .card-head { padding: 12px 16px; background: var(--card); }
