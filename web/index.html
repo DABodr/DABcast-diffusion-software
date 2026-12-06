@@ -1153,11 +1153,18 @@
         </div>
         <button class="icon" value="cancel" aria-label="Close">✕</button>
       </div>
-      <div class="about-grid" id="aboutGrid"></div>
-      <div id="aboutMuxStats"></div>
       <div class="about-update-row" id="aboutUpdateRow"></div>
+      <div class="about-layout">
+        <section class="about-card">
+          <div class="about-card-title">Resources</div>
+          <div class="about-grid" id="aboutGrid"></div>
+          <div id="aboutMuxStats"></div>
+        </section>
+        <section class="about-card" id="aboutComponents"></section>
+      </div>
       <div class="modal-actions">
         <button id="btnCheckUpdate" class="btn btn-sm" type="button">Check for updates</button>
+        <a id="btnDiagnostic" class="btn btn-sm" href="/api/system/diagnostic" download title="One file with the system, components, settings (no password), services and recent logs: send it when asking for help. It contains your stream addresses.">Download diagnostic</a>
         <div class="spacer"></div>
         <button value="cancel" class="btn">Close</button>
       </div>
