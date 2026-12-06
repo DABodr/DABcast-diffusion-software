@@ -964,6 +964,8 @@ function render() {
   $('#svcTable')?.classList.toggle('compact', VIEW.compact);
   const viewHint = $('#svcViewHint');
   if (viewHint) viewHint.textContent = viewActive ? 'Drag & drop reordering disabled while sorted or filtered' : '';
+  // phones (no drag & drop, no arrow keys): ▲ ▼ for the selected row, same rules as the keys
+  $('#svcMove')?.classList.toggle('hidden', !selectedServiceId || STATE.muxRunning || viewActive || !STATE.preset.services.some((s) => s.id === selectedServiceId));
   if (!services.length) {
     svcTableBody.innerHTML = `<tr><td class="muted" colspan="18">No service found.</td></tr>`;
     return;
@@ -4147,24 +4149,29 @@ document.addEventListener('keydown', (e) => {
 let reorderBusy = false;
 document.addEventListener('keydown', async (e) => {
   if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+  if (document.querySelector('dialog[open]') || e.target.closest?.('input, select, textarea, [contenteditable]')) return;
+  await moveSelectedService(e.key === 'ArrowUp' ? -1 : 1, e);
+});
+// also the ▲ ▼ buttons of the toolbar (phones)
+async function moveSelectedService(delta, e = null) {
   if (!selectedServiceId || !STATE?.preset || STATE.muxRunning) return;   // ON AIR: arrows scroll the page
   if (VIEW.sort !== 'order' || VIEW.q.trim() !== '') return;
-  if (document.querySelector('dialog[open]') || e.target.closest?.('input, select, textarea, [contenteditable]')) return;
   const order = [...STATE.preset.services].sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0)).map((s) => s.id);
   const i = order.indexOf(selectedServiceId);
   if (i < 0) return;
-  e.preventDefault();   // the selected row moves instead of the page scrolling
-  const j = e.key === 'ArrowUp' ? i - 1 : i + 1;
+  e?.preventDefault();   // the selected row moves instead of the page scrolling
+  const j = i + delta;
   if (j < 0 || j >= order.length || reorderBusy) return;
   [order[i], order[j]] = [order[j], order[i]];
-  reorderBusy = true;
+  reorderBusy = true;   // until the refresh is done: a press in between would start from the old order
   try {
     await api('/api/services/reorder', { method: 'POST', body: JSON.stringify({ order }) });
   } catch { /* refresh restores the saved order */ }
-  reorderBusy = false;
-  await refresh();
+  try { await refresh(); } finally { reorderBusy = false; }
   svcTableBody.querySelector(`tr[data-service-id="${CSS.escape(selectedServiceId)}"]`)?.scrollIntoView({ block: 'nearest' });
-});
+}
+$('#btnMoveUp')?.addEventListener('click', () => moveSelectedService(-1));
+$('#btnMoveDown')?.addEventListener('click', () => moveSelectedService(1));
 
 svcTableBody.addEventListener('dblclick', (e) => {
   if (e.target.closest('button, .sls-thumb')) return;
