@@ -52,24 +52,20 @@ let _updateInfo = null;      // cached result of /api/update/check
 let MUX_STATS = null;
 let _muxStatsAt = 0;
 const _bufLastGlitchAt = new Map();  // service id -> last time dabmux underruns increased
-// Underruns after start-up (audio gaps on air), last UR_WINDOW_MS, per service: [{ t, n }] — counted
-// from the stats readings of this page (history starts when the page is opened or the mux started).
-// The badge goes away UR_WINDOW_MS after the last underrun, dimmed once none came for UR_QUIET_MS.
-const _urHist = new Map();
+// Underruns after start-up (audio gaps on air) of the last 10 min, kept by the server's watchdog
+// (svc.runtime.underrunEvents [{ t, n }], reset at each Start): survives a page reload. The badge goes
+// away UR_WINDOW_MS after the last underrun, dimmed once none came for UR_QUIET_MS.
 const UR_WINDOW_MS = 10 * 60000;
 const UR_QUIET_MS = 60000;
-let _urSince = Date.now();
-function urBadge(id) {
+function urBadge(svc) {
   const now = Date.now();
-  const h = (_urHist.get(id) || []).filter((e) => now - e.t < UR_WINDOW_MS);
-  const n = h.reduce((a, e) => a + e.n, 0);
+  const h = (svc.runtime?.underrunEvents || []).filter((e) => now - e.t < UR_WINDOW_MS);
+  const n = h.reduce((a, e) => a + (Number(e.n) || 0), 0);
   if (!n || !STATE?.muxRunning) return '';
-  const winMin = UR_WINDOW_MS / 60000;
-  const mins = Math.min(winMin, Math.max(1, Math.round((now - _urSince) / 60000)));
-  const agoMin = Math.floor((now - h[h.length - 1].t) / 60000);
-  const quiet = now - h[h.length - 1].t >= UR_QUIET_MS;
-  const tip = `${n} underrun${n > 1 ? 's' : ''} of the mux input in the last ${mins} min${mins < winMin ? ' (counted since this page was opened or the mux started)' : ''}: audio gaps on air — the input does not deliver its data in time. `
-    + (quiet ? `None for ${agoMin} min: the badge goes away ${winMin} min after the last one.` : 'Still rising.') + ' Details: Sys. info › mux buffers and the Logs.';
+  const last = Math.max(...h.map((e) => e.t));
+  const quiet = now - last >= UR_QUIET_MS;
+  const tip = `${n} underrun${n > 1 ? 's' : ''} of the mux input in the last ${UR_WINDOW_MS / 60000} min: audio gaps on air — the input does not deliver its data in time. `
+    + (quiet ? `None for ${Math.floor((now - last) / 60000)} min: the badge goes away ${UR_WINDOW_MS / 60000} min after the last one.` : 'Still rising.') + ' Details: Sys. info › mux buffers and the Logs.';
   return ` <span class="ur-badge${quiet ? ' quiet' : ''}" title="${esc(tip)}">⚠ ${n}</span>`;
 }
 const BUF_GLITCH_WINDOW_MS = 30000;
@@ -131,7 +127,7 @@ function maybeFetchMuxStats() {
   _muxStatsAt = Date.now();
   api('/api/mux/stats').then((st) => {
     const prev = MUX_STATS?.inputs || {};
-    if (_bufStartFor !== STATE.muxSinceMs) { _bufStartAct.clear(); _bufSettled.clear(); _levelsSeen.clear(); _urHist.clear(); _urSince = Date.now(); _bufStartFor = STATE.muxSinceMs; }
+    if (_bufStartFor !== STATE.muxSinceMs) { _bufStartAct.clear(); _bufSettled.clear(); _levelsSeen.clear(); _bufStartFor = STATE.muxSinceMs; }
     const now = Date.now();
     for (const [id, inp] of Object.entries(st.inputs || {})) {
       if (prev[id] && Number.isFinite(inp.underruns)) inp.underrunsDelta = inp.underruns - prev[id].underruns;
@@ -141,12 +137,7 @@ function maybeFetchMuxStats() {
         const active = !(inp.underrunsDelta >= 0) || inp.underrunsDelta > 0 || inp.state === 'NoData';
         if (active) _bufStartAct.set(id, now);
         else if (now - (_bufStartAct.get(id) ?? 0) >= BUF_SETTLE_MS) _bufSettled.add(id);
-      } else if (inp.underrunsDelta > 0) {   // settled: a new underrun is a real glitch
-        _bufLastGlitchAt.set(id, now);
-        const h = (_urHist.get(id) || []).filter((e) => now - e.t < UR_WINDOW_MS);
-        h.push({ t: now, n: inp.underrunsDelta });
-        _urHist.set(id, h);
-      }
+      } else if (inp.underrunsDelta > 0) _bufLastGlitchAt.set(id, now);   // settled: a new underrun is a real glitch
       inp.starting = inputStarting(id);
       inp.recentGlitch = now - (_bufLastGlitchAt.get(id) || 0) < BUF_GLITCH_WINDOW_MS;
       if (Number(inp.peakLeft) > -90 || Number(inp.peakRight) > -90) _levelsSeen.add(id);
@@ -1066,7 +1057,7 @@ function render() {
         // why the encoder keeps stopping (last error line of odr-audioenc), while it restarts in a loop
         + (STATE.muxRunning && (status === 'ERROR' || status === 'WARNING') && svc.runtime?.encLastError
           ? `<div class="muted" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')],
-      ['', `<div class="ps"${ps8Title ? ` title="${esc(ps8Title)}"` : ''}>${esc(ps8)}${urBadge(svc.id)}</div><div class="muted">${esc(ps16)}</div>`],
+      ['', `<div class="ps"${ps8Title ? ` title="${esc(ps8Title)}"` : ''}>${esc(ps8)}${urBadge(svc)}</div><div class="muted">${esc(ps16)}</div>`],
       ['col-pid hide-mobile', esc(svc.id)],
       ['col-pty hide-mobile', ptyCell(svc.identity?.pty)],
       ['col-lang hide-mobile', langCell(svc.identity?.languageHex)],
