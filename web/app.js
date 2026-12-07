@@ -3660,10 +3660,16 @@ function renderSysComponents(el, r) {
   const missing = comps.filter((c) => c.status === 'missing');
   const updates = comps.filter((c) => c.status === 'update');
   const upstream = comps.filter((c) => c.upstreamNewer);
+  // recommended but not installed (stream decoders, VLC, player): a warning, not a grey dot — without
+  // GStreamer libav / bad an AAC stream cannot play at all
+  const recMissing = comps.filter((c) => c.status === 'absent' && c.role === 'recommended');
   const listsDays = r.aptListsAt ? Math.floor((Date.now() - Date.parse(r.aptListsAt)) / 86400000) : null;
   let summary;
   if (missing.length) summary = `<div class="sys-summary err">✗ Missing: ${esc(missing.map((c) => c.name).join(', '))} — DABcast cannot run a multiplex without ${missing.length > 1 ? 'them' : 'it'} (install-tools.sh installs everything)</div>`;
-  else if (updates.length) summary = `<div class="sys-summary warn">⚠ ${updates.length} update${updates.length > 1 ? 's' : ''} available for this system: <code>sudo apt update &amp;&amp; sudo apt full-upgrade</code></div>`;
+  else if (recMissing.length || updates.length) {
+    summary = (recMissing.length ? `<div class="sys-summary warn">⚠ Recommended, not installed: ${esc(recMissing.map((c) => c.name).join(', '))} — some stream sources (AAC streams, VLC mode…) or tools will not work: <code>sudo bash install-tools.sh --tools-only</code></div>` : '')
+      + (updates.length ? `<div class="sys-summary warn">⚠ ${updates.length} update${updates.length > 1 ? 's' : ''} available for this system: <code>sudo apt update &amp;&amp; sudo apt full-upgrade</code></div>` : '');
+  }
   else summary = '<div class="sys-summary ok">✓ Everything DABcast needs is installed and up to date for this system</div>';
   if (r.aptOk === false) summary += '<div class="sys-note">The package database did not answer in time: available versions could not be checked (try ↻ again).</div>';
   if (listsDays != null && listsDays > 7) summary += `<div class="sys-note">The package list was last refreshed ${listsDays} days ago: run <code>sudo apt update</code> to see newer versions.</div>`;
@@ -3672,7 +3678,7 @@ function renderSysComponents(el, r) {
   for (const c of comps) {
     if (!groups.has(c.group)) groups.set(c.group, '');
     let rows = '';
-    const [cls, label] = SYS_DOT[c.status] || ['off', c.status];
+    const [cls, label] = (c.status === 'absent' && c.role === 'recommended') ? ['warn', 'not installed (recommended)'] : (SYS_DOT[c.status] || ['off', c.status]);
     const binVer = (c.sourceBuild || c.status === 'present') ? _odrBinVersions?.[c.name] : null;
     const installed = c.installed ? shortVer(c.installed) : (c.sourceBuild ? (binVer ? `${binVer} (source)` : 'source build') : c.status === 'present' ? (binVer || 'installed') : '—');
     // same version number, new Debian revision (security fix…): show the revision, not "6.9.11 → 6.9.11"
