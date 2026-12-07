@@ -671,7 +671,7 @@
           </div>
           <div class="meta-card span2" data-fold="advanced">
             <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Advanced buffers <span class="meta-fold-sum" id="metaSumAdv"></span></div>
-            <p class="meta-help">Leave the defaults unless audio drops out: ZMQ buffers are in AAC frames (24 ms), the encoder buffer is the VLC input buffer.</p>
+            <p class="meta-help">Leave the defaults unless audio drops out: ZMQ buffers are in AAC frames (24 ms) — a stream that pauses then catches up needs a bigger ZMQ buffer (80 ≈ 1.9 s). The encoder buffer is the VLC network cache: VLC mode only, no effect in GStreamer.</p>
             <div class="grid3">
               <label>
                 <span>ZMQ buffer</span>
@@ -682,8 +682,8 @@
                 <input id="f_zpre" type="number" min="0" max="4000" />
               </label>
               <label>
-                <span>Encoder buffer (ms)</span>
-                <input id="f_encbuf" type="number" min="0" max="2000" />
+                <span>Encoder buffer (ms) · VLC only</span>
+                <input id="f_encbuf" type="number" min="0" max="2000" title="VLC network cache (odr-audioenc -C): VLC mode only, not used in GStreamer mode" />
               </label>
             </div>
           </div>
