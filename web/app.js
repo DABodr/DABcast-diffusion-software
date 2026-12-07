@@ -3169,7 +3169,7 @@ const dlgSlides = $('#dlgSlides');
 const SL = { mode: 'wall', idx: 0, timer: 0 };
 try { Object.assign(SL, JSON.parse(localStorage.getItem('dabcast.slides') || '{}'), { idx: 0, timer: 0 }); } catch { /* defaults */ }
 const slEvery = () => (Number(SL.every) === 0 ? 0 : Number(SL.every) || 5);   // 0 = manual (‹ › / arrows only)
-const slSave = () => { try { localStorage.setItem('dabcast.slides', JSON.stringify({ mode: SL.mode, every: SL.every })); } catch { /* ignore */ } };
+const slSave = () => { try { localStorage.setItem('dabcast.slides', JSON.stringify({ mode: SL.mode, every: SL.every, size: SL.size })); } catch { /* ignore */ } };
 // fills a tile (wall) or the carousel block: same markup (.sl-img / .sl-name / .sl-dls)
 function slFill(el, svc) {
   const np = plNowPlaying(svc);
@@ -3225,6 +3225,7 @@ function slSetMode(mode, idx) {
   $('#slWall').classList.toggle('hidden', SL.mode !== 'wall');
   $('#slCar').classList.toggle('hidden', SL.mode !== 'carousel');
   $('.sl-every')?.classList.toggle('hidden', SL.mode !== 'carousel');
+  $('#slSize')?.classList.toggle('hidden', SL.mode !== 'wall');
   document.querySelectorAll('#slMode button').forEach((b) => {
     const on = b.dataset.mode === SL.mode;
     b.classList.toggle('active', on);
@@ -3236,6 +3237,7 @@ function slSetMode(mode, idx) {
 }
 $('#btnSlides')?.addEventListener('click', () => {
   slEveryShow();
+  slSizeShow();
   $('#slFull').hidden = !document.fullscreenEnabled;   // iPhone: no element full screen
   dlgSlides.showModal();
   slSetMode(SL.mode);
@@ -3255,6 +3257,22 @@ function slEveryShow() {
     b.setAttribute('aria-checked', on ? 'true' : 'false');
   });
 }
+// wall tile size: s / m / l (l = the original size)
+function slSizeShow() {
+  const size = ['s', 'm'].includes(SL.size) ? SL.size : 'l';
+  $('#slWall')?.classList.toggle('sl-size-s', size === 's');
+  $('#slWall')?.classList.toggle('sl-size-m', size === 'm');
+  document.querySelectorAll('#slSize button').forEach((b) => {
+    const on = b.dataset.size === size;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+}
+$('#slSize')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-size]');
+  if (!b) return;
+  SL.size = b.dataset.size; slSave(); slSizeShow();
+});
 $('#slEvery')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-s]');
   if (!b) return;
