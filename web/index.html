@@ -238,6 +238,17 @@
           </div>
           <div class="card-hint" id="capHint"></div>
         </div>
+        <!-- mini player: the player keeps playing once its window is closed (station, title, stop, reopen).
+             Computer: in this header line; phones: fixed bar at the bottom of the screen -->
+        <div class="mini-player hidden" id="miniPlayer" role="region" aria-label="Player">
+          <button type="button" class="mp-main" id="mpOpen" title="Open the player">
+            <img id="mpArt" alt="" />
+            <span class="mp-text"><b id="mpName"></b><span id="mpDls"></span></span>
+          </button>
+          <button type="button" class="btn btn-sm mp-step" id="mpPrev" title="Previous station" aria-label="Previous station">⏮</button>
+          <button type="button" class="btn btn-sm mp-stop" id="mpStop" title="Stop the player" aria-label="Stop the player">■</button>
+          <button type="button" class="btn btn-sm mp-step" id="mpNext" title="Next station" aria-label="Next station">⏭</button>
+        </div>
         <div class="row">
           <details class="menu" id="ioMenu">
             <summary class="btn btn-mini">Import / Export ▾</summary>
@@ -1101,7 +1112,10 @@
           <div class="modal-title">Player <button type="button" class="info-btn" data-info-for="#dlgPlayer .pl-hint" title="How the player works" aria-label="How the player works">ⓘ</button></div>
           <div class="modal-sub" id="plSub">Decoded from the multiplex output</div>
         </div>
-        <button class="icon" value="cancel" aria-label="Close">✕</button>
+        <span class="pl-head-btns">
+          <button class="icon" value="minimize" title="Minimise: keeps playing in the mini player" aria-label="Minimise">–</button>
+          <button class="icon" value="cancel" title="Close and stop the player" aria-label="Close">✕</button>
+        </span>
       </div>
       <div class="pl-layout">
         <button type="button" class="pl-list-toggle" id="plListToggle" aria-controls="plList" aria-expanded="false"></button>

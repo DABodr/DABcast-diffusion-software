@@ -890,6 +890,7 @@ function render() {
   renderMuxSummary();
   if (!STATE) return;
   if (dlgPlayer?.open) renderPlayer();
+  renderMiniPlayer();
   if (dlg?.open) renderMetaLive();
 
   // Password change banner + lock UI
@@ -2828,6 +2829,76 @@ function renderPlayer() {
   $('#plPlay').textContent = PL.playing ? '■ Stop' : '▶ Play';
   $('#plPlay').disabled = !STATE.muxRunning && !PL.playing;
 }
+// Station, DLS and slide of a service — same texts as the player window (mini player, lock screen)
+function plNowPlaying(svc) {
+  const dm = plDirect(svc) ? directMeta(svc) : null;
+  const dls = plDirect(svc) ? (dm?.dls || '') : (svc.runtime?.currentDls || (svc.metadata?.defaultDlsAllowed !== false ? (svc.metadata?.defaultDls || '') : ''));
+  const dp = dm ? (dm.artist || dm.title ? { artist: dm.artist, title: dm.title } : null) : dlplusParts(svc.runtime, dls);
+  const thumb = svc.pad?.sls?.enabled === false ? null : svcTableBody.querySelector(`tr[data-service-id="${CSS.escape(svc.id)}"] img.sls-thumb`);
+  const art = thumb && thumb.style.display !== 'none' && thumb.src ? thumb.src : '';
+  return { name: svc.identity?.ps16 || svc.identity?.ps8 || svc.id, dls, artist: dp?.artist || '', title: dp?.title || '', art };
+}
+// Mini player: shown while playing with the player window closed (navigate the interface, the sound
+// goes on). Computer: always shown while ON AIR (Services header line), stopped = last / first station
+// with ▶. No animation (CPU on a Pi): text and picture only, updated with the page refresh.
+const MP_DESKTOP = window.matchMedia('(min-width: 821px)');
+function renderMiniPlayer() {
+  const el = $('#miniPlayer');
+  if (!el) return;
+  const list = plServices();
+  const playing = PL.playing ? list.find((s) => s.id === PL.svcId) : null;
+  const svc = playing || (MP_DESKTOP.matches && STATE?.muxRunning ? (list.find((s) => s.id === PL.svcId) || list[0]) : null);
+  const show = Boolean(svc) && !dlgPlayer?.open;
+  el.classList.toggle('hidden', !show);
+  document.body.classList.toggle('has-miniplayer', show);
+  if (playing) plMediaSession(playing);
+  if (!show) return;
+  const btn = $('#mpStop');
+  btn.textContent = playing ? '■' : '▶';
+  btn.title = playing ? 'Stop the player' : 'Play this station';
+  btn.setAttribute('aria-label', btn.title);
+  btn.dataset.pl = svc.id;
+  const np = plNowPlaying(svc);
+  $('#mpName').textContent = np.name;
+  $('#mpDls').textContent = np.title ? [np.title, np.artist].filter(Boolean).join(' — ') : (np.dls || STATE?.settings?.ensemble?.label || '');
+  const img = $('#mpArt');
+  if (np.art) { if (img.getAttribute('src') !== np.art) img.src = np.art; img.style.display = ''; } else img.style.display = 'none';
+}
+// ⏮ / ⏭ = previous / next station of the multiplex (same order as the station list), wraps around:
+// mini player buttons (computer) and lock screen arrows (Media Session)
+function plStep(d) {
+  const list = plServices();
+  if (!list.length) return;
+  const i = Math.max(0, list.findIndex((x) => x.id === PL.svcId));   // none chosen yet = the first (shown by the mini player)
+  const id = list[(i + d + list.length) % list.length].id;
+  if (PL.playing) plPlay(id); else { PL.svcId = id; renderMiniPlayer(); }   // stopped (computer mini player): choose only
+}
+// Phone lock screen / notification: station, title, picture, play / stop (Media Session API)
+function plMediaSession(svc) {
+  const ms = navigator.mediaSession;
+  if (!ms || typeof MediaMetadata === 'undefined') return;
+  if (!PL.msInit) {
+    PL.msInit = true;
+    const stop = () => { if (PL.playing) plStop(); };
+    for (const [action, fn] of [['play', () => { if (!PL.playing) plPlay(); }], ['pause', stop], ['stop', stop],
+      ['previoustrack', () => plStep(-1)], ['nexttrack', () => plStep(1)]]) {
+      try { ms.setActionHandler(action, fn); } catch { /* action not supported */ }
+    }
+  }
+  if (!svc) { ms.playbackState = 'none'; PL.msKey = ''; try { ms.metadata = null; } catch { /* ignore */ } return; }
+  const np = plNowPlaying(svc);
+  const title = np.title || np.dls || np.name;
+  const artist = np.title ? (np.artist || np.name) : np.name;
+  const key = `${title}|${artist}|${np.art}`;
+  ms.playbackState = PL.playing ? 'playing' : 'paused';
+  if (key === PL.msKey) return;
+  PL.msKey = key;
+  try {
+    ms.metadata = new MediaMetadata({ title, artist, album: STATE?.settings?.ensemble?.label || 'DABcast',
+      artwork: np.art ? [{ src: new URL(np.art, location.href).href }] : [] });
+  } catch { /* ignore */ }
+}
+
 // Weight of the slide shown, against the ODR limit: odr-padenc's default --max-slide-size is
 // 51200 bytes (SlideShow "Simple profile", TS 101 499); above it, odr-padenc recompresses the slide.
 const SLS_MAX_BYTES = 51200;
@@ -2897,6 +2968,7 @@ function plEnsureAudio() {
       else if (info.listeners >= info.maxListeners) why = `Player busy (max ${info.maxListeners} listeners)`;
     } catch { /* keep the fallback message */ }
     plStatus(why, true);
+    if (!dlgPlayer.open) showToast(`Player stopped: ${why}`, 'error');
   };
   PL.audio.addEventListener('ended', () => onFail('Stream ended (multiplex stopped or restarted)'));
   PL.audio.addEventListener('error', () => onFail('Stream unavailable'));
@@ -2950,7 +3022,7 @@ function plUseServerMeter() {
   PL.useServer = true;
   clearInterval(PL.lvTimer);
   PL.lvTimer = setInterval(async () => {
-    if (!PL.playing || !PL.key) return;
+    if (!PL.playing || !PL.key || !dlgPlayer.open) return;
     try {
       const { levels } = await api(`/api/player/levels?k=${PL.key}&since=${PL.lvSince}`);
       if (!levels?.length) return;
@@ -3034,6 +3106,7 @@ function plPlay(id) {
   if (!PL.ctx || PL.useServer) plUseServerMeter();   // no Web Audio, or already known not to work here
   if (!PL.raf) PL.raf = requestAnimationFrame(plMeterLoop);
   renderPlayer();
+  renderMiniPlayer();
 }
 function plStop() {
   PL.playing = false;
@@ -3044,14 +3117,19 @@ function plStop() {
   plResetMeters();
   plStatus('');
   renderPlayer();
+  renderMiniPlayer();
+  plMediaSession(null);
 }
 $('#btnPlayer')?.addEventListener('click', async () => {
   PL.svcId = PL.svcId || null;
   PL.listOpen = false;   // phones: the station list opens folded
   resetInfo(dlgPlayer);   // the explanation opens hidden (ⓘ)
+  dlgPlayer.returnValue = '';   // Escape keeps the last value: only – minimises
   dlgPlayer.showModal();
-  plStatus('');
+  plStatus(PL.playing ? 'Playing' : '');
   renderPlayer();
+  renderMiniPlayer();
+  if (PL.playing && !PL.raf) PL.raf = requestAnimationFrame(plMeterLoop);   // reopened while playing
   try {
     const info = await api('/api/player/info');
     if (info.missing?.length) plStatus(`Not installed on the server: ${info.missing.join(', ')} (sudo apt install ${info.missing.join(' ')})`, true);
@@ -3068,7 +3146,12 @@ $('#plList')?.addEventListener('click', (e) => {
 $('#plListToggle')?.addEventListener('click', () => { PL.listOpen = !PL.listOpen; renderPlayer(); });
 $('#plPlay')?.addEventListener('click', () => { if (PL.playing) plStop(); else plPlay(); });
 $('#plVol')?.addEventListener('input', plSetVolume);
-dlgPlayer?.addEventListener('close', () => { if (PL.playing) plStop(); });
+// ✕ / Escape stop the player (as before); – minimises: the mini player takes over (■ stops, the bar reopens)
+dlgPlayer?.addEventListener('close', () => { if (dlgPlayer.returnValue === 'minimize') renderMiniPlayer(); else plStop(); });
+$('#mpOpen')?.addEventListener('click', () => $('#btnPlayer')?.click());
+$('#mpStop')?.addEventListener('click', (e) => { if (PL.playing) plStop(); else plPlay(e.currentTarget.dataset.pl); });
+$('#mpPrev')?.addEventListener('click', () => plStep(-1));
+$('#mpNext')?.addEventListener('click', () => plStep(1));
 
 // ── Audio levels dialog (opened from the "Mux inputs" card) ──
 const dlgLevels = $('#dlgLevels');
