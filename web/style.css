@@ -1179,6 +1179,7 @@ dialog.mux-inline:focus { outline: none; }
    above the bar of the selected service. No animation (CPU on a Pi). */
 .mini-player { display: flex; align-items: center; gap: 8px; flex: 0 1 420px; min-width: 0; max-width: 420px; margin-left: auto; align-self: center; padding: 4px 6px 4px 4px; background: var(--card-soft); border: 1px solid var(--border); border-radius: 10px; }
 .mini-player.hidden { display: none; }
+.card-head > .row { flex-shrink: 0; }   /* Import / Export and + Add keep their size beside the mini player */
 .mp-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; padding: 0; border: 0; background: transparent; color: var(--text); text-align: left; cursor: pointer; font: inherit; }
 .mp-main img { width: 48px; height: 36px; object-fit: contain; border-radius: 4px; background: #000; flex: 0 0 auto; }
 .mp-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
