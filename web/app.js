@@ -2869,7 +2869,7 @@ function renderMiniPlayer() {
 function plStep(d) {
   const list = plServices();
   if (!list.length) return;
-  const i = list.findIndex((x) => x.id === PL.svcId);
+  const i = Math.max(0, list.findIndex((x) => x.id === PL.svcId));   // none chosen yet = the first (shown by the mini player)
   const id = list[(i + d + list.length) % list.length].id;
   if (PL.playing) plPlay(id); else { PL.svcId = id; renderMiniPlayer(); }   // stopped (computer mini player): choose only
 }
