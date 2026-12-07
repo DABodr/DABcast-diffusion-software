@@ -1742,6 +1742,7 @@ let _logSize = -1;        // byte of the file already received (-1 = start again
 let _logFollow = true;    // panel scrolled to the bottom: follows new lines
 let _logBusy = false;
 
+let _logSelFocusAt = 0;   // when the log service list got the focus (see _refreshLogContent)
 async function _refreshLogContent() {
   if (_logBusy) return;
   _logBusy = true;
@@ -1760,6 +1761,10 @@ async function _refreshLogContent() {
       LOGS_TEXT = LOGS_TEXT.slice(cut + 1);
     }
     _logSize = Number.isFinite(size) ? size : -1;
+    // service list open: redrawing the log moves the dialog layout and Chromium closes the list —
+    // the new lines are kept and shown once a service is picked or the list loses focus (≤ 20 s)
+    const sel = $('#selLogService');
+    if (sel && document.activeElement === sel && Date.now() - _logSelFocusAt < 20000) return;
     renderLogs();
   } catch { /* next try in 3 s */ } finally {
     _logBusy = false;
@@ -4408,8 +4413,11 @@ $('#logSearch')?.addEventListener('keydown', (e) => { if (e.key === 'Escape' && 
 
 $('#selLogService')?.addEventListener('change', (e) => {
   activeServiceFilter = e.target.value;
+  e.target.blur();   // focus = list open (log refresh paused): released once a service is picked
   renderLogs();
 });
+$('#selLogService')?.addEventListener('focus', () => { _logSelFocusAt = Date.now(); });
+$('#selLogService')?.addEventListener('blur', () => renderLogs());
 
 $('#btnDownloadLogs')?.addEventListener('click', () => {
   window.open('/api/logs/download', '_blank');
