@@ -139,7 +139,10 @@ function maybeFetchMuxStats() {
         else if (now - (_bufStartAct.get(id) ?? 0) >= BUF_SETTLE_MS) _bufSettled.add(id);
       } else if (inp.underrunsDelta > 0) _bufLastGlitchAt.set(id, now);   // settled: a new underrun is a real glitch
       inp.starting = inputStarting(id);
-      inp.recentGlitch = now - (_bufLastGlitchAt.get(id) || 0) < BUF_GLITCH_WINDOW_MS;
+      // last underrun seen by this page or by the server's watchdog (kept across a page reload)
+      const urEv = STATE.preset?.services?.find((s) => s.id === id)?.runtime?.underrunEvents;
+      const lastUr = Math.max(_bufLastGlitchAt.get(id) || 0, ...(urEv || []).map((e) => e.t));
+      inp.recentGlitch = now - lastUr < BUF_GLITCH_WINDOW_MS;
       if (Number(inp.peakLeft) > -90 || Number(inp.peakRight) > -90) _levelsSeen.add(id);
       inp.noLevels = inp.state === 'Silence' && !_levelsSeen.has(id) && isDirectId(id);
     }
