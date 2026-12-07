@@ -3249,7 +3249,8 @@ $('#slNext')?.addEventListener('click', () => slStep(1));
 $('#slEvery')?.addEventListener('change', (e) => { SL.every = Number(e.target.value) || 5; slSave(); slArm(); });
 $('#slFull')?.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen?.();
-  else dlgSlides.requestFullscreen?.().catch(() => { /* refused by the browser */ });
+  // the window's content, not the <dialog>: browsers refuse full screen for a modal dialog
+  else dlgSlides.querySelector('.modal-slides')?.requestFullscreen?.().catch((err) => showToast(`Full screen refused: ${err.message}`, 'error'));
 });
 dlgSlides?.addEventListener('keydown', (e) => {
   if (SL.mode !== 'carousel' || e.target.closest('select')) return;
