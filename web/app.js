@@ -2866,7 +2866,7 @@ function plMediaSession(svc) {
       try { ms.setActionHandler(action, fn); } catch { /* action not supported */ }
     }
   }
-  if (!svc) { ms.playbackState = 'none'; PL.msKey = ''; return; }
+  if (!svc) { ms.playbackState = 'none'; PL.msKey = ''; try { ms.metadata = null; } catch { /* ignore */ } return; }
   const np = plNowPlaying(svc);
   const title = np.title || np.dls || np.name;
   const artist = np.title ? (np.artist || np.name) : np.name;
