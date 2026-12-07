@@ -372,6 +372,13 @@ which convert && convert --version | head -1
 print_section "Installing monitoring tools..."
 install_optional dablin socat wmctrl xdotool ffmpeg
 
+# Stream decoders for odr-audioenc: GStreamer mode (-G) needs a decoder per codec (plugins-good only has
+# MP3 and Vorbis/Opus; AAC streams need libav or plugins-bad), VLC mode (-v) needs libvlc + its plugins.
+# Without them an AAC stream cannot be played (Sys. info lists them as 'absent'). vlc-bin: no GUI.
+print_section "Installing stream decoders (GStreamer, VLC)..."
+install_optional gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
+  vlc-bin vlc-plugin-base
+
 # SDR support: the SDR output of DABcast (odr-dabmod drives the device through SoapySDR). One
 # question for all the drivers, so that an SDR plugged in later works without installing anything.
 print_section "SDR support (SoapySDR and drivers: HackRF, LimeSDR, BladeRF, USRP, RTL-SDR…)"
