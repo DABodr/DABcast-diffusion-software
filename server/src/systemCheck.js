@@ -21,7 +21,9 @@ export const COMPONENTS = [
   { group: 'Stream sources (GStreamer)', name: 'GStreamer bad (HLS)', pkg: 'gstreamer1.0-plugins-bad', role: 'recommended', note: 'HLS streams, AAC' },
   { group: 'Stream sources (GStreamer)', name: 'GStreamer ugly (MP3)', pkg: 'gstreamer1.0-plugins-ugly', role: 'recommended' },
   { group: 'Stream sources (GStreamer)', name: 'GStreamer libav', pkg: 'gstreamer1.0-libav', role: 'recommended', note: 'other codecs' },
-  { group: 'Stream sources (VLC)', name: 'VLC', pkg: 'vlc', alt: ['vlc-bin'], bin: 'cvlc', role: 'recommended', note: 'sources in VLC mode' },
+  // odr-audioenc -v uses libvlc + the VLC plugins (vlc-plugin-base, a dependency of the odr-audioenc package),
+  // never the vlc / cvlc program: checking 'vlc' showed VLC missing on installs where VLC mode works
+  { group: 'Stream sources (VLC)', name: 'VLC', pkg: 'vlc-plugin-base', role: 'recommended', note: 'sources in VLC mode' },
   { group: 'Player, loudness, slides', name: 'dablin', pkg: 'dablin', bin: 'dablin', role: 'recommended', upstream: 'Opendigitalradio/dablin', note: 'web player, LUFS' },
   { group: 'Player, loudness, slides', name: 'ffmpeg', pkg: 'ffmpeg', bin: 'ffmpeg', role: 'recommended', note: 'web player, LUFS' },
   { group: 'Player, loudness, slides', name: 'ImageMagick', pkg: 'imagemagick', alt: ['imagemagick-7.q16', 'imagemagick-6.q16'], bin: 'convert', role: 'required', note: 'slides and logos' },
