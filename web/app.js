@@ -2857,11 +2857,11 @@ function renderMiniPlayer() {
 }
 // ⏮ / ⏭ = previous / next station of the multiplex (same order as the station list), wraps around:
 // mini player buttons (computer) and lock screen arrows (Media Session)
-function plStep(d) {
+function plStep(d, now) {
   const list = plServices();
   if (!list.length) return;
   const i = list.findIndex((x) => x.id === PL.svcId);
-  plPlay(list[(i + d + list.length) % list.length].id);
+  plPlay(list[(i + d + list.length) % list.length].id, now);
 }
 // Phone lock screen / notification: station, title, picture, play / stop (Media Session API)
 function plMediaSession(svc) {
@@ -2870,8 +2870,8 @@ function plMediaSession(svc) {
   if (!PL.msInit) {
     PL.msInit = true;
     const stop = () => { if (PL.playing) plStop(); };
-    for (const [action, fn] of [['play', () => { if (!PL.playing) plPlay(); }], ['pause', stop], ['stop', stop],
-      ['previoustrack', () => plStep(-1)], ['nexttrack', () => plStep(1)]]) {
+    for (const [action, fn] of [['play', () => { if (!PL.playing) plPlay(null, true); }], ['pause', stop], ['stop', stop],
+      ['previoustrack', () => plStep(-1, true)], ['nexttrack', () => plStep(1, true)]]) {
       try { ms.setActionHandler(action, fn); } catch { /* action not supported */ }
     }
   }
@@ -3081,7 +3081,7 @@ function plResetMeters() {
   PL.peaks.forEach((p) => { p.v = -99; p.hold = -99; p.at = 0; });
   PL.lastDbs = null; PL.flatSince = 0; PL.lv = []; PL.lvSince = 0;
 }
-function plPlay(id) {
+function plPlay(id, now) {
   plEnsureAudio();
   PL.svcId = id || PL.svcId;
   if (!PL.svcId) return;
@@ -3092,7 +3092,12 @@ function plPlay(id) {
   PL.key = Math.random().toString(36).slice(2, 12);
   PL.audio.src = `/api/player/stream?id=${encodeURIComponent(PL.svcId)}&k=${PL.key}`;
   PL.audio.load();
-  plPrebuffer();
+  // lock screen arrows: play() at once, while the tap still counts as a user action — iOS refuses
+  // the play() of the prebuffer a few seconds later ('Press Play'); the audio element buffers alone
+  if (now) {
+    clearInterval(PL.bufTimer); PL.bufTimer = 0;
+    PL.audio.play().catch((err) => { if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true); });
+  } else plPrebuffer();
   if (!PL.ctx || PL.useServer) plUseServerMeter();   // no Web Audio, or already known not to work here
   if (!PL.raf) PL.raf = requestAnimationFrame(plMeterLoop);
   renderPlayer();
