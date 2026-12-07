@@ -72,6 +72,6 @@ describe('systemCheck — status of a component', () => {
   });
   it('lists the ODR-mmbTools, GStreamer, VLC, dablin, ffmpeg and ImageMagick', () => {
     const pkgs = COMPONENTS.map((c) => c.pkg);
-    for (const p of ['odr-dabmux', 'odr-audioenc', 'odr-padenc', 'gstreamer1.0-plugins-good', 'vlc', 'dablin', 'ffmpeg', 'imagemagick']) assert.ok(pkgs.includes(p), p);
+    for (const p of ['odr-dabmux', 'odr-audioenc', 'odr-padenc', 'gstreamer1.0-plugins-good', 'vlc-plugin-base', 'dablin', 'ffmpeg', 'imagemagick']) assert.ok(pkgs.includes(p), p);
   });
 });
