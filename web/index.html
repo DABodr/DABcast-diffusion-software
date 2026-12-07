@@ -725,13 +725,13 @@
                 <option value="OFF">None (no DLS) — saved as NONE + defaultDlsAllowed false</option>
               </select>
               <p class="meta-help" id="metaModeHelp"></p>
-              <label class="stream-only meta-inline" title="Searches the cover of the song in the stream title (&quot;Artist - Title&quot;) on iTunes, then Deezer. A cover is used only when artist and title match; otherwise the logo stays on air. Album covers belong to their labels: displaying them is usual for radios (promotional use), but it is the station's choice and responsibility.">
+              <label class="cover-lookup-opt meta-inline" title="Searches the cover of the song on iTunes, then Deezer: Stream (ICY) = from the stream title (&quot;Artist - Title&quot;); JSON API = with the artist / title of the JSON, only when the JSON gives no cover. A cover is used only when artist and title match; otherwise the logo stays on air. Album covers belong to their labels: displaying them is usual for radios (promotional use), but it is the station's choice and responsibility.">
                 <span>Cover from the web</span>
                 <select id="f_cover_lookup">
                   <option value="">Off</option>
                   <option value="web">iTunes, then Deezer</option>
                 </select>
-                <span class="muted">from the "Artist - Title" of the stream</span>
+                <span class="muted" id="coverLookupHint">from the "Artist - Title" of the stream</span>
               </label>
 
               <div class="json-only">

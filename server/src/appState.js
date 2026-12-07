@@ -1619,8 +1619,21 @@ export class AppState {
             dlsValue = freeDls || [artist, title].filter(Boolean).join(' - ');
             if (freeDls) dlsTags = { artist: cleanDlsText(artist), title: cleanDlsText(title) };
             let coverUrl = resolveFirst(data, slsKey);
-            this._logMeta(svc, 'json', `${dlsKey ? `dls=${freeDls ? 'OK' : 'none'} ` : ''}artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? 'yes' : 'none'}`);
-            metaStatus = { ok: Boolean(freeDls || artist || title), msg: `JSON: ${dlsKey ? `DLS ${freeDls ? '✓' : '✗'} · ` : ''}artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? '✓' : '✗'}` };
+            // 'Cover from the web' (metadata.coverLookup 'web'): no cover in the JSON → iTunes, then Deezer with
+            // the artist / title of the JSON (cached per song; both unreachable → no new search for 60 s)
+            let coverFrom = '';
+            if (!coverUrl && svc.metadata?.coverLookup === 'web' && artist && title && !(rt.webCoverRetryAt > Date.now())) {
+              const r = await lookupCover(String(artist), String(title));
+              if (r.error) {
+                rt.webCoverRetryAt = Date.now() + 60000;
+                this._logMeta(svc, 'sls', `web cover: search failed (${r.error}), retry in 60 s`, 'WARN');
+              } else if (r.url) {
+                coverUrl = r.url;
+                coverFrom = r.source === 'deezer' ? ' (Deezer)' : ' (iTunes)';
+              }
+            }
+            this._logMeta(svc, 'json', `${dlsKey ? `dls=${freeDls ? 'OK' : 'none'} ` : ''}artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? `yes${coverFrom}` : 'none'}`);
+            metaStatus = { ok: Boolean(freeDls || artist || title), msg: `JSON: ${dlsKey ? `DLS ${freeDls ? '✓' : '✗'} · ` : ''}artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? `✓${coverFrom}` : '✗'}` };
             // Track over (ad / jingle while the API still returns the last song): logo + default text
             if (dlsValue) {
               if (rt.trackKey !== dlsValue) { rt.trackKey = dlsValue; rt.trackFirstSeenMs = Date.now(); rt.trackOverLogged = false; }

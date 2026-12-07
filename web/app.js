@@ -2528,7 +2528,8 @@ const META_MODE_HELP = {
 function updateMetaModeVisibility() {
   const mode = ($('#f_meta_mode')?.value || 'STREAM').toUpperCase();
   document.querySelectorAll('.json-only').forEach((el) => el.classList.toggle('hidden', mode !== 'JSON'));
-  document.querySelectorAll('.stream-only').forEach((el) => el.classList.toggle('hidden', mode !== 'STREAM'));
+  document.querySelectorAll('.cover-lookup-opt').forEach((el) => el.classList.toggle('hidden', mode !== 'STREAM' && mode !== 'JSON'));
+  if ($('#coverLookupHint')) $('#coverLookupHint').textContent = mode === 'JSON' ? 'when the JSON gives no cover' : 'from the "Artist - Title" of the stream';
   // covers: JSON, or Stream (ICY) with 'Cover from the web'
   const covers = mode === 'JSON' || (mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');
   document.querySelectorAll('.cover-opt').forEach((el) => el.classList.toggle('hidden', !covers));
