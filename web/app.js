@@ -2862,7 +2862,15 @@ function plMediaSession(svc) {
   if (!PL.msInit) {
     PL.msInit = true;
     const stop = () => { if (PL.playing) plStop(); };
-    for (const [action, fn] of [['play', () => { if (!PL.playing) plPlay(); }], ['pause', stop], ['stop', stop]]) {
+    // ⏮ / ⏭ = previous / next station of the multiplex (same order as the station list), wraps around
+    const step = (d) => {
+      const list = plServices();
+      if (!list.length) return;
+      const i = list.findIndex((x) => x.id === PL.svcId);
+      plPlay(list[(i + d + list.length) % list.length].id);
+    };
+    for (const [action, fn] of [['play', () => { if (!PL.playing) plPlay(); }], ['pause', stop], ['stop', stop],
+      ['previoustrack', () => step(-1)], ['nexttrack', () => step(1)]]) {
       try { ms.setActionHandler(action, fn); } catch { /* action not supported */ }
     }
   }
