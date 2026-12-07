@@ -644,6 +644,7 @@ export class AppState {
         // Clear runtime SLS URL so frontend falls back to logo.jpeg
         const rt = this.serviceRuntime.get(id);
         if (rt) rt.currentSlsUrl = '';
+        if (rt) rt.webCoverKey = undefined;   // Stream + 'Cover from the web': search the current song again (cached)
       }
     }
     if (patch.dlplus && typeof patch.dlplus.enabled === 'boolean') {
@@ -1311,6 +1312,23 @@ export class AppState {
    * Convert any image to JPEG 320x240 using ImageMagick.
    * odr-padenc works best with JPEG slides at 320x240.
    */
+  // Track cover → slide/cover.jpg (converted beside it in mot/<PI>/, then renamed). An identical picture
+  // (same image under a new address, a re-read, Validate) leaves cover.jpg untouched: a rewrite gives a new
+  // on-air version (file name / MOT TransportId) and receivers restart a 10-30 s download (small PAD).
+  _writeCover(srcPath, coverPath, motDirAbs) {
+    const newPath = path.resolve(motDirAbs, 'cover_new.jpg');
+    if (!this._convertToSlide(srcPath, newPath)) return false;
+    try {
+      if (safeExists(coverPath) && fs.readFileSync(coverPath).equals(fs.readFileSync(newPath))) fs.unlinkSync(newPath);
+      else fs.renameSync(newPath, coverPath);
+      return true;
+    } catch (err) {
+      this.logger.line('sls', `cover write error: ${err.message}`, 'ERROR');
+      try { fs.unlinkSync(newPath); } catch { /* none */ }
+      return false;
+    }
+  }
+
   _convertToSlide(srcPath, destPath) {
     if (!this._imgBinLogged) {
       try {
@@ -1442,7 +1460,7 @@ export class AppState {
       const tmpPath = path.resolve(motDirAbs, 'webcover_tmp');
       const ok = await this._downloadImage(r.url, tmpPath);
       // still the same song (sync check + sync conversion: no newer title in between)
-      const converted = ok && rt.webCoverWanted === key && this._convertToSlide(tmpPath, coverPath);
+      const converted = ok && rt.webCoverWanted === key && this._writeCover(tmpPath, coverPath, motDirAbs);
       try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
       if (converted) {
         this._logMeta(svc, 'sls', `web cover (${r.source}) for "${key}"`);
@@ -1672,7 +1690,7 @@ export class AppState {
                 let converted = false;
                 if (ok) {
                   const coverDest = path.resolve(slideDir, 'cover.jpg');
-                  converted = this._convertToSlide(tmpPath, coverDest);
+                  converted = this._writeCover(tmpPath, coverDest, motDirAbs);
                   this._logMeta(svc, 'img', converted ? 'resize OK' : 'resize FAIL', converted ? undefined : 'WARN');
                 } else {
                   this._logMeta(svc, 'err', 'cover download failed', 'WARN');

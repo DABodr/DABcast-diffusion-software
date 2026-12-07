@@ -168,7 +168,7 @@ body {
 .dlplus-icon { display: inline-block; font-size: 9px; font-weight: 700; color: #0f172a; background: var(--green); padding: 2px 5px; border-radius: 4px; line-height: 1; }
 .slide-preview-modal::backdrop { background: rgba(0,0,0,.7); }
 .slide-preview-modal { background: transparent; border: none; padding: 0; }
-.slide-preview-modal form { display: inline-block; }
+.slide-preview-modal form { display: block; }   /* inline-block left a 4 px text line under the picture */
 .slide-preview-modal img { width: 320px; height: 240px; object-fit: contain; background: #000; border-radius: 8px; display: block; }
 .sls { display: flex; flex-direction: column; gap: 6px; }
 .sls-title { font-size: 12px; color: var(--muted); }

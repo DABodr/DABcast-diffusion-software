@@ -1515,9 +1515,11 @@ function openDialogFor(service) {
   // JSON mode fields
   $('#f_json_url').value = service?.metadata?.url || '';
   $('#f_json_interval').value = service?.metadata?.intervalSec ?? 10;
-  // keys empty (grey 'e.g.' hint) unless set to something else: empty = default key on the server, so a
-  // key equal to its default (artist / title / slide, written by older versions) shows the hint too
-  const keyField = (v, def) => (!v || v === def ? '' : v);
+  // keys empty (grey 'e.g.' hint) unless set: empty = default key on the server. Without a JSON URL, a key
+  // equal to its default (artist / title / slide, written by older versions) shows the hint too, so a
+  // stream service does not look configured for JSON; with a URL the keys in use are shown as they are
+  const hasJsonUrl = Boolean(service?.metadata?.url);
+  const keyField = (v, def) => (!v || (v === def && !hasJsonUrl) ? '' : v);
   $('#f_json_artist').value = keyField(service?.metadata?.artistKey, 'artist');
   $('#f_json_title').value = keyField(service?.metadata?.titleKey, 'title');
   $('#f_json_sls').value = keyField(service?.metadata?.slsKey, 'slide');
