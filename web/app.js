@@ -3114,6 +3114,7 @@ $('#btnPlayer')?.addEventListener('click', async () => {
   PL.svcId = PL.svcId || null;
   PL.listOpen = false;   // phones: the station list opens folded
   resetInfo(dlgPlayer);   // the explanation opens hidden (ⓘ)
+  dlgPlayer.returnValue = '';   // Escape keeps the last value: only – minimises
   dlgPlayer.showModal();
   plStatus(PL.playing ? 'Playing' : '');
   renderPlayer();
@@ -3135,8 +3136,8 @@ $('#plList')?.addEventListener('click', (e) => {
 $('#plListToggle')?.addEventListener('click', () => { PL.listOpen = !PL.listOpen; renderPlayer(); });
 $('#plPlay')?.addEventListener('click', () => { if (PL.playing) plStop(); else plPlay(); });
 $('#plVol')?.addEventListener('input', plSetVolume);
-// closing the window no longer stops the sound: the mini player takes over (■ stops, the bar reopens)
-dlgPlayer?.addEventListener('close', () => renderMiniPlayer());
+// ✕ / Escape stop the player (as before); – minimises: the mini player takes over (■ stops, the bar reopens)
+dlgPlayer?.addEventListener('close', () => { if (dlgPlayer.returnValue === 'minimize') renderMiniPlayer(); else plStop(); });
 $('#mpOpen')?.addEventListener('click', () => $('#btnPlayer')?.click());
 $('#mpStop')?.addEventListener('click', () => plStop());
 $('#mpPrev')?.addEventListener('click', () => plStep(-1));

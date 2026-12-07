@@ -259,6 +259,7 @@ body {
   box-shadow: var(--shadow);
 }
 .modal-head { display:flex; justify-content: space-between; align-items:flex-start; gap: 12px; margin-bottom: 12px; }
+.pl-head-btns { display: flex; gap: 6px; flex: 0 0 auto; }
 .modal-title { font-size: 16px; font-weight: 800; color: #fff; }
 .modal-sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
 .icon { border: 1px solid var(--border); background: transparent; color: var(--text); border-radius: 12px; padding: 6px 10px; cursor:pointer; }
