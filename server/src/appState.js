@@ -160,6 +160,26 @@ export function noDataRestartDue(rt, inputState, now) {
   return now - rt.noDataSinceMs >= NODATA_RESTART_MS && now - (rt.lastStartMs || 0) >= NODATA_RESTART_MS;
 }
 
+// odr-dabmux input underruns (audio gaps on air) of every service ON, encoder or ZMQ/EDI direct input:
+// a WARN line when the counter rises, at most one per service every UNDERRUN_LOG_EVERY_MS with the rise
+// since the previous line. The first UNDERRUN_SETTLE_MS of each input are ignored (start-up prebuffering).
+// Log only — no action on the encoder. track = per-service state kept by the watchdog.
+const UNDERRUN_LOG_EVERY_MS = 5 * 60000;
+const UNDERRUN_SETTLE_MS = 60000;
+export function underrunReport(track, underruns, now) {
+  if (!Number.isFinite(underruns)) return null;
+  if (!track.firstMs) track.firstMs = now;
+  if (now - track.firstMs < UNDERRUN_SETTLE_MS || track.base == null || underruns < track.base) {
+    track.base = underruns; track.baseMs = now;   // start-up, or the counter restarted (dabmux restarted)
+    return null;
+  }
+  const delta = underruns - track.base;
+  if (delta <= 0 || now - (track.lastLogMs || 0) < UNDERRUN_LOG_EVERY_MS) return null;
+  const report = { delta, sinceMs: now - track.baseMs, total: underruns };
+  track.base = underruns; track.baseMs = now; track.lastLogMs = now;
+  return report;
+}
+
 // Parse odr-audioenc VU meter: "In: [LLLLLL|RRRRRR] P"
 // Be tolerant to spacing after 'In:' (some builds use multiple spaces).
 const LEVEL_STEREO_RE = /In:\s*\[(.{6})\|(.{6})\]/;
@@ -2168,6 +2188,7 @@ export class AppState {
 
   _startWatchdog() {
     if (this.watchdogTimer) return;
+    this._underrunTrack = new Map();   // service id -> underrunReport() state, new for each Start
 
     this.watchdogTimer = setInterval(async () => {
       // CRITICAL FIX: Prevent concurrent watchdog execution
@@ -2181,6 +2202,15 @@ export class AppState {
       this._watchdogRunning = true;
       try {
         const inputStats = await this._dabmuxInputStats();   // once per tick; null = not available (no action)
+        // underruns of every service ON (direct inputs included): log only, never an action
+        if (inputStats) {
+          if (!this._underrunTrack) this._underrunTrack = new Map();
+          for (const svc of this.preset.services.filter((s) => s.enabled !== false)) {
+            if (!this._underrunTrack.has(svc.id)) this._underrunTrack.set(svc.id, {});
+            const r = underrunReport(this._underrunTrack.get(svc.id), inputStats[svc.id]?.underruns, nowMs());
+            if (r) this.logger.line(`svc:${svc.id}`, `odr-dabmux input underruns: +${r.delta} in ${Math.max(1, Math.round(r.sinceMs / 60000))} min (total ${r.total}) — audio gaps on air: the input does not deliver its data in time`, 'WARN');
+          }
+        }
         for (const svc of this.preset.services.filter((s) => s.enabled && s.watchdog?.enabled)) {
           const rt = this.serviceRuntime.get(svc.id);
           if (!rt) continue;
