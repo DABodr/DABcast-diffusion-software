@@ -1471,7 +1471,7 @@ function openDialogFor(service) {
 
   $('#f_thresh').value = service?.watchdog?.silenceThresholdSec ?? 10;
   $('#f_return').value = service?.watchdog?.returnToMainAfterSec ?? 60;
-  $('#f_switch').value = service?.watchdog?.switchToBackupOnSilence ? '1' : '0';
+  $('#f_switch').value = service?.watchdog?.switchToBackupOnSilence !== false ? '1' : '0';   // new service: Yes (same default as the server)
 
   // --- Metadata tab ---
   $('#f_meta_mode').value = service?.metadata?.mode || 'STREAM';
