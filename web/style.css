@@ -1251,6 +1251,11 @@ dialog.mux-inline:focus { outline: none; }
 .modal-slides:fullscreen .sl-car .sl-img { width: min(100%, calc((100vh - 230px) * 4 / 3)); }
 @media (max-width: 820px) {
   .sl-wall { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  /* phone: the tools go under the title, the close button stays in the top right corner */
+  .modal-slides .modal-head { flex-wrap: wrap; position: relative; }
+  .modal-slides .modal-head > div:first-child { padding-right: 40px; }
+  .modal-slides .sl-tools { width: 100%; justify-content: flex-start; }
+  .modal-slides .sl-tools > .icon { position: absolute; top: 0; right: 0; }
   .sl-car .sl-name { font-size: 18px; }
   .sl-car .sl-dls { font-size: 14px; }
   .sl-nav { font-size: 22px; padding: 6px 8px; }
