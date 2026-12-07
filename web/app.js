@@ -53,17 +53,24 @@ let MUX_STATS = null;
 let _muxStatsAt = 0;
 const _bufLastGlitchAt = new Map();  // service id -> last time dabmux underruns increased
 // Underruns after start-up (audio gaps on air), last UR_WINDOW_MS, per service: [{ t, n }] — counted
-// from the stats readings of this page (history starts when the page is opened or the mux started)
+// from the stats readings of this page (history starts when the page is opened or the mux started).
+// The badge goes away UR_WINDOW_MS after the last underrun, dimmed once none came for UR_QUIET_MS.
 const _urHist = new Map();
-const UR_WINDOW_MS = 3600000;
+const UR_WINDOW_MS = 10 * 60000;
+const UR_QUIET_MS = 60000;
 let _urSince = Date.now();
 function urBadge(id) {
   const now = Date.now();
-  const n = (_urHist.get(id) || []).filter((e) => now - e.t < UR_WINDOW_MS).reduce((a, e) => a + e.n, 0);
+  const h = (_urHist.get(id) || []).filter((e) => now - e.t < UR_WINDOW_MS);
+  const n = h.reduce((a, e) => a + e.n, 0);
   if (!n || !STATE?.muxRunning) return '';
-  const mins = Math.min(60, Math.max(1, Math.round((now - _urSince) / 60000)));
-  const tip = `${n} underrun${n > 1 ? 's' : ''} of the mux input in the last ${mins} min${mins < 60 ? ' (counted since this page was opened or the mux started)' : ''}: audio gaps on air — the input does not deliver its data in time. Details: Sys. info › mux buffers and the Logs.`;
-  return ` <span class="ur-badge" title="${esc(tip)}">⚠ ${n}</span>`;
+  const winMin = UR_WINDOW_MS / 60000;
+  const mins = Math.min(winMin, Math.max(1, Math.round((now - _urSince) / 60000)));
+  const agoMin = Math.floor((now - h[h.length - 1].t) / 60000);
+  const quiet = now - h[h.length - 1].t >= UR_QUIET_MS;
+  const tip = `${n} underrun${n > 1 ? 's' : ''} of the mux input in the last ${mins} min${mins < winMin ? ' (counted since this page was opened or the mux started)' : ''}: audio gaps on air — the input does not deliver its data in time. `
+    + (quiet ? `None for ${agoMin} min: the badge goes away ${winMin} min after the last one.` : 'Still rising.') + ' Details: Sys. info › mux buffers and the Logs.';
+  return ` <span class="ur-badge${quiet ? ' quiet' : ''}" title="${esc(tip)}">⚠ ${n}</span>`;
 }
 const BUF_GLITCH_WINDOW_MS = 30000;
 // After mux Start, buffers fill up and dabmux reports start-up underruns / NoData: each input shows a
