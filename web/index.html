@@ -725,6 +725,14 @@
                 <option value="OFF">None (no DLS) — saved as NONE + defaultDlsAllowed false</option>
               </select>
               <p class="meta-help" id="metaModeHelp"></p>
+              <label class="cover-lookup-opt meta-inline" title="Searches the cover of the song on iTunes, then Deezer: Stream (ICY) = from the stream title (&quot;Artist - Title&quot;); JSON API = with the artist / title of the JSON, only when the JSON gives no cover. A cover is used only when artist and title match; otherwise the logo stays on air. Album covers belong to their labels: displaying them is usual for radios (promotional use), but it is the station's choice and responsibility.">
+                <span>Cover from the web</span>
+                <select id="f_cover_lookup">
+                  <option value="">Off</option>
+                  <option value="web">iTunes, then Deezer</option>
+                </select>
+                <span class="muted" id="coverLookupHint">from the "Artist - Title" of the stream</span>
+              </label>
 
               <div class="json-only">
                 <label class="meta-full">
@@ -845,7 +853,7 @@
                   <div class="muted" id="slsHint"></div>
                 </div>
               </div>
-              <label class="json-only meta-inline" title="During a song with a cover, the station logo (and the extra logos, in turn) comes back on air every N seconds, just long enough to be sent once, then the cover returns. A new cover always goes first. 0 = cover only.">
+              <label class="cover-opt meta-inline" title="During a song with a cover, the station logo (and the extra logos, in turn) comes back on air every N seconds, just long enough to be sent once, then the cover returns. A new cover always goes first. 0 = cover only.">
                 <span>During a cover, send the logo every</span>
                 <input id="f_json_logoevery" type="number" min="0" max="3600" step="5" value="40" />
                 <span class="muted">s (default 40, 0 = cover only)</span>
