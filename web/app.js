@@ -2839,16 +2839,25 @@ function plNowPlaying(svc) {
   return { name: svc.identity?.ps16 || svc.identity?.ps8 || svc.id, dls, artist: dp?.artist || '', title: dp?.title || '', art };
 }
 // Mini player: shown while playing with the player window closed (navigate the interface, the sound
-// goes on). No animation (CPU on a Pi): text and picture only, updated with the page refresh.
+// goes on). Computer: always shown while ON AIR (Services header line), stopped = last / first station
+// with ▶. No animation (CPU on a Pi): text and picture only, updated with the page refresh.
+const MP_DESKTOP = window.matchMedia('(min-width: 821px)');
 function renderMiniPlayer() {
   const el = $('#miniPlayer');
   if (!el) return;
-  const svc = PL.playing ? plServices().find((s) => s.id === PL.svcId) : null;
+  const list = plServices();
+  const playing = PL.playing ? list.find((s) => s.id === PL.svcId) : null;
+  const svc = playing || (MP_DESKTOP.matches && STATE?.muxRunning ? (list.find((s) => s.id === PL.svcId) || list[0]) : null);
   const show = Boolean(svc) && !dlgPlayer?.open;
   el.classList.toggle('hidden', !show);
   document.body.classList.toggle('has-miniplayer', show);
-  if (svc) plMediaSession(svc);
+  if (playing) plMediaSession(playing);
   if (!show) return;
+  const btn = $('#mpStop');
+  btn.textContent = playing ? '■' : '▶';
+  btn.title = playing ? 'Stop the player' : 'Play this station';
+  btn.setAttribute('aria-label', btn.title);
+  btn.dataset.pl = svc.id;
   const np = plNowPlaying(svc);
   $('#mpName').textContent = np.name;
   $('#mpDls').textContent = np.title ? [np.title, np.artist].filter(Boolean).join(' — ') : (np.dls || STATE?.settings?.ensemble?.label || '');
@@ -2861,7 +2870,8 @@ function plStep(d) {
   const list = plServices();
   if (!list.length) return;
   const i = list.findIndex((x) => x.id === PL.svcId);
-  plPlay(list[(i + d + list.length) % list.length].id);
+  const id = list[(i + d + list.length) % list.length].id;
+  if (PL.playing) plPlay(id); else { PL.svcId = id; renderMiniPlayer(); }   // stopped (computer mini player): choose only
 }
 // Phone lock screen / notification: station, title, picture, play / stop (Media Session API)
 function plMediaSession(svc) {
@@ -3139,7 +3149,7 @@ $('#plVol')?.addEventListener('input', plSetVolume);
 // ✕ / Escape stop the player (as before); – minimises: the mini player takes over (■ stops, the bar reopens)
 dlgPlayer?.addEventListener('close', () => { if (dlgPlayer.returnValue === 'minimize') renderMiniPlayer(); else plStop(); });
 $('#mpOpen')?.addEventListener('click', () => $('#btnPlayer')?.click());
-$('#mpStop')?.addEventListener('click', () => plStop());
+$('#mpStop')?.addEventListener('click', (e) => { if (PL.playing) plStop(); else plPlay(e.currentTarget.dataset.pl); });
 $('#mpPrev')?.addEventListener('click', () => plStep(-1));
 $('#mpNext')?.addEventListener('click', () => plStep(1));
 
