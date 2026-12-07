@@ -3235,7 +3235,7 @@ function slSetMode(mode, idx) {
   slArm();
 }
 $('#btnSlides')?.addEventListener('click', () => {
-  $('#slEvery').value = String(slEvery());
+  slEveryShow();
   $('#slFull').hidden = !document.fullscreenEnabled;   // iPhone: no element full screen
   dlgSlides.showModal();
   slSetMode(SL.mode);
@@ -3247,7 +3247,19 @@ $('#slWall')?.addEventListener('click', (e) => {   // a station → carousel on 
 });
 $('#slPrev')?.addEventListener('click', () => slStep(-1));
 $('#slNext')?.addEventListener('click', () => slStep(1));
-$('#slEvery')?.addEventListener('change', (e) => { SL.every = Number(e.target.value); slSave(); slArm(); });
+// buttons, not a <select>: a native select list does not open over a full screen window (Linux)
+function slEveryShow() {
+  document.querySelectorAll('#slEvery button').forEach((b) => {
+    const on = Number(b.dataset.s) === slEvery();
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+}
+$('#slEvery')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-s]');
+  if (!b) return;
+  SL.every = Number(b.dataset.s); slSave(); slEveryShow(); slArm();
+});
 $('#slFull')?.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen?.();
   // the window's content, not the <dialog>: browsers refuse full screen for a modal dialog
