@@ -3168,6 +3168,7 @@ $('#mpNext')?.addEventListener('click', () => plStep(1));
 const dlgSlides = $('#dlgSlides');
 const SL = { mode: 'wall', idx: 0, timer: 0 };
 try { Object.assign(SL, JSON.parse(localStorage.getItem('dabcast.slides') || '{}'), { idx: 0, timer: 0 }); } catch { /* defaults */ }
+const slEvery = () => (Number(SL.every) === 0 ? 0 : Number(SL.every) || 5);   // 0 = manual (‹ › / arrows only)
 const slSave = () => { try { localStorage.setItem('dabcast.slides', JSON.stringify({ mode: SL.mode, every: SL.every })); } catch { /* ignore */ } };
 // fills a tile (wall) or the carousel block: same markup (.sl-img / .sl-name / .sl-dls)
 function slFill(el, svc) {
@@ -3215,7 +3216,7 @@ function slShowCar() {
 }
 function slArm() {   // carousel timer: only while the window is open in carousel mode
   clearInterval(SL.timer); SL.timer = 0;
-  if (dlgSlides?.open && SL.mode === 'carousel') SL.timer = setInterval(() => { SL.idx++; slShowCar(); }, (Number(SL.every) || 5) * 1000);
+  if (dlgSlides?.open && SL.mode === 'carousel' && slEvery()) SL.timer = setInterval(() => { SL.idx++; slShowCar(); }, slEvery() * 1000);
 }
 function slStep(d) { SL.idx += d; slShowCar(); slArm(); }   // manual step restarts the count
 function slSetMode(mode, idx) {
@@ -3234,7 +3235,7 @@ function slSetMode(mode, idx) {
   slArm();
 }
 $('#btnSlides')?.addEventListener('click', () => {
-  $('#slEvery').value = String(SL.every || 5);
+  $('#slEvery').value = String(slEvery());
   $('#slFull').hidden = !document.fullscreenEnabled;   // iPhone: no element full screen
   dlgSlides.showModal();
   slSetMode(SL.mode);
@@ -3246,7 +3247,7 @@ $('#slWall')?.addEventListener('click', (e) => {   // a station → carousel on 
 });
 $('#slPrev')?.addEventListener('click', () => slStep(-1));
 $('#slNext')?.addEventListener('click', () => slStep(1));
-$('#slEvery')?.addEventListener('change', (e) => { SL.every = Number(e.target.value) || 5; slSave(); slArm(); });
+$('#slEvery')?.addEventListener('change', (e) => { SL.every = Number(e.target.value); slSave(); slArm(); });
 $('#slFull')?.addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen?.();
   // the window's content, not the <dialog>: browsers refuse full screen for a modal dialog
