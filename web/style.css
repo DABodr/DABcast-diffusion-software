@@ -1183,7 +1183,13 @@ dialog.mux-inline:focus { outline: none; }
 .card-head > .row { flex-shrink: 0; }   /* Import / Export and + Add keep their size beside the mini player */
 /* computer: one line (station · title), small picture → the header line keeps its height */
 .mini-player .mp-main img { width: 36px; height: 26px; }
-@media (min-width: 821px) { .mini-player .mp-stop, .mini-player .mp-step { padding-top: 2px; padding-bottom: 2px; } }
+@media (min-width: 821px) {   /* computer: same height, radius and centre line as Import / Export and + Add */
+  .card-head:has(> .mini-player) { align-items: center; }
+  .mini-player { box-sizing: border-box; height: 26px; padding: 0 2px 0 1px; border-radius: 6px; gap: 6px; }
+  .mini-player .mp-main img { width: 32px; height: 22px; border-radius: 3px; }
+  .mini-player .mp-stop, .mini-player .mp-step { box-sizing: border-box; height: 20px; min-width: 30px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; font-size: 11px; line-height: 1; border-radius: 4px; }
+  .mini-player .mp-text b { font-size: 12.5px; }
+}
 @media (min-width: 1200px) { .card-head:has(> .mini-player) > div:first-child { flex-shrink: 0; } }   /* wide screens: the Services hint never wraps */
 .mini-player .mp-text { flex-direction: row; align-items: baseline; gap: 8px; }
 .mini-player .mp-text b { flex: 0 0 auto; }
