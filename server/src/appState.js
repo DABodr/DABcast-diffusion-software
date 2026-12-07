@@ -179,6 +179,17 @@ export function underrunReport(track, underruns, now) {
   track.base = underruns; track.baseMs = now; track.lastLogMs = now;
   return report;
 }
+// Rise of the counter since the previous tick, after the same start-up settling (0 = none): kept by the
+// watchdog in rt.underrunEvents [{ t, n }] for UNDERRUN_EVENTS_MS — the web page's badge (/api/state)
+export const UNDERRUN_EVENTS_MS = 10 * 60000;
+export function underrunRise(track, underruns, now) {
+  if (!Number.isFinite(underruns)) return 0;
+  const prev = track.prev;
+  track.prev = underruns;
+  if (!track.firstMs) track.firstMs = now;
+  if (prev == null || underruns < prev || now - track.firstMs < UNDERRUN_SETTLE_MS) return 0;
+  return underruns - prev;
+}
 
 // Parse odr-audioenc VU meter: "In: [LLLLLL|RRRRRR] P"
 // Be tolerant to spacing after 'In:' (some builds use multiple spaces).
@@ -2207,7 +2218,14 @@ export class AppState {
           if (!this._underrunTrack) this._underrunTrack = new Map();
           for (const svc of this.preset.services.filter((s) => s.enabled !== false)) {
             if (!this._underrunTrack.has(svc.id)) this._underrunTrack.set(svc.id, {});
-            const r = underrunReport(this._underrunTrack.get(svc.id), inputStats[svc.id]?.underruns, nowMs());
+            const track = this._underrunTrack.get(svc.id), u = inputStats[svc.id]?.underruns, now = nowMs();
+            const rise = underrunRise(track, u, now);
+            const urt = this.serviceRuntime.get(svc.id);
+            if (urt && (rise > 0 || urt.underrunEvents?.length)) {
+              urt.underrunEvents = (urt.underrunEvents || []).filter((e) => now - e.t < UNDERRUN_EVENTS_MS);
+              if (rise > 0) urt.underrunEvents.push({ t: now, n: rise });
+            }
+            const r = underrunReport(track, u, now);
             if (r) this.logger.line(`svc:${svc.id}`, `odr-dabmux input underruns: +${r.delta} in ${Math.max(1, Math.round(r.sinceMs / 60000))} min (total ${r.total}) — audio gaps on air: the input does not deliver its data in time`, 'WARN');
           }
         }

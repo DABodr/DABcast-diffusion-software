@@ -2,7 +2,7 @@
 // every 5 min, start-up prebuffering ignored. Log only: no action on the encoder.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { underrunReport } from '../src/appState.js';
+import { underrunReport, underrunRise } from '../src/appState.js';
 
 describe('underrunReport — log the rise of the dabmux underrun counter', () => {
   const T0 = 1_000_000;
@@ -39,5 +39,31 @@ describe('underrunReport — log the rise of the dabmux underrun counter', () =>
     assert.equal(underrunReport(t, 3, T0 + 2 * MIN), null);
     assert.deepEqual(underrunReport(t, 4, T0 + 3 * MIN), { delta: 1, sinceMs: MIN, total: 4 });
     assert.equal(underrunReport(t, undefined, T0 + 9 * MIN), null);
+  });
+});
+
+describe('underrunRise — rise per watchdog tick for the web page badge', () => {
+  const T0 = 1_000_000;
+  it('0 during the first minute, then the rise since the previous tick', () => {
+    const t = {};
+    assert.equal(underrunRise(t, 10, T0), 0);
+    assert.equal(underrunRise(t, 50, T0 + 30000), 0);   // start-up prebuffering
+    assert.equal(underrunRise(t, 50, T0 + 60000), 0);
+    assert.equal(underrunRise(t, 57, T0 + 65000), 7);
+    assert.equal(underrunRise(t, 57, T0 + 70000), 0);
+  });
+  it('counter back to a lower value (dabmux restarted) or unknown: 0', () => {
+    const t = {};
+    underrunRise(t, 100, T0);
+    underrunRise(t, 100, T0 + 60000);
+    assert.equal(underrunRise(t, 2, T0 + 65000), 0);
+    assert.equal(underrunRise(t, 5, T0 + 70000), 3);
+    assert.equal(underrunRise(t, undefined, T0 + 75000), 0);
+  });
+  it('shares the start-up time with underrunReport (same track)', () => {
+    const t = {};
+    underrunReport(t, 0, T0);
+    assert.equal(underrunRise(t, 0, T0 + 61000), 0);
+    assert.equal(underrunRise(t, 4, T0 + 66000), 4);
   });
 });
