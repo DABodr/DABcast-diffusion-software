@@ -1431,8 +1431,10 @@ function openDialogFor(service) {
   $('#f_ch').value = String(service?.audio?.channels ?? 2);
   $('#f_cu').value = String(service?.cu ?? estimateCu($('#f_bitrate').value, $('#f_prot').value, 'A'));
 
-  $('#f_zbuf').value = service?.input?.zmqBuffer ?? 40;
-  $('#f_zpre').value = service?.input?.zmqPrebuffering ?? 20;
+  // new service: 80 / 40 (≈ 1.9 s of reserve: web streams often pause up to 1 s, then catch up); a
+  // service without the field (old presets) keeps 40 / 20, the server's and muxBuilder's default
+  $('#f_zbuf').value = service ? (service.input?.zmqBuffer ?? 40) : 80;
+  $('#f_zpre').value = service ? (service.input?.zmqPrebuffering ?? 20) : 40;
 
   $('#f_encbuf').value = service?.input?.encoderBufferMs ?? 200;
   if ($('#f_drift')) $('#f_drift').value = service?.input?.driftComp === true ? '1' : '0';
@@ -4412,6 +4414,16 @@ $('#btnClearLogs')?.addEventListener('click', async () => {
 });
 
 $('#f_src')?.addEventListener('change', updateSourceVisibility);
+// new service: ZMQ / EDI direct input → 40 / 20 (the remote encoder sets the pace), web stream → 80 / 40;
+// only while the fields still hold the other default (a value typed by the user is kept)
+$('#f_src')?.addEventListener('change', () => {
+  if (editingId !== null) return;
+  const direct = ['ZMQ', 'EDI'].includes($('#f_src').value);
+  const [b, p] = [$('#f_zbuf').value, $('#f_zpre').value];
+  if (direct && b === '80' && p === '40') { $('#f_zbuf').value = 40; $('#f_zpre').value = 20; }
+  else if (!direct && b === '40' && p === '20') { $('#f_zbuf').value = 80; $('#f_zpre').value = 40; }
+  updateMetaSummaries();
+});
 
 // Sync direct-mode bitrate/prot selects → canonical selects (submit always reads f_bitrate/f_prot)
 // Live "mux restart required" banner (bubbling: runs after field-specific handlers such as direct→f_bitrate sync)
