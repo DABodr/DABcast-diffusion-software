@@ -1515,11 +1515,12 @@ function openDialogFor(service) {
   // JSON mode fields
   $('#f_json_url').value = service?.metadata?.url || '';
   $('#f_json_interval').value = service?.metadata?.intervalSec ?? 10;
-  // new service: keys empty (grey 'e.g.' hint; empty = default key on save) until typed or detected
-  // a key saved empty stays empty; a key never saved (old preset) shows the default
-  $('#f_json_artist').value = service ? (service.metadata?.artistKey ?? 'artist') : '';
-  $('#f_json_title').value = service ? (service.metadata?.titleKey ?? 'title') : '';
-  $('#f_json_sls').value = service ? (service.metadata?.slsKey ?? 'slide') : '';
+  // keys empty (grey 'e.g.' hint) unless set to something else: empty = default key on the server, so a
+  // key equal to its default (artist / title / slide, written by older versions) shows the hint too
+  const keyField = (v, def) => (!v || v === def ? '' : v);
+  $('#f_json_artist').value = keyField(service?.metadata?.artistKey, 'artist');
+  $('#f_json_title').value = keyField(service?.metadata?.titleKey, 'title');
+  $('#f_json_sls').value = keyField(service?.metadata?.slsKey, 'slide');
   $('#f_json_dls').value = service?.metadata?.dlsKey || '';   // optional: empty = "Artist - Title"
   $('#f_json_start').value = service?.metadata?.startKey || '';
   $('#f_json_duration').value = service?.metadata?.durationKey || '';
