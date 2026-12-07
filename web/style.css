@@ -1177,11 +1177,13 @@ dialog.mux-inline:focus { outline: none; }
 /* Mini player: the player keeps playing once its window is closed. On a computer it sits in the header
    line of the Services card, before Import / Export; on phones a fixed bar at the bottom, full width,
    above the bar of the selected service. No animation (CPU on a Pi). */
-.mini-player { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; max-width: 760px; margin-left: auto; align-self: center; padding: 2px 6px 2px 2px; background: var(--card-soft); border: 1px solid var(--border); border-radius: 10px; }
+.mini-player { display: flex; align-items: center; gap: 8px; flex: 0 20 640px; min-width: 220px; max-width: 640px; margin-left: auto; align-self: center; padding: 2px 4px 2px 2px; background: var(--card-soft); border: 1px solid var(--border); border-radius: 10px; }
 .mini-player.hidden { display: none; }
+/* flex-shrink 20: the mini player shrinks first, the Services hint stays on one line */
 .card-head > .row { flex-shrink: 0; }   /* Import / Export and + Add keep their size beside the mini player */
 /* computer: one line (station · title), small picture → the header line keeps its height */
-.mini-player .mp-main img { width: 38px; height: 28px; }
+.mini-player .mp-main img { width: 36px; height: 26px; }
+@media (min-width: 821px) { .mini-player .mp-stop, .mini-player .mp-step { padding-top: 2px; padding-bottom: 2px; } }
 .mini-player .mp-text { flex-direction: row; align-items: baseline; gap: 8px; }
 .mini-player .mp-text b { flex: 0 0 auto; }
 .mini-player .mp-text span { min-width: 0; }
