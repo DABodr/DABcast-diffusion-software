@@ -111,7 +111,14 @@ function maybeFetchMuxStats() {
   _muxStatsAt = Date.now();
   api('/api/mux/stats').then((st) => {
     const prev = MUX_STATS?.inputs || {};
-    if (_bufStartFor !== STATE.muxSinceMs) { _bufStartAct.clear(); _bufSettled.clear(); _levelsSeen.clear(); _bufStartFor = STATE.muxSinceMs; }
+    if (_bufStartFor !== STATE.muxSinceMs) {
+      _bufStartAct.clear(); _bufSettled.clear(); _levelsSeen.clear(); _bufStartFor = STATE.muxSinceMs;
+      // page reloaded during the start-up minute: inputs already settled for this Start stay settled
+      try {
+        const kept = JSON.parse(sessionStorage.getItem('dabcast.bufSettled') || 'null');
+        if (kept?.for === STATE.muxSinceMs) for (const id of kept.ids || []) _bufSettled.add(id);
+      } catch { /* storage blocked */ }
+    }
     const now = Date.now();
     for (const [id, inp] of Object.entries(st.inputs || {})) {
       if (prev[id] && Number.isFinite(inp.underruns)) inp.underrunsDelta = inp.underruns - prev[id].underruns;
@@ -120,7 +127,10 @@ function maybeFetchMuxStats() {
         // not NoData) at least BUF_SETTLE_MS after the last start-up activity.
         const active = !(inp.underrunsDelta >= 0) || inp.underrunsDelta > 0 || inp.state === 'NoData';
         if (active) _bufStartAct.set(id, now);
-        else if (now - (_bufStartAct.get(id) ?? 0) >= BUF_SETTLE_MS) _bufSettled.add(id);
+        else if (now - (_bufStartAct.get(id) ?? 0) >= BUF_SETTLE_MS) {
+          _bufSettled.add(id);
+          try { sessionStorage.setItem('dabcast.bufSettled', JSON.stringify({ for: STATE.muxSinceMs, ids: [..._bufSettled] })); } catch { /* storage blocked */ }
+        }
       } else if (inp.underrunsDelta > 0) _bufLastGlitchAt.set(id, now);   // settled: a new underrun is a real glitch
       inp.starting = inputStarting(id);
       inp.recentGlitch = now - (_bufLastGlitchAt.get(id) || 0) < BUF_GLITCH_WINDOW_MS;
