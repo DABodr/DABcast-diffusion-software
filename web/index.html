@@ -30,6 +30,7 @@
       <button id="btnLogs" class="btn">Logs</button>
       <button id="btnDablin" class="btn">Dablin</button>
       <button id="btnPlayer" class="btn" title="Listen to a service of the multiplex in this browser">Player</button>
+      <button id="btnSlides" class="btn" title="Every slide on air with the station name and text: wall or carousel">Slides</button>
       <button id="btnTelegram" class="btn" title="Telegram notifications">Telegram</button>
       <button id="btnAbout" class="btn" title="System information">Sys. info</button>
       <button id="btnAuth" class="btn btn-about" title="Settings: account, password, web port, automatic updates" aria-label="Settings">&#9881;</button>
@@ -1213,6 +1214,39 @@
         <a id="btnDiagnostic" class="btn btn-sm" href="/api/system/diagnostic" download title="One file with the system, components, settings (no password), services and recent logs: send it when asking for help. It contains your stream addresses.">Download diagnostic</a>
         <div class="spacer"></div>
         <button value="cancel" class="btn">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Slides: every slide on air (what the table thumbnails show) with the station name and DLS — wall or carousel -->
+  <dialog id="dlgSlides" class="modal">
+    <form method="dialog" class="modal-body modal-slides">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">Slides</div>
+          <div class="modal-sub">Slides on air, station name and text (DLS)</div>
+        </div>
+        <div class="sl-tools">
+          <div class="seg" id="slMode" role="radiogroup" aria-label="Display">
+            <button type="button" data-mode="wall" role="radio">Wall</button>
+            <button type="button" data-mode="carousel" role="radio">Carousel</button>
+          </div>
+          <label class="sl-every" title="Time on each station in the carousel">every
+            <select id="slEvery"><option value="5">5 s</option><option value="10">10 s</option><option value="20">20 s</option><option value="30">30 s</option></select>
+          </label>
+          <button type="button" class="btn btn-sm" id="slFull" title="Full screen (Esc to leave)" aria-label="Full screen">⛶</button>
+          <button class="icon" value="cancel" aria-label="Close">✕</button>
+        </div>
+      </div>
+      <div class="sl-wall" id="slWall"></div>
+      <div class="sl-car hidden" id="slCar">
+        <button type="button" class="btn sl-nav" id="slPrev" title="Previous station (←)" aria-label="Previous station">‹</button>
+        <div class="sl-car-main" id="slCarMain">
+          <span class="sl-img"><img alt="" /><span class="sl-noimg">no slide</span></span>
+          <span class="sl-cap"><span class="sl-name"><i class="sl-dot"></i><b></b><em class="sl-kind"></em></span><span class="sl-dls"></span></span>
+          <span class="sl-car-pos" id="slCarPos"></span>
+        </div>
+        <button type="button" class="btn sl-nav" id="slNext" title="Next station (→)" aria-label="Next station">›</button>
       </div>
     </form>
   </dialog>

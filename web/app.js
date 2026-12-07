@@ -891,6 +891,7 @@ function render() {
   if (!STATE) return;
   if (dlgPlayer?.open) renderPlayer();
   renderMiniPlayer();
+  if (document.getElementById('dlgSlides')?.open) renderSlides();
   if (dlg?.open) renderMetaLive();
 
   // Password change banner + lock UI
@@ -3160,6 +3161,105 @@ $('#mpOpen')?.addEventListener('click', () => $('#btnPlayer')?.click());
 $('#mpStop')?.addEventListener('click', (e) => { if (PL.playing) plStop(); else plPlay(e.currentTarget.dataset.pl); });
 $('#mpPrev')?.addEventListener('click', () => plStep(-1));
 $('#mpNext')?.addEventListener('click', () => plStep(1));
+
+// ── Slides: every slide on air with the station name and DLS. Wall = all the stations; carousel = one
+// at a time, every N s (studio screen, full screen). Pictures = the table thumbnails (plNowPlaying: the
+// slide on air, decoded slide for direct inputs), so no extra request; updated with the page refresh. ──
+const dlgSlides = $('#dlgSlides');
+const SL = { mode: 'wall', idx: 0, timer: 0 };
+try { Object.assign(SL, JSON.parse(localStorage.getItem('dabcast.slides') || '{}'), { idx: 0, timer: 0 }); } catch { /* defaults */ }
+const slSave = () => { try { localStorage.setItem('dabcast.slides', JSON.stringify({ mode: SL.mode, every: SL.every })); } catch { /* ignore */ } };
+// fills a tile (wall) or the carousel block: same markup (.sl-img / .sl-name / .sl-dls)
+function slFill(el, svc) {
+  const np = plNowPlaying(svc);
+  const rt = svc.runtime || {};
+  const st = String(rt.status || '').toUpperCase();
+  const dot = !STATE?.muxRunning ? '' : st === 'ERROR' ? 'err' : st === 'WARNING' ? 'warn' : 'ok';
+  const img = el.querySelector('.sl-img img');
+  // the table adds &t=<now> on each rotation: compare without it (same picture = no new request)
+  const bare = (u) => String(u || '').replace(/&t=\d+$/, '');
+  if (np.art) {
+    if (bare(img.getAttribute('src')) !== bare(np.art)) img.src = np.art;
+    img.hidden = false;
+  } else { img.removeAttribute('src'); img.hidden = true; }
+  el.querySelector('.sl-noimg').hidden = Boolean(np.art);
+  el.querySelector('.sl-name b').textContent = np.name;
+  el.querySelector('.sl-dot').className = `sl-dot ${dot}`;
+  const cover = !plDirect(svc) && (rt.airSlides || []).includes('cover.jpg');
+  el.querySelector('.sl-kind').textContent = !np.art ? '' : plDirect(svc) ? 'encoder' : cover ? 'cover' : 'logo';
+  el.querySelector('.sl-dls').textContent = np.dls || '—';
+  el.title = `${np.name}${np.dls ? ` — ${np.dls}` : ''}`;
+}
+function renderSlides() {
+  if (!dlgSlides?.open || !STATE) return;
+  const list = plServices();
+  if (SL.mode !== 'wall') { slShowCar(); return; }
+  const wall = $('#slWall');
+  const key = list.map((x) => x.id).join(',');
+  if (wall._key !== key) {   // station list changed: rebuild; else update in place (no image flicker)
+    wall._key = key;
+    wall.innerHTML = list.map((x) => `<button type="button" class="sl-tile" data-id="${esc(x.id)}"><span class="sl-img"><img alt="" /><span class="sl-noimg">no slide</span></span><span class="sl-cap"><span class="sl-name"><i class="sl-dot"></i><b></b><em class="sl-kind"></em></span><span class="sl-dls"></span></span></button>`).join('')
+      || '<p class="muted">No service on.</p>';
+  }
+  for (const tile of wall.querySelectorAll('.sl-tile')) {
+    const svc = list.find((x) => x.id === tile.dataset.id);
+    if (svc) slFill(tile, svc);
+  }
+}
+function slShowCar() {
+  const list = plServices();
+  if (!list.length) return;
+  SL.idx = ((SL.idx % list.length) + list.length) % list.length;
+  slFill($('#slCarMain'), list[SL.idx]);
+  $('#slCarPos').textContent = `${SL.idx + 1} / ${list.length}`;
+}
+function slArm() {   // carousel timer: only while the window is open in carousel mode
+  clearInterval(SL.timer); SL.timer = 0;
+  if (dlgSlides?.open && SL.mode === 'carousel') SL.timer = setInterval(() => { SL.idx++; slShowCar(); }, (Number(SL.every) || 5) * 1000);
+}
+function slStep(d) { SL.idx += d; slShowCar(); slArm(); }   // manual step restarts the count
+function slSetMode(mode, idx) {
+  SL.mode = mode === 'carousel' ? 'carousel' : 'wall';
+  if (idx != null) SL.idx = idx;
+  $('#slWall').classList.toggle('hidden', SL.mode !== 'wall');
+  $('#slCar').classList.toggle('hidden', SL.mode !== 'carousel');
+  $('.sl-every')?.classList.toggle('hidden', SL.mode !== 'carousel');
+  document.querySelectorAll('#slMode button').forEach((b) => {
+    const on = b.dataset.mode === SL.mode;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+  slSave();
+  renderSlides();
+  slArm();
+}
+$('#btnSlides')?.addEventListener('click', () => {
+  $('#slEvery').value = String(SL.every || 5);
+  $('#slFull').hidden = !document.fullscreenEnabled;   // iPhone: no element full screen
+  dlgSlides.showModal();
+  slSetMode(SL.mode);
+});
+$('#slMode')?.addEventListener('click', (e) => { const b = e.target.closest('button[data-mode]'); if (b) slSetMode(b.dataset.mode); });
+$('#slWall')?.addEventListener('click', (e) => {   // a station → carousel on it
+  const t = e.target.closest('.sl-tile');
+  if (t) slSetMode('carousel', plServices().findIndex((x) => x.id === t.dataset.id));
+});
+$('#slPrev')?.addEventListener('click', () => slStep(-1));
+$('#slNext')?.addEventListener('click', () => slStep(1));
+$('#slEvery')?.addEventListener('change', (e) => { SL.every = Number(e.target.value) || 5; slSave(); slArm(); });
+$('#slFull')?.addEventListener('click', () => {
+  if (document.fullscreenElement) document.exitFullscreen?.();
+  else dlgSlides.requestFullscreen?.().catch(() => { /* refused by the browser */ });
+});
+dlgSlides?.addEventListener('keydown', (e) => {
+  if (SL.mode !== 'carousel' || e.target.closest('select')) return;
+  if (e.key === 'ArrowLeft') { e.preventDefault(); slStep(-1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); slStep(1); }
+});
+dlgSlides?.addEventListener('close', () => {
+  clearInterval(SL.timer); SL.timer = 0;
+  if (document.fullscreenElement) document.exitFullscreen?.();
+});
 
 // ── Audio levels dialog (opened from the "Mux inputs" card) ──
 const dlgLevels = $('#dlgLevels');
