@@ -2855,6 +2855,14 @@ function renderMiniPlayer() {
   const img = $('#mpArt');
   if (np.art) { if (img.getAttribute('src') !== np.art) img.src = np.art; img.style.display = ''; } else img.style.display = 'none';
 }
+// ⏮ / ⏭ = previous / next station of the multiplex (same order as the station list), wraps around:
+// mini player buttons (computer) and lock screen arrows (Media Session)
+function plStep(d) {
+  const list = plServices();
+  if (!list.length) return;
+  const i = list.findIndex((x) => x.id === PL.svcId);
+  plPlay(list[(i + d + list.length) % list.length].id);
+}
 // Phone lock screen / notification: station, title, picture, play / stop (Media Session API)
 function plMediaSession(svc) {
   const ms = navigator.mediaSession;
@@ -2862,15 +2870,8 @@ function plMediaSession(svc) {
   if (!PL.msInit) {
     PL.msInit = true;
     const stop = () => { if (PL.playing) plStop(); };
-    // ⏮ / ⏭ = previous / next station of the multiplex (same order as the station list), wraps around
-    const step = (d) => {
-      const list = plServices();
-      if (!list.length) return;
-      const i = list.findIndex((x) => x.id === PL.svcId);
-      plPlay(list[(i + d + list.length) % list.length].id);
-    };
     for (const [action, fn] of [['play', () => { if (!PL.playing) plPlay(); }], ['pause', stop], ['stop', stop],
-      ['previoustrack', () => step(-1)], ['nexttrack', () => step(1)]]) {
+      ['previoustrack', () => plStep(-1)], ['nexttrack', () => plStep(1)]]) {
       try { ms.setActionHandler(action, fn); } catch { /* action not supported */ }
     }
   }
@@ -3138,6 +3139,8 @@ $('#plVol')?.addEventListener('input', plSetVolume);
 dlgPlayer?.addEventListener('close', () => renderMiniPlayer());
 $('#mpOpen')?.addEventListener('click', () => $('#btnPlayer')?.click());
 $('#mpStop')?.addEventListener('click', () => plStop());
+$('#mpPrev')?.addEventListener('click', () => plStep(-1));
+$('#mpNext')?.addEventListener('click', () => plStep(1));
 
 // ── Audio levels dialog (opened from the "Mux inputs" card) ──
 const dlgLevels = $('#dlgLevels');
