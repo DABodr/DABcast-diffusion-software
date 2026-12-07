@@ -424,7 +424,7 @@ function updateSourceVisibility() {
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
   // Metadata tab: text settings are not used for direct inputs (DLS / DL+ / slides from the remote encoder)
   $('#metaDirectNote')?.classList.toggle('hidden', !isDirect);
-  for (const id of ['f_meta_mode', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
+  for (const id of ['f_meta_mode', 'f_cover_lookup', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
     const el = document.getElementById(id);
     if (el) el.disabled = isDirect;
   }
@@ -1525,6 +1525,7 @@ function openDialogFor(service) {
   $('#f_json_duration').value = service?.metadata?.durationKey || '';
   $('#f_json_trackmax').value = service?.metadata?.trackMaxMin ?? 8;
   $('#f_json_logoevery').value = service?.metadata?.logoEverySec ?? 40;
+  $('#f_cover_lookup').value = service?.metadata?.coverLookup === 'web' ? 'web' : '';
   $('#f_dlplus_enabled').value = service?.dlplus?.enabled !== false ? 'yes' : 'no';
   $('#f_json_default_dls').value = service?.metadata?.defaultDlsAllowed !== false ? 'yes' : 'no';
   // manual text not sent = 'None' button (no DLS); saved back as NONE + defaultDlsAllowed false
@@ -2527,6 +2528,10 @@ const META_MODE_HELP = {
 function updateMetaModeVisibility() {
   const mode = ($('#f_meta_mode')?.value || 'STREAM').toUpperCase();
   document.querySelectorAll('.json-only').forEach((el) => el.classList.toggle('hidden', mode !== 'JSON'));
+  document.querySelectorAll('.stream-only').forEach((el) => el.classList.toggle('hidden', mode !== 'STREAM'));
+  // covers: JSON, or Stream (ICY) with 'Cover from the web'
+  const covers = mode === 'JSON' || (mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');
+  document.querySelectorAll('.cover-opt').forEach((el) => el.classList.toggle('hidden', !covers));
   document.querySelectorAll('#metaModeSeg button').forEach((b) => {
     const on = b.dataset.mode === mode;
     b.classList.toggle('active', on);
@@ -2568,7 +2573,8 @@ function updateMetaSummaries() {
   if ($('#metaSumText')) $('#metaSumText').textContent = `${txt ? `“${txt}”` : 'no text'} · DL+ ${$('#f_dlplus_enabled')?.value === 'no' ? 'off' : 'on'}`;
   const size = ($('#slsSize')?.textContent || '').split(' / ')[0];
   const every = $('#f_json_logoevery')?.value;
-  const json = ($('#f_meta_mode')?.value || '').toUpperCase() === 'JSON';
+  const metaMode = ($('#f_meta_mode')?.value || '').toUpperCase();
+  const json = metaMode === 'JSON' || (metaMode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');   // covers on air
   const eep = (editingId && STATE?.preset?.services?.find((x) => x.id === editingId)?.dab?.eepMode) || 'A';
   if ($('#metaSumCoding')) $('#metaSumCoding').textContent = [`${$('#f_bitrate')?.value || '—'} kbps`,
     ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
@@ -4574,6 +4580,7 @@ $('#f_codec')?.addEventListener('change', () => {
 
 $('#m_txmode')?.addEventListener('change', updateTxModeVisibility);
 $('#f_meta_mode')?.addEventListener('change', updateMetaModeVisibility);
+$('#f_cover_lookup')?.addEventListener('change', updateMetaModeVisibility);
 
 // Unsaved changes: Cancel / ✕ / Escape ask before closing the service dialog
 let svcSnapshot = new Map();
@@ -4950,7 +4957,7 @@ svcTableBody.addEventListener('click', async (e) => {
   }
 });
 
-const META_FIELD_IDS = ['f_meta_mode', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
+const META_FIELD_IDS = ['f_meta_mode', 'f_cover_lookup', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
 // Metadata part of the service payload (used by OK and by the Metadata 'Validate' button)
 function metaPayload() {
   return {
@@ -4968,6 +4975,7 @@ function metaPayload() {
       startKey: $('#f_json_start').value.trim() || null,
       durationKey: $('#f_json_duration').value.trim() || null,
       trackMaxMin: Math.max(0, Math.min(60, Math.round(Number($('#f_json_trackmax').value)))) || 0,
+      coverLookup: $('#f_cover_lookup').value === 'web' ? 'web' : '',   // Stream (ICY): cover from iTunes / Deezer
       logoEverySec: $('#f_json_logoevery').value === '' ? 40 : Math.max(0, Math.min(3600, Math.round(Number($('#f_json_logoevery').value)))) || 0,
       dlsIncluded: true,
       defaultDlsAllowed: $('#f_meta_mode').value !== 'OFF' && $('#f_json_default_dls').value === 'yes'

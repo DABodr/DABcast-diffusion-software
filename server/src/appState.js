@@ -15,6 +15,7 @@ import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
 import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText } from './utils/dlplus.js';
+import { lookupCover, splitArtistTitle } from './coverLookup.js';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
   ? __APP_VERSION__
   : (() => { try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version; } catch { return '0.0.0'; } })();
@@ -1408,6 +1409,52 @@ export class AppState {
   }
 
   /**
+   * 'Stream (ICY)' + 'Cover from the web': cover of the ICY "Artist - Title" found on iTunes, else Deezer
+   * (coverLookup.js: artist and title must match, else no cover = logo). Runs in the background: the
+   * metadata loop never waits for the web. The previous song's cover leaves as soon as the title
+   * changes; the new one goes on air when found (same 320x240 conversion and logo rotation as the
+   * JSON covers). Unreachable services: retried after 60 s.
+   */
+  _streamWebCover(svc, rt, motDirAbs, slideDir, icyTitle) {
+    const key = cleanDlsText(icyTitle || '');
+    const now = Date.now();
+    const coverPath = path.resolve(slideDir, 'cover.jpg');
+    rt.webCoverWanted = key;
+    if (key !== rt.webCoverKey && safeExists(coverPath)) {
+      try { fs.unlinkSync(coverPath); } catch { /* ignore */ }
+    }
+    if (rt.webCoverBusy) return;   // one search at a time; a newer title is picked at the next tick
+    if (key === rt.webCoverKey && !(rt.webCoverRetryAt && now >= rt.webCoverRetryAt)) return;
+    rt.webCoverKey = key;
+    rt.webCoverRetryAt = 0;
+    const parts = splitArtistTitle(key);
+    if (!parts) return;   // no "Artist - Title" (station name, ads…): logo
+    rt.webCoverBusy = true;
+    (async () => {
+      const r = await lookupCover(parts.artist, parts.title);
+      if (r.error) {
+        rt.webCoverRetryAt = Date.now() + 60000;
+        this._logMeta(svc, 'sls', `web cover: search failed (${r.error}), retry in 60 s`, 'WARN');
+        return;
+      }
+      if (!r.url) { this._logMeta(svc, 'sls', `web cover: none found for "${key}"`); return; }
+      if (rt.webCoverWanted !== key || !this.muxRunning) return;
+      const tmpPath = path.resolve(motDirAbs, 'webcover_tmp');
+      const ok = await this._downloadImage(r.url, tmpPath);
+      // still the same song (sync check + sync conversion: no newer title in between)
+      const converted = ok && rt.webCoverWanted === key && this._convertToSlide(tmpPath, coverPath);
+      try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
+      if (converted) {
+        this._logMeta(svc, 'sls', `web cover (${r.source}) for "${key}"`);
+        this._syncAirSlides(svc);
+      } else if (!ok) {
+        rt.webCoverRetryAt = Date.now() + 60000;
+      }
+    })().catch((err) => this._logMeta(svc, 'err', `web cover: ${String(err?.message || err)}`, 'WARN'))
+      .finally(() => { rt.webCoverBusy = false; });
+  }
+
+  /**
    * On-air slide directory given to odr-padenc: mot/<PI>/air.
    * odr-padenc sends every image of its directory in turn, with no priority. While the current
    * track has a cover (JSON mode → slide/cover.jpg) only the cover is put on air, so receivers keep
@@ -1508,8 +1555,13 @@ export class AppState {
     const defaultDlsAllowed = svc.metadata?.defaultDlsAllowed !== false;
     const defaultSlsAllowed = svc.metadata?.defaultSlsAllowed !== false;
 
+    // 'Stream (ICY)' with 'Cover from the web' (metadata.coverLookup 'web', off by default): cover.jpg is managed
+    // by _streamWebCover()
+    const webCover = mode === 'STREAM' && svc.metadata?.coverLookup === 'web';
+
     // Cleanup cover.jpg when mode is not JSON
-    if (mode !== 'JSON') {
+    if (mode !== 'JSON' && !webCover) {
+      rt.webCoverKey = undefined;   // option turned on again later: search the current song again
       const coverPath = path.resolve(slideDir, 'cover.jpg');
       if (safeExists(coverPath)) {
         try { fs.unlinkSync(coverPath); } catch { /* ignore */ }
@@ -1531,6 +1583,7 @@ export class AppState {
         dlsValue = line.trim();
       }
       metaStatus = { ok: true, msg: dlsValue ? 'title from the stream (ICY)' : 'no title in the stream → default text' };
+      if (webCover) this._streamWebCover(svc, rt, motDirAbs, slideDir, dlsValue);
       if (!dlsValue && defaultDlsAllowed) dlsValue = svc.metadata?.defaultDls || '';
     } else if (mode === 'FILE') {
       const src = String(svc.metadata?.url || '');
