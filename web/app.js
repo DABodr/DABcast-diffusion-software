@@ -3092,15 +3092,11 @@ function plPlay(id, now) {
   PL.key = Math.random().toString(36).slice(2, 12);
   PL.audio.src = `/api/player/stream?id=${encodeURIComponent(PL.svcId)}&k=${PL.key}`;
   PL.audio.load();
-  // lock screen arrows / play: no pause() and no timer (the prebuffer) — iOS left the station waiting
-  // for 'Press Play'; play() as soon as the element can play (play() at once = format error, Chrome)
+  // lock screen arrows: play() at once, while the tap still counts as a user action — iOS refuses
+  // the play() of the prebuffer a few seconds later ('Press Play'); the audio element buffers alone
   if (now) {
     clearInterval(PL.bufTimer); PL.bufTimer = 0;
-    const key = PL.key;
-    PL.audio.addEventListener('canplay', () => {
-      if (!PL.playing || PL.key !== key) return;
-      PL.audio.play().catch((err) => { if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true); });
-    }, { once: true });
+    PL.audio.play().catch((err) => { if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true); });
   } else plPrebuffer();
   if (!PL.ctx || PL.useServer) plUseServerMeter();   // no Web Audio, or already known not to work here
   if (!PL.raf) PL.raf = requestAnimationFrame(plMeterLoop);
