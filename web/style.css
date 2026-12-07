@@ -1235,7 +1235,7 @@ dialog.mux-inline:focus { outline: none; }
 .sl-dot.warn { background: var(--yellow); }
 .sl-dot.err { background: var(--red); }
 .sl-car { display: flex; align-items: center; gap: 10px; }
-.sl-car-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.sl-car-main { flex: 1 1 auto; min-width: 0; color: var(--text); display: flex; flex-direction: column; align-items: center; gap: 6px; }
 .sl-car .sl-img { width: min(100%, calc((100vh - 280px) * 4 / 3)); border-radius: 8px; overflow: hidden; }
 .sl-car .sl-cap { align-items: center; text-align: center; width: 100%; padding: 4px 0 0; }
 .sl-car .sl-name { font-size: 22px; justify-content: center; gap: 10px; }
