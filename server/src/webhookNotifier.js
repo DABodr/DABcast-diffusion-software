@@ -149,6 +149,9 @@ export class WebhookLogNotifier {
       }
     } catch (err) {
       if (err?.name === 'AbortError') throw new Error(`no answer within ${Math.round(this.requestTimeoutMs / 1000)} s`);
+      // fetch only says 'fetch failed': name the cause (unknown host, refused, certificate…)
+      const code = err?.cause?.code || err?.cause?.message;
+      if (code) { let host = ''; try { host = new URL(this.url).host; } catch { /* kept empty */ } throw new Error(`cannot reach ${host || 'the address'} (${code})`); }
       throw err;
     } finally {
       clearTimeout(timeout);
