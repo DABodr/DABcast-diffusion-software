@@ -1088,7 +1088,8 @@ function render() {
     const activeIsBackup = isActive && !activeIsMain && Boolean(activeUri && backupUri && activeUri === backupUri);
     // Backup not in use: red when the watchdog's check (every 5 s while the encoder runs) has not reached
     // it for 30 s — else grey (standby). Not judged in the first 30 s after Start or while the encoder is down.
-    const backupDown = isActive && !activeIsBackup && Boolean(backupUri) && Date.now() - (STATE.muxSinceMs || 0) > 30000
+    // A backup identical to the main stream is never checked by the watchdog (nothing to switch to): grey, never red.
+    const backupDown = isActive && !activeIsBackup && Boolean(backupUri) && backupUri !== svc.input?.uri && Date.now() - (STATE.muxSinceMs || 0) > 30000
       && Date.now() - (svc.runtime?.lastOkBackupMs || 0) > 30000;
 
     const ps8 = svc.identity.ps8 || '';
