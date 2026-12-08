@@ -2068,11 +2068,13 @@ function normalizeHex(raw, expectedLen) {
 // Multiplex settings read by odr-dabmux/dabmod at start. Editing them ON AIR = Stop → save → Start.
 const MUX_DLG_RESTART_FIELDS = ['m_ens_id','m_ecc','m_label','m_short','m_txmode','m_easydab_ip','m_easydab_port','m_edi_port','m_edi_pft','m_edi_fec','m_edi_tist_offset','m_mgmt','m_telnet',
   'm_hackrf_block','m_hackrf_txgain','m_hackrf_maxframes','m_hackrf_gainmode','m_hackrf_diggain','m_hackrf_rate'];
+// only the outputs ON count: an output OFF is not in the running chain (deleting / editing it needs no restart)
+const onOutputsJson = (list) => JSON.stringify(list.filter((o) => o.enabled !== false));
 let muxRestartSnapshot = null;  // field values when the Multiplex panel opened (compared only ON AIR)
 const muxDlgFieldValues = () => [...MUX_DLG_RESTART_FIELDS.map((id) => {
   const el = document.getElementById(id);
   return !el ? '' : el.type === 'checkbox' ? String(el.checked) : el.value;
-}), JSON.stringify(NET_OUTPUTS), String($('#m_net_pft')?.checked), $('#m_net_fec')?.value, $('#m_net_tist')?.value];   // NETWORK outputs too
+}), onOutputsJson(NET_OUTPUTS), String($('#m_net_pft')?.checked), $('#m_net_fec')?.value, $('#m_net_tist')?.value];   // NETWORK outputs too
 const muxDlgFieldsChanged = () => Boolean(muxRestartSnapshot && STATE?.muxRunning
   && muxDlgFieldValues().some((v, i) => v !== muxRestartSnapshot[i]));
 function updateMuxRestartWarn() {
@@ -2116,7 +2118,7 @@ function openMuxDialog() {
   $('#m_net_tist').value = STATE.settings.dabmux.tistOffsetSec ?? 0;
   if (!savedNetwork) NET_OUTPUTS = netOutputsFromLegacy();   // what the legacy mode sends today, as outputs
   // a HackRF output (hackrf_transfer chain) is shown as the SDR HackRF; saved as such at the next Save
-  const preConversion = JSON.stringify(NET_OUTPUTS);
+  const preConversion = onOutputsJson(NET_OUTPUTS);
   const hackrfConverted = NET_OUTPUTS.some((o) => o.type === 'hackrf');
   NET_OUTPUTS = NET_OUTPUTS.map((o) => (o.type === 'hackrf' ? hackrfToSdr(o) : o));
   renderNetOutputs();
@@ -2272,7 +2274,7 @@ const NET_HELP = {
   'edi-tcp': 'The transmitter, a digris-edi-tcp-converter or a remote odr-dabmod connects to this server on this port (EDI over TCP).',
   zmq: 'The EasyDAB V2 (or ODR-DabMod) connects to this server on this port (ZMQ client).',
   'eti-tcp': 'The receiver connects to this server on this port and reads raw ETI.',
-  sdr: 'SDR plugged into this server: odr-dabmod modulates (through the internal EDI port) and drives it through SoapySDR, one process (the device needs its SoapySDR module, see Check device). Apply now = DAB block, TX gain and digital gain changed while ON AIR, without restarting the multiplex. TX gain = SoapySDR overall gain in dB: HackRF 0-61 (VGA 0-47 + 14 dB amplifier), other devices: their own range — devices other than the HackRF are not tested yet, start low. Master clock 0 = driver default (LimeSDR: 32768000). PlutoSDR: Band III (174-240 MHz) is below the stock 325 MHz limit. Extra args: e.g. serial=… to pick one device. Only one SDR output.',
+  sdr: 'SDR plugged into this server: odr-dabmod modulates (through the internal EDI port) and drives it through SoapySDR, one process (the device needs its SoapySDR module, see Check device). Apply now = DAB block, TX gain, digital gain and gain mode changed while ON AIR, without restarting the multiplex. TX gain = SoapySDR overall gain in dB: HackRF 0-61 (VGA 0-47 + 14 dB amplifier), other devices: their own range — devices other than the HackRF are not tested yet, start low. Master clock 0 = driver default (LimeSDR: 32768000). PlutoSDR: Band III (174-240 MHz) is below the stock 325 MHz limit. Extra args: e.g. serial=… to pick one device. Only one SDR output.',
   hackrf: 'HackRF plugged into this server: odr-dabmod modulates (through the internal EDI port) and hackrf_transfer transmits — same chain and settings as the HackRF TX mode. Only one HackRF output.',
 };
 const serverHost = () => location.hostname || 'this server';
@@ -2312,7 +2314,7 @@ function netAdd(kind) {
     'edi-tcp': () => ({ type: 'edi-tcp', name: 'EDI/TCP', port: netNextPort(13000) }),
     zmq: () => ({ type: 'zmq', name: 'EasyDAB V2', ip: '0.0.0.0', port: netNextPort(18081), allowMetadata: false }),
     'eti-tcp': () => ({ type: 'eti-tcp', name: 'ETI/TCP', ip: '0.0.0.0', port: netNextPort(9902) }),
-    sdr: () => ({ type: 'sdr', name: 'HackRF', port: netNextPort(13090), device: 'hackrf', deviceArgs: '', dabBlock: '7A', txGain: 61, masterClockRate: 0, txAntenna: '', bandwidth: 1750000, maxFramesQueued: 580, gainmode: 2, digitalGain: 1, rate: 2048000 }),
+    sdr: () => ({ type: 'sdr', name: 'HackRF', port: netNextPort(13090), device: 'hackrf', deviceArgs: '', dabBlock: '11D', txGain: 61, masterClockRate: 0, txAntenna: '', bandwidth: 1750000, maxFramesQueued: 580, gainmode: 0, digitalGain: 4, rate: 2048000 }),
   };
   const o = { enabled: true, ...presets[kind]() };
   o.id = netNewId(o.type);
@@ -2374,7 +2376,7 @@ function renderNetOutputs() {
         + netField(o, i, 'maxFramesQueued', 'Max frames queued', 'type="number" min="1" max="2000"')
         + netField(o, i, 'port', 'Internal EDI port', 'type="number" min="1024" max="65535"')
         + `<span class="net-inline"><button type="button" class="btn btn-sm" data-sdr-check="${i}">Check device</button></span><span class="net-help hackrf-check-result"></span>`
-        + `<span class="net-inline"><button type="button" class="btn btn-sm btn-primary" data-sdr-apply="${i}" title="DAB block, TX gain and digital gain: saved, and applied at once while ON AIR — no restart of the multiplex">Apply now</button></span><span class="net-help sdr-apply-result"></span>`;
+        + `<span class="net-inline"><button type="button" class="btn btn-sm btn-primary" data-sdr-apply="${i}" title="DAB block, TX gain, digital gain and gain mode: saved, and applied at once while ON AIR — no restart of the multiplex">Apply now</button></span><span class="net-help sdr-apply-result"></span>`;
     } else {
       fields = netField(o, i, 'ip', 'Listen IP', 'placeholder="0.0.0.0" class="net-ip"') + netField(o, i, 'port', 'Port', 'type="number" min="1024" max="65535"')
         + (o.type === 'zmq' ? `<label class="check-row net-inline"><input type="checkbox" data-net="${i}" data-key="allowMetadata" ${o.allowMetadata ? 'checked' : ''} /> send timestamps (metadata)</label>` : '');
@@ -2489,15 +2491,15 @@ async function applySdrNow(o, resultEl) {
   resultEl.className = 'net-help sdr-apply-result';
   resultEl.textContent = 'Applying…';
   try {
-    const r = await api('/api/sdr/apply', { method: 'POST', body: JSON.stringify({ id: o.id, dabBlock: o.dabBlock, txGain: o.txGain, digitalGain: o.digitalGain }) });
+    const r = await api('/api/sdr/apply', { method: 'POST', body: JSON.stringify({ id: o.id, dabBlock: o.dabBlock, txGain: o.txGain, digitalGain: o.digitalGain, gainmode: o.gainmode }) });
     if (r.ok === false) throw new Error(r.error || 'not applied');
-    resultEl.textContent = r.live ? `✓ Applied live: ${o.dabBlock}, TX gain ${o.txGain}, digital gain ${o.digitalGain}` : '✓ Saved — used at the next Start';
+    resultEl.textContent = r.live ? `✓ Applied live: ${o.dabBlock}, TX gain ${o.txGain}, digital gain ${o.digitalGain}, gain mode ${['FIX', 'MAX', 'VAR'][o.gainmode] ?? o.gainmode}` : '✓ Saved — used at the next Start';
     resultEl.classList.add('ok');
     try {   // the restart banner compares with the values of the opening: these three are now applied
       const at = MUX_DLG_RESTART_FIELDS.length;
       const snap = JSON.parse(muxRestartSnapshot?.[at] || 'null');
       const it = Array.isArray(snap) ? snap.find((x) => x.id === o.id) : null;
-      if (it) { Object.assign(it, { dabBlock: o.dabBlock, txGain: o.txGain, digitalGain: o.digitalGain }); muxRestartSnapshot[at] = JSON.stringify(snap); }
+      if (it) { Object.assign(it, { dabBlock: o.dabBlock, txGain: o.txGain, digitalGain: o.digitalGain, gainmode: o.gainmode }); muxRestartSnapshot[at] = JSON.stringify(snap); }
     } catch { /* banner only */ }
     updateMuxRestartWarn();
   } catch (err) {

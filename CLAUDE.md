@@ -14,7 +14,7 @@ processes to produce and multiplex DAB+ radio signals.
 **Stack:**
 - Backend: Node.js 24 (ESM `type: "module"`), Express 4, no TypeScript — the .deb embeds Node 24 LTS (pkg)
 - Frontend: Vanilla JS single-page app (`web/app.js`), no framework, no build step
-- Tests: Node.js built-in test runner (`node --test server/tests/*.test.js` — Node 24 no longer accepts a bare directory)  — **508 tests**; CI runs them on every PR (`.github/workflows/tests.yml`)
+- Tests: Node.js built-in test runner (`node --test server/tests/*.test.js` — Node 24 no longer accepts a bare directory)  — **511 tests**; CI runs them on every PR (`.github/workflows/tests.yml`)
 - Build: `esbuild` (bundle) → `@yao-pkg/pkg` (binary) → `dpkg-deb` (.deb package)
 - Targets: `./build.sh` → amd64 | `./build.sh arm64` → Raspberry Pi OS 64-bit
 - Service port: **9090** (default)
@@ -366,6 +366,8 @@ These are non-negotiable patterns. Breaking them causes runtime failures.
 | **Data directory** | Resolved from `DABCAST_DATA_DIR` env var, or `../data` relative to the binary. |
 | **Port 9090** | Default port. 8080 = lighttpd — already in use on target systems. |
 | **500ms dabmod delay** | After dabmux start, wait 500ms before dabmod. Gives dabmux time to open its EDI port. |
+| **odr-dabmod stop = SIGINT** | `DABMOD_STOP` (appState): odr-dabmod is stopped with SIGINT (clean shutdown, closes the SDR, ~0.1–1 s), SIGKILL after 4 s. SIGTERM killed it at once and left the HackRF in TX mode (TX LED on after Stop). Every other process keeps SIGTERM. |
+| **HackRF = hackrf_transfer** | An `sdr` output with `device: 'hackrf'` and no extra args (`sdrUsesHackrfTransfer`) is driven like the legacy HACKRF chain: odr-dabmod `output=file` s8 → FIFO → `hackrf_transfer -x <txGain−14, 0-47> -a 1 -s <rate> -b 1750000` (`hackrfTransferGain`); `_localSoapy()` false for it. Tested on air: through SoapySDR, digital gain ≥ 2.4 gave reception errors and 8 no signal; odr-dabmod clipping its own s8 samples stays decodable (gain 8 = loud, a few errors). Other SDR devices keep SoapySDR. Apply now: digital gain and gain mode live (remote control, `gain mode fix|max|var`, any SDR output); DAB block / TX gain → `restartLocalModulator()` restarts odr-dabmod + hackrf_transfer alone (~2 s off air, dabmux and encoders untouched, `_modRestarting` keeps the watchdog and the crash logs quiet). Stop order (stopMux, restartLocalModulator): odr-dabmod first (SIGINT), then hackrf_transfer (it reads the end of the FIFO and closes the HackRF) — consumer first made odr-dabmod die of SIGPIPE, an ERROR line (alert) at each Stop. Check device while transmitting: 'HackRF in use by hackrf_transfer' (the device is busy, not missing). New SDR output (app.js `netAdd`): 11D, FIX, digital gain 4 (server fallbacks in outputs.js unchanged: old files). Multiplex panel ON AIR: only the outputs ON are compared for the restart question (`onOutputsJson`) — deleting / editing an output OFF saves without restart. |
 
 ### Transmission chain invariants (DABMOD / RF OUTPUT)
 
