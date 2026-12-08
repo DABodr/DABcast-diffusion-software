@@ -5044,7 +5044,7 @@ $('#btnTestWebCover')?.addEventListener('click', async (e) => {
     if (!st.title) { say('err', `⚠ ${st.ok === false ? st.message : 'The stream sends no title now'}: the logo stays on air`); return; }
     say('', `♪ ${st.title} — searching on iTunes / Deezer…`);
     const w = await api('/api/metadata/test/webcover', { method: 'POST', body: JSON.stringify({ text: st.title }) });
-    if (!w.ok) { say('err', `⚠ ${w.error || 'search failed'}`); return; }
+    if (!w.ok) { say('err', `⚠ ♪ ${st.title} — ${w.error || 'search failed'}`); return; }
     if (!w.url) { say('err', `⚠ ♪ ${st.title} — no matching cover on iTunes / Deezer: the logo stays on air`); return; }
     const img = await api('/api/metadata/test/sls', { method: 'POST', body: JSON.stringify({ url: w.url }) });
     if (!img?.ok || !img.dataUrl) { say('err', `⚠ Cover found but not downloaded: ${img?.error || 'error'}`); return; }
