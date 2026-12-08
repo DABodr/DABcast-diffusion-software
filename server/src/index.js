@@ -1045,6 +1045,16 @@ app.patch('/api/services/:id', (req, res) => {
   }
 });
 
+// Restart this service's encoder only (ON AIR), on the main or the backup stream
+app.post('/api/services/:id/restart', async (req, res) => {
+  try {
+    await state.restartService(req.params.id, req.body?.stream === 'backup' ? 'backup' : 'main');
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
 app.delete('/api/services/:id', (req, res) => {
   try {
     state.deleteService(req.params.id);

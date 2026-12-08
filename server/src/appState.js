@@ -151,6 +151,14 @@ export function dabmuxErrorLine(line) {
 // FAILOVER_STABLE_MS (a wrong sound card or a dead stream used to show RUNNING between restarts)
 const ENC_LOOP_CRASHES = 2;
 
+// On the backup, stops in a row without a stable run (FAILOVER_STABLE_MS) before the main stream is
+// tried again, even with "Back to main after" = 0: a dead backup must not loop forever while the main
+// may be back. If the main fails again, the usual crash failover takes the backup.
+const BACKUP_RETRY_MAIN_CRASHES = 2;
+export function backupRetryMainDue(crashes, activeIsMainUri, hasDistinctBackup, mayFailover) {
+  return !activeIsMainUri && !!hasDistinctBackup && mayFailover && crashes >= BACKUP_RETRY_MAIN_CRASHES;
+}
+
 // Encoder running but its odr-dabmux input receives nothing (state NoData) for this long, the encoder
 // itself running for at least as long (start-up prebuffering excluded): it is stopped, and the next
 // watchdog tick handles it as a crash (backup / restart). A blocked stream (GStreamer) may never end it.
@@ -812,6 +820,23 @@ export class AppState {
       rtIn.encWasAlive = false;   // the last death belongs to the old input: not counted against the new one
       this.logger.line(`svc:${id}`, `input changed while the encoder is down — next restart uses ${normalized.input?.uri}`);
     }
+    // Backup URL changed while the service is playing the backup: same as a main input change (it was
+    // only used at the next switch). Backup removed → back to main. Main unchanged (else handled above).
+    const oldBackup = existing.input?.backupUri || '';
+    const rtBk = locked && !needRestart && this.muxRunning && oldBackup !== (normalized.input?.backupUri || '')
+      ? this.serviceRuntime.get(id) : null;
+    if (rtBk && rtBk.activeUri === oldBackup) {
+      const target = normalized.input?.backupUri || normalized.input?.uri;
+      rtBk.consecutiveCrashes = 0; rtBk.encLastError = null;
+      if (this.pm.isRunning(`svc:${id}:audioenc`)) {
+        this.logger.line(`svc:${id}`, `backup stream changed while playing it — restarting encoder on ${target}`);
+        this._restartEncoderLatest(normalized.id, (svc) => svc.input.backupUri || svc.input.uri);
+      } else {
+        rtBk.activeUri = target;
+        rtBk.encWasAlive = false;
+        this.logger.line(`svc:${id}`, `backup stream changed while the encoder is down — next restart uses ${target}`);
+      }
+    }
     if (gainRestart) {
       const what = gainChanged ? `audio gain changed while ON AIR (${existing.audio?.gainDb ?? 0} → ${normalized.audio?.gainDb ?? 0} dB)`
         : `drift compensation ${normalized.input?.driftComp === true ? 'enabled' : 'disabled'} while ON AIR`;
@@ -847,6 +872,24 @@ export class AppState {
     const svc = this.preset.services.find((s) => s.id === id);
     if (!svc || !this.muxRunning || !this.pm.isRunning(`svc:${id}:audioenc`)) return;
     this._switchServiceUri(svc, uriOf(svc, this.serviceRuntime.get(id))).catch(() => { /* logged by _switchServiceUri */ });
+  }
+
+  // Manual restart of one service's encoder ON AIR (buttons "Restart on main / backup" of the service
+  // dialog), with the saved config: the mux and the other services keep running. Crash count cleared.
+  async restartService(id, stream) {
+    const svc = this.preset.services.find((s) => s.id === id);
+    if (!svc) throw new Error('Service not found');
+    if (!this.muxRunning) throw new Error('Not ON AIR');
+    if (svc.enabled === false) throw new Error('Service is OFF');
+    const mode = String(svc.input?.mode || '').toUpperCase();
+    if (mode === 'ZMQ' || mode === 'EDI') throw new Error('Direct input: no encoder to restart');
+    const uri = stream === 'backup' ? svc.input?.backupUri : svc.input?.uri;
+    if (!uri) throw new Error(stream === 'backup' ? 'No backup stream' : 'No main stream');
+    if (this._switchLocks.has(`switch:${id}`)) throw new Error('A restart of this service is already running');
+    const rt = this.serviceRuntime.get(id);
+    if (rt) { rt.consecutiveCrashes = 0; rt.encLastError = null; }
+    this.logger.line(`svc:${id}`, `manual restart on the ${stream === 'backup' ? 'backup' : 'main'} stream (${uri})`);
+    await this._switchServiceUri(svc, uri);
   }
 
   addService(svc) {
@@ -2371,6 +2414,17 @@ export class AppState {
               rt.consecutiveCrashes = 0;
               await Promise.race([
                 this._switchServiceUri(svc, targetUri),
+                new Promise((_, reject) => setTimeout(() => reject(new Error('switch timeout')), 5000))
+              ]).catch(err => {
+                this.logger.line(`svc:${svc.id}`, `switch failed: ${err.message}`, 'WARN');
+                rt.status = 'ERROR';
+              });
+            } else if (backupRetryMainDue(crashes, activeIsMainUri, hasDistinctBackup, mayFailover)) {
+              // Backup keeps stopping — try the main again (back to the backup at its next crash)
+              this.logger.line(`svc:${svc.id}`, `failover: backup stopped ${crashes} times in a row — trying main again (${svc.input.uri})`, 'WARN');
+              rt.consecutiveCrashes = 0;
+              await Promise.race([
+                this._switchServiceUri(svc, svc.input.uri),
                 new Promise((_, reject) => setTimeout(() => reject(new Error('switch timeout')), 5000))
               ]).catch(err => {
                 this.logger.line(`svc:${svc.id}`, `switch failed: ${err.message}`, 'WARN');

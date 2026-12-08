@@ -303,6 +303,30 @@ function updateLowRateNote() {
   el.classList.toggle('over', v1Stereo && (bitrate === 8 || bitrate === 16));
 }
 for (const id of ['f_bitrate', 'f_codec', 'f_ch']) $(`#${id}`)?.addEventListener('change', updateLowRateNote);
+// Slide sending speed for a PAD size, shared by the form help and the PAD column of the table (estimate:
+// a typical 12 kB cover must arrive within the time it stays on air = logo / cover alternation, max 60 s)
+function padSlideEstimate(pad, bitrate, codec, sampleRate, logoEvery) {
+  const bps = pad * padAuPerSec(codec, bitrate, sampleRate);
+  // slides only use the X-PAD part: 2 bytes per AU are F-PAD (short X-PAD 6 → 4 bytes)
+  const slideBps = (pad - 2) * (bps / pad);
+  const t = (kb) => Math.max(1, Math.round(kb * 1024 / slideBps));
+  const limit = logoEvery > 0 ? Math.min(logoEvery, 60) : 60;
+  return { bps, slideBps, t, limit, tooSlow: t(12) > limit };
+}
+// PAD column: orange text + reason when the PAD is not sent or too small for the slideshow ('' = fine)
+function padRowWarning(svc) {
+  const pad = svc.dab?.padSize ?? 58;
+  if (!padSizeValid(pad) || pad === 0) return '';
+  const bitrate = Number(svc.dab?.bitrateKbps) || 0;
+  const lowWarn = lowBitratePadWarning(bitrate, svc.audio?.codec || '', Number(svc.audio?.channels) || 2);
+  if (lowWarn) return lowWarn;
+  if (svc.pad?.sls?.enabled === false) return '';
+  // logos only (no cover can come: not JSON, not Stream + web cover): each logo is sent whole, no deadline
+  const mode = svc.metadata?.mode;
+  if (!(mode === 'JSON' || (mode === 'STREAM' && svc.metadata?.coverLookup === 'web'))) return '';
+  const e = padSlideEstimate(pad, bitrate, svc.audio?.codec || '', Number(svc.audio?.sampleRateHz) || 48000, Number(svc.metadata?.logoEverySec ?? 40));
+  return e.tooSlow ? `⚠ PAD too small for the slideshow (estimate): a 12 kB cover needs ≈ ${e.t(12)} s, longer than the ${e.limit} s it stays on air — receivers rarely get a whole picture` : '';
+}
 // PAD size → bitrate taken from the audio, and slide sending speed
 function updatePadHelp() {
   const el = $('#padHelp');
@@ -333,19 +357,14 @@ function updatePadHelp() {
     return;
   }
   const bitrate = Number($('#f_bitrate')?.value) || 0;
-  const bps = pad * padAuPerSec($('#f_codec')?.value || '', bitrate, Number($('#f_sr')?.value) || 48000);
+  const logoEvery = Number($('#f_json_logoevery')?.value ?? 40);
+  const { bps, slideBps, t, limit, tooSlow } = padSlideEstimate(pad, bitrate, $('#f_codec')?.value || '', Number($('#f_sr')?.value) || 48000, logoEvery);
   const padKbps = bps * 8 / 1000;
   const share = bitrate ? padKbps / bitrate : 0;
-  // slides only use the X-PAD part: 2 bytes per AU are F-PAD (short X-PAD 6 → 4 bytes)
-  const slideBps = (pad - 2) * (bps / pad);
-  const t = (kb) => Math.max(1, Math.round(kb * 1024 / slideBps));
   const rate = bitrate
     ? `PAD ≈ ${padKbps.toFixed(1)} kbps (${Math.round(share * 100)} %) → ≈ ${Math.max(0, bitrate - padKbps).toFixed(0)} kbps left for audio · `
     : '';
   // a cover that takes longer than the logo / cover alternation (or a track) rarely arrives whole
-  const logoEvery = Number($('#f_json_logoevery')?.value ?? 40);
-  const limit = logoEvery > 0 ? Math.min(logoEvery, 60) : 60;
-  const tooSlow = t(12) > limit;
   el.textContent = `${rate}≈ ${(slideBps / 1024).toFixed(1)} kB/s for slides: 5 kB logo ≈ ${t(5)} s, 15 kB cover ≈ ${t(15)} s`
     + (tooSlow ? ` — ⚠ PAD too small for the slideshow: a 12 kB cover needs ≈ ${t(12)} s, longer than the ${limit} s it stays on air, so receivers rarely get a whole picture. Use a PAD of ${pad <= 8 ? '24' : 'a larger size'} or more, or Slideshow: Disabled (DLS only)` : '');
   el.classList.toggle('over', share > 0.2 || tooSlow);
@@ -435,6 +454,7 @@ function updateSourceVisibility() {
     const el = document.getElementById(id);
     if (el) el.style.display = isDirect ? 'none' : '';
   }
+  $('#btnSwap').style.display = '';
   const driftRow = document.getElementById('f_drift_row');
   if (driftRow) driftRow.style.display = mode === 'VLC' ? '' : 'none';
   const directRowIds = ['f_direct_port_row', 'f_direct_bitrate_row', 'f_direct_prot_row'];
@@ -453,8 +473,7 @@ function updateSourceVisibility() {
   else updateMetaModeVisibility();   // the Stream (ICY) button follows the source
   if (isAlsa) {
     $('#f_uri_test').textContent = '';
-    const sw = document.getElementById('f_swap_row');   // a card and a web stream cannot be swapped
-    if (sw) sw.style.display = 'none';
+    $('#btnSwap').style.display = 'none';   // a card and a web stream cannot be swapped (restart buttons stay)
     // silence threshold = how long the card may stay silent before the switch (or the restart): always shown
     const th = document.getElementById('f_thresh_row');
     if (th) th.style.display = '';
@@ -627,10 +646,10 @@ function langCell(hex) {
   const full = document.querySelector(`#f_lang option[value="${h}"]`)?.textContent || h;
   return `<span title="Language ${esc(full)}">${esc(LANG_CODE[h] || h)}</span>`;
 }
-function streamDot(isActive, hasUri, isOnAir, isWarn = false) {
+function streamDot(isActive, hasUri, isOnAir, isWarn = false, warnTitle = 'Unstable') {
   if (!hasUri) return '';
   const cls = isActive ? (isWarn ? 'dot warn' : 'dot ok') : (isOnAir ? 'dot err' : 'dot');
-  const title = isActive ? (isWarn ? 'Unstable' : 'Playing') : (isOnAir ? 'Offline' : 'Standby');
+  const title = isActive ? (isWarn ? warnTitle : 'Playing') : (isOnAir ? 'Offline' : 'Standby');
   return `<span class="${cls}" title="${title}"></span>`;
 }
 
@@ -1016,7 +1035,7 @@ function render() {
   // phones (no drag & drop, no arrow keys): ▲ ▼ for the selected row, same rules as the keys
   $('#svcMove')?.classList.toggle('hidden', !selectedServiceId || STATE.muxRunning || viewActive || !STATE.preset.services.some((s) => s.id === selectedServiceId));
   if (!services.length) {
-    svcTableBody.innerHTML = `<tr><td class="muted" colspan="19">No service found.</td></tr>`;
+    svcTableBody.innerHTML = `<tr><td class="muted" colspan="20">No service found.</td></tr>`;
     updateActBar();   // no row: no bar
     return;
   }
@@ -1057,8 +1076,20 @@ function render() {
     const isHealthy = status === 'RUNNING';
     const isWarning = status === 'WARNING';
     const isActive = isHealthy || isWarning;
+    // green only once audio reaches the mux: a dead stream keeps the encoder RUNNING ~20 s before it stops
+    const muxIn = STATE.muxRunning ? MUX_STATS?.inputs?.[svc.id] : null;
+    const noMuxData = muxIn?.state === 'NoData';
+    // ...and orange while the input glitches (underruns rising in the last 30 s, start-up excluded): gaps on air
+    const muxGlitch = Boolean(muxIn?.recentGlitch && !muxIn.starting);
+    const dotWarn = noMuxData || muxGlitch;
+    const dotTitle = noMuxData ? 'Encoder started, no audio reaches the mux yet'
+      : muxGlitch ? 'Underruns in the last 30 s: audio gaps on air' : undefined;
     const activeIsMain = isActive && Boolean(activeUri && svc.input?.uri && activeUri === svc.input.uri);
     const activeIsBackup = isActive && !activeIsMain && Boolean(activeUri && backupUri && activeUri === backupUri);
+    // Backup not in use: red when the watchdog's check (every 5 s while the encoder runs) has not reached
+    // it for 30 s — else grey (standby). Not judged in the first 30 s after Start or while the encoder is down.
+    const backupDown = isActive && !activeIsBackup && Boolean(backupUri) && Date.now() - (STATE.muxSinceMs || 0) > 30000
+      && Date.now() - (svc.runtime?.lastOkBackupMs || 0) > 30000;
 
     const ps8 = svc.identity.ps8 || '';
     const ps16 = svc.identity.ps16 || '';
@@ -1083,10 +1114,14 @@ function render() {
       ['col-codec', ((c) => `<span title="${esc(c)}">${esc(c.replace(/\s*\((SBR|PS)\)$/, ''))}</span>`)(svc.audio?.codec || 'HE-AAC v1')],   // short label, full name on hover
       ['col-ch', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'],
       ['col-sr', `${esc(String((svc.audio?.sampleRateHz ?? 48000) / 1000))} kHz`],
+      // PAD size (odr-padenc -p); ZMQ/EDI direct: set by the external encoder
+      ['col-pad', isDirectInput ? '<span class="muted" title="Set by the external encoder">—</span>'
+        : (svc.dab?.padSize ?? 58) === 0 ? '<span title="PAD off: no DLS, no slides">off</span>'
+        : ((w) => w ? `<span class="pad-warn" title="${esc(w)}">${esc(String(svc.dab?.padSize ?? 58))}</span>` : esc(String(svc.dab?.padSize ?? 58)))(padRowWarning(svc))],
       ['col-port', `${svc.network.ediOutputTcp.port}`],
       // ZMQ/EDI direct (external encoder): no main/backup stream, even if old URLs are still stored
-      ['col-main', streamDot(activeIsMain, !isDirectInput && Boolean(svc.input?.uri), on && svc.enabled !== false, isWarning && activeIsMain)],
-      ['col-bkp', streamDot(activeIsBackup, !isDirectInput && Boolean(backupUri), false, isWarning && activeIsBackup)],
+      ['col-main', streamDot(activeIsMain, !isDirectInput && Boolean(svc.input?.uri), on && svc.enabled !== false, (isWarning || dotWarn) && activeIsMain, isWarning ? undefined : dotTitle)],
+      ['col-bkp', streamDot(activeIsBackup, !isDirectInput && Boolean(backupUri), backupDown, (isWarning || dotWarn) && activeIsBackup, isWarning ? undefined : dotTitle)],
       ['', vuMeter(!STATE.muxRunning ? null
         : ['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase()) ? muxPeakLevels(MUX_STATS?.inputs?.[svc.id])
         : svc.runtime?.audioLevels)],
@@ -1105,7 +1140,7 @@ function render() {
       ['row-actions col-actions', `<button class="btn btn-mini svc-toggle ${svc.enabled === false ? 'off' : 'on'}" data-act="toggle" data-id="${svc.id}" title="${svc.enabled === false ? 'Service OFF (not in the multiplex) — click to put it back on air' : 'Service ON — click to take it off the multiplex'}">${svc.enabled === false ? 'OFF' : 'ON'}</button><button class="btn btn-mini" data-act="edit" data-id="${svc.id}">Edit</button><button class="btn btn-mini" data-act="del" data-id="${svc.id}">Del</button>`],
     ];
 
-    const SLS_COL = 17;   // index of the SLS cell (Lang column added after PTY)
+    const SLS_COL = cells.findIndex(([cls]) => cls.includes('sls-cell'));   // index of the SLS cell (moves when a column is added)
 
     if (isNew) {
       tr.innerHTML = cells.map(([cls, html]) => `<td${cls ? ` class="${cls}"` : ''}>${html}</td>`).join('');
@@ -1305,7 +1340,7 @@ function _showSlide(svcId) {
   if (dsvc && plDirect(dsvc) && directMeta(dsvc)?.slide) { slideRotation.delete(svcId); return; }   // decoded slide shown instead
   const tr = svcTableBody.querySelector(`tr[data-service-id="${svcId}"]`);
   if (!tr) return;
-  const td = tr.children[17];   // SLS column (same index as SLS_COL in render)
+  const td = tr.querySelector('td.sls-cell');   // SLS column (found by class: its index moves when a column is added)
   const img = td?.querySelector('img');
   if (!img) return;
   if (!rot.files.length) {   // last picture removed: the thumbnail goes too (it stayed shown before)
@@ -1445,6 +1480,8 @@ function openDialogFor(service) {
   const locked = STATE.muxRunning;
   showServiceError('');
 
+  // Restart buttons: ON AIR, existing service that is ON (the encoder runs with the saved settings)
+  $('#f_restart_btns').style.display = locked && editingId && service?.enabled !== false ? '' : 'none';
   $('#dlgTitle').textContent = editingId ? `Edit: ${service?.identity?.ps8}` : 'Add service';
   $('#dlgLockHint').textContent = !locked ? ''
     : editingId && service?.enabled === false ? 'ON AIR: this service is OFF — changes are saved without restarting the multiplex'
@@ -1505,6 +1542,7 @@ function openDialogFor(service) {
   updateSourceVisibility();
   $('#f_uri').value = service?.input?.uri || '';
   $('#f_backup').value = service?.input?.backupUri || '';
+  $('#f_backup').dataset.had = $('#f_backup').value.trim() ? '1' : '';   // a backup typed into an empty field turns the failover on
   $('#f_backup_mode').value = service?.input?.backupMode || ($('#f_src').value === 'ALSA' ? 'GSTREAMER' : '');
 
   $('#f_thresh').value = service?.watchdog?.silenceThresholdSec ?? 10;
@@ -2832,6 +2870,16 @@ function plServices() {
   return [...(STATE?.preset?.services || [])].filter((s) => s.enabled !== false)
     .sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0));
 }
+// Bitrate split shown in the player: the PAD (DLS + slides) is taken from the audio bitrate
+// (same estimate as the PAD help of the service form). Direct inputs: set by the external encoder.
+function plBitrateSplit(svc) {
+  const bitrate = Number(svc.dab?.bitrateKbps) || 0;
+  const pad = svc.dab?.padSize ?? 58;
+  if (!bitrate || !padSizeValid(pad)) return '';
+  if (pad === 0) return ' (all audio, no PAD)';
+  const padKbps = padSlideEstimate(pad, bitrate, svc.audio?.codec || '', Number(svc.audio?.sampleRateHz) || 48000, 40).bps * 8 / 1000;
+  return ` (audio ≈ ${Math.max(0, bitrate - padKbps).toFixed(1)} · PAD ≈ ${padKbps.toFixed(1)})`;
+}
 function renderPlayer() {
   if (!dlgPlayer?.open || !STATE) return;
   const list = plServices();
@@ -2852,7 +2900,7 @@ function renderPlayer() {
   $('#plName').textContent = svc.identity?.ps16 || svc.identity?.ps8 || svc.id;
   const ptyOpt = $(`#f_pty option[value="${svc.identity?.pty}"]`);
   $('#plInfo').textContent = [`PI ${String(svc.identity?.pi || svc.id).replace(/^0x/i, '').toUpperCase()}`,
-    `${svc.dab?.bitrateKbps ?? '?'} kbps`, plDirect(svc) ? `${svc.input.mode} input` : (svc.audio?.codec || 'HE-AAC v1'),
+    `${svc.dab?.bitrateKbps ?? '?'} kbps${plDirect(svc) ? '' : plBitrateSplit(svc)}`, plDirect(svc) ? `${svc.input.mode} input` : (svc.audio?.codec || 'HE-AAC v1'),
     ptyOpt ? ptyOpt.textContent : ''].filter(Boolean).join(' · ');
   // DLS / DL+ (same text as the services table)
   const dm = plDirect(svc) ? directMeta(svc) : null;   // direct input: DLS / DL+ read from the multiplex
@@ -4910,6 +4958,41 @@ $('#btnSwap').addEventListener('click', () => {
   $('#f_backup').value = a;
   updateRestartWarn();
 });
+
+// Adding a backup stream to a service that had none: 'Switch to backup on failure' goes to Yes
+// (with No the backup is never used). Only on the empty → filled transition: a No chosen
+// while a backup is already there is kept.
+function backupAddedFailoverOn() {
+  const el = $('#f_backup');
+  const has = el.value.trim() !== '';
+  if (has && !el.dataset.had && $('#f_switch').value === '0') {
+    $('#f_switch').value = '1';
+    showToast('Backup stream added: "Switch to backup on failure" set to Yes', 'info');
+  }
+  el.dataset.had = has ? '1' : '';
+}
+$('#f_backup').addEventListener('input', backupAddedFailoverOn);
+
+// ON AIR: restart only this service's encoder, on its saved main or backup stream (the mux keeps running)
+for (const b of document.querySelectorAll('[data-restart]')) {
+  b.addEventListener('click', async () => {
+    const stream = b.dataset.restart;
+    const svc = STATE.preset?.services?.find((s) => s.id === editingId);
+    if (!svc) return;
+    // the restart uses the saved URLs: a URL typed but not saved yet would be ignored
+    if ($('#f_uri').value.trim() !== (svc.input?.uri || '') || $('#f_backup').value.trim() !== (svc.input?.backupUri || '')) {
+      showToast('Stream URL changed but not saved: save your changes first, then restart', 'error'); return;
+    }
+    if (stream === 'backup' && !svc.input?.backupUri) { showToast('No backup stream saved for this service', 'error'); return; }
+    if (!confirm(`Restart ${svc.identity?.ps8 || svc.id} on its ${stream} stream?\nOnly this service goes off air for a few seconds. Saved settings are used (save your changes first).`)) return;
+    try {
+      await api(`/api/services/${encodeURIComponent(svc.id)}/restart`, { method: 'POST', body: JSON.stringify({ stream }) });
+      showToast(`${svc.identity?.ps8 || svc.id}: encoder restarted on the ${stream} stream`, 'success');
+      refresh();
+    } catch (e) { showToast(`Restart failed: ${e.message}`, 'error'); }
+  });
+}
+$('#btnSwap').addEventListener('click', backupAddedFailoverOn);
 
 // Logo management event listeners
 $('#btnUploadNewLogo')?.addEventListener('click', () => {

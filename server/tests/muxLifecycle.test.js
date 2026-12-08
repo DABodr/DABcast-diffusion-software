@@ -137,4 +137,35 @@ describe('multiplex start / stop', () => {
     assert.equal(st.muxRunning, false);
     assert.equal(pm.procs.size, 0);
   });
+  for (const [label, newBackup, expect] of [['changed', 'http://127.0.0.1:9/backup2', 'backup2'], ['removed', '', 'main']]) it(`backup URL ${label} while playing the backup → encoder restarted on the ${expect === 'main' ? 'main stream' : 'new backup'}`, async () => {
+    const pm = fakePm();
+    const st = makeState(pm, { encoders: 1 });
+    const svc = st.preset.services[0];
+    svc.input.mode = 'GSTREAMER';
+    svc.input.uri = 'http://127.0.0.1:9/main';
+    svc.input.backupUri = 'http://127.0.0.1:9/backup';
+    await st.startMux();
+    await st._switchServiceUri(svc, svc.input.backupUri);   // now on the backup
+    st.setService(svc.id, { input: { backupUri: newBackup } });
+    await new Promise((r) => setTimeout(r, 300));
+    const args = pm.procs.get(`svc:${svc.id}:audioenc`)?.args || [];
+    assert.ok(args.includes(`http://127.0.0.1:9/${expect}`), args.join(' '));
+    assert.equal(st.serviceRuntime.get(svc.id).activeUri, `http://127.0.0.1:9/${expect}`);
+    await st.stopMux();
+  });
+
+  it('backup URL changed while playing the main: no restart', async () => {
+    const pm = fakePm();
+    const st = makeState(pm, { encoders: 1 });
+    const svc = st.preset.services[0];
+    svc.input.mode = 'GSTREAMER';
+    svc.input.uri = 'http://127.0.0.1:9/main';
+    svc.input.backupUri = 'http://127.0.0.1:9/backup';
+    await st.startMux();
+    const before = pm.procs.get(`svc:${svc.id}:audioenc`);
+    st.setService(svc.id, { input: { backupUri: 'http://127.0.0.1:9/backup2' } });
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(pm.procs.get(`svc:${svc.id}:audioenc`), before, 'same encoder process');
+    await st.stopMux();
+  });
 });
