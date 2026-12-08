@@ -23,7 +23,7 @@ const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
   && STATE.preset?.services?.find((s) => s.id === editingId)?.enabled !== false   // OFF service: not in the .mux, saved without restart
   && restartFieldValues().some((v, i) => v !== restartSnapshot[i]));
 // Fields whose ON AIR change restarts only this service's encoder (setService: source / URI, gain, drift)
-const ENC_RESTART_FIELDS = ['f_src', 'f_uri', 'f_gain', 'f_drift'];
+const ENC_RESTART_FIELDS = ['f_src', 'f_uri', 'f_gain', 'f_drift', 'f_aes67_format', 'f_aes67_rate', 'f_aes67_ch', 'f_aes67_iface'];
 let encRestartSnapshot = null;   // same lifetime as restartSnapshot
 const encRestartFieldValues = () => ENC_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
 const encRestartFieldsChanged = () => {
@@ -407,7 +407,7 @@ function updateFailoverVisibility() {
   for (const id of ['f_thresh_row', 'f_return_row']) {
     const el = document.getElementById(id);
     // sound card: the silence threshold also stops / restarts the encoder when switching is off
-    if (el) el.style.display = on || (id === 'f_thresh_row' && mode === 'ALSA') ? '' : 'none';
+    if (el) el.style.display = on || (id === 'f_thresh_row' && (mode === 'ALSA' || mode === 'AES67')) ? '' : 'none';
   }
 }
 $('#f_switch')?.addEventListener('change', updateFailoverVisibility);
@@ -465,12 +465,16 @@ function updateSourceVisibility() {
   const ediTrRow = document.getElementById('f_edi_transport_row');
   if (ediTrRow) ediTrRow.style.display = mode === 'EDI' ? '' : 'none';
   // Sound card (ALSA): the "stream" is a capture device; no backup stream / failover (encoder restart only)
-  const isAlsa = mode === 'ALSA';
-  if ($('#f_uri_label')) $('#f_uri_label').textContent = isAlsa ? 'Sound card (ALSA device)' : 'Main stream';
-  if ($('#f_uri')) $('#f_uri').placeholder = isAlsa ? 'plughw:1,0' : 'http://...';
+  // AES67 (RTP multicast, address:port in the main field + format row) is handled as a sound card:
+  // no ICY title, no Test, backup = web stream, silence threshold stops the encoder
+  const isAes67 = mode === 'AES67';
+  const isAlsa = mode === 'ALSA' || isAes67;
+  $('#f_aes67_row')?.style.setProperty('display', isAes67 ? '' : 'none');
+  if ($('#f_uri_label')) $('#f_uri_label').textContent = isAes67 ? 'AES67 multicast address:port' : isAlsa ? 'Sound card (ALSA device)' : 'Main stream';
+  if ($('#f_uri')) $('#f_uri').placeholder = isAes67 ? '239.69.1.2:5004' : isAlsa ? 'plughw:1,0' : 'http://...';
   document.querySelector('[data-test-url="f_uri"]')?.style.setProperty('display', isAlsa ? 'none' : '');
-  $('#f_alsa_detect')?.style.setProperty('display', isAlsa ? '' : 'none');
-  $('#f_alsa_check')?.style.setProperty('display', isAlsa ? '' : 'none');
+  $('#f_alsa_detect')?.style.setProperty('display', isAlsa && !isAes67 ? '' : 'none');
+  $('#f_alsa_check')?.style.setProperty('display', isAlsa && !isAes67 ? '' : 'none');
   if (isAlsa && $('#f_meta_mode')?.value === 'STREAM') { $('#f_meta_mode').value = 'NONE'; updateMetaModeVisibility(); }
   else updateMetaModeVisibility();   // the Stream (ICY) button follows the source
   if (isAlsa) {
@@ -1531,7 +1535,7 @@ function openDialogFor(service) {
 
   // --- Audio tab ---
   const _rawMode = (service?.input?.mode || 'GSTREAMER').toUpperCase();
-  if (_rawMode === 'ZMQ' || _rawMode === 'EDI' || _rawMode === 'ALSA') {
+  if (_rawMode === 'ZMQ' || _rawMode === 'EDI' || _rawMode === 'ALSA' || _rawMode === 'AES67') {
     $('#f_src').value = _rawMode;
   } else {
     $('#f_src').value = _rawMode.includes('GST') ? 'GSTREAMER' : 'VLC';
@@ -1545,9 +1549,17 @@ function openDialogFor(service) {
   if ($('#f_edi_transport')) $('#f_edi_transport').value = service?.input?.ediTransport === 'tcp' ? 'tcp' : 'udp';
   updateSourceVisibility();
   $('#f_uri').value = service?.input?.uri || '';
+  // AES67: aes67://address:port?format=&rate=&channels=&iface= → address:port + format row
+  const _aes = /^aes67:\/\/([^/?]+)\/?(?:\?(.*))?$/i.exec(_rawMode === 'AES67' ? String(service?.input?.uri || '') : '');
+  const _aq = new URLSearchParams(_aes?.[2] || '');
+  if (_aes) $('#f_uri').value = _aes[1];
+  $('#f_aes67_format').value = (_aq.get('format') || 'L24').toUpperCase() === 'L16' ? 'L16' : 'L24';
+  $('#f_aes67_rate').value = ['44100', '96000'].includes(_aq.get('rate')) ? _aq.get('rate') : '48000';
+  $('#f_aes67_ch').value = _aq.get('channels') === '1' ? '1' : '2';
+  $('#f_aes67_iface').value = _aq.get('iface') || '';
   $('#f_backup').value = service?.input?.backupUri || '';
   $('#f_backup').dataset.had = $('#f_backup').value.trim() ? '1' : '';   // a backup typed into an empty field turns the failover on
-  $('#f_backup_mode').value = service?.input?.backupMode || ($('#f_src').value === 'ALSA' ? 'GSTREAMER' : '');
+  $('#f_backup_mode').value = service?.input?.backupMode || (['ALSA', 'AES67'].includes($('#f_src').value) ? 'GSTREAMER' : '');
 
   $('#f_thresh').value = service?.watchdog?.silenceThresholdSec ?? 10;
   $('#f_return').value = service?.watchdog?.returnToMainAfterSec ?? 60;
@@ -1555,7 +1567,7 @@ function openDialogFor(service) {
 
   // --- Metadata tab ---
   $('#f_meta_mode').value = service?.metadata?.mode || 'STREAM';
-  if ($('#f_src').value === 'ALSA' && $('#f_meta_mode').value === 'STREAM') $('#f_meta_mode').value = 'NONE';   // no ICY title on a sound card
+  if (['ALSA', 'AES67'].includes($('#f_src').value) && $('#f_meta_mode').value === 'STREAM') $('#f_meta_mode').value = 'NONE';   // no ICY title on a sound card / AES67
   $('#f_default_dls').value = service?.metadata?.defaultDls || '';
   updateDlsCount();
   $('#f_sls_url').value = service?.metadata?.slsUrl || '';
@@ -2594,7 +2606,7 @@ function updateMetaModeVisibility() {
     b.classList.toggle('active', on);
     b.setAttribute('aria-checked', on ? 'true' : 'false');
     // sound card source: no ICY title to read, so no "Stream (ICY)" mode
-    b.disabled = Boolean($('#f_meta_mode')?.disabled) || (b.dataset.mode === 'STREAM' && $('#f_src')?.value === 'ALSA');
+    b.disabled = Boolean($('#f_meta_mode')?.disabled) || (b.dataset.mode === 'STREAM' && ['ALSA', 'AES67'].includes($('#f_src')?.value));
   });
   const help = $('#metaModeHelp');
   if (help) help.textContent = META_MODE_HELP[mode] || '';
@@ -5479,6 +5491,20 @@ $('#svcForm').addEventListener('submit', async (e) => {
     ...metaPayload()
   };
 
+  // AES67: address:port + format row → aes67://address:port?format=&rate=&channels=[&iface=]
+  if ($('#f_src').value === 'AES67') {
+    const hp = String(payload.input.uri || '').replace(/^aes67:\/\//i, '').replace(/[/?].*$/, '');
+    if (!/^(22[4-9]|23\d)(\.\d{1,3}){3}(:\d{1,5})?$/.test(hp)) {
+      showServiceError('AES67: enter the multicast address of the stream, e.g. 239.69.1.2:5004 (as in its SDP).');
+      return;
+    }
+    const iface = $('#f_aes67_iface').value.trim();
+    payload.input.uri = `aes67://${hp.includes(':') ? hp : `${hp}:5004`}?format=${$('#f_aes67_format').value}&rate=${$('#f_aes67_rate').value}&channels=${$('#f_aes67_ch').value}${iface ? `&iface=${encodeURIComponent(iface)}` : ''}`;
+    if (payload.input.backupUri && !/^https?:\/\//i.test(payload.input.backupUri)) {
+      showServiceError('With an AES67 source, the backup must be a web stream (http:// or https://).');
+      return;
+    }
+  }
   // Sound card: one ALSA device can be opened by one encoder only; its backup is a web stream
   if ($('#f_src').value === 'ALSA') {
     if (payload.input.backupUri && !/^https?:\/\//i.test(payload.input.backupUri)) {

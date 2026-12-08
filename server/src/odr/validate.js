@@ -1,3 +1,5 @@
+import { parseAes67Uri } from './commandBuilder.js';
+
 const PI_REGEX = /^(?:0x)?[0-9a-fA-F]{4}$/;
 
 // Same rule as odr-dabmux (DabLabel::setFIG1ShortLabel): each character of the short label, spaces and
@@ -81,6 +83,14 @@ export function validateService(service, allowedBitrates) {
   }
   const backupMode = String(service.input?.backupMode || '').toUpperCase();
   if (backupMode && !['GSTREAMER', 'VLC'].includes(backupMode)) errors.push('Backup player must be GStreamer or VLC.');
+  // AES67 (RTP multicast): input.uri = aes67://<multicast address>:<port>?format=&rate=&channels=[&iface=]
+  if (mode === 'AES67') {
+    if (!parseAes67Uri(uri)) {
+      errors.push('AES67: invalid source, e.g. aes67://239.69.1.2:5004?format=L24&rate=48000&channels=2 (multicast address 224-239.x.x.x, L24 / L16, 44100 / 48000 / 96000 Hz, 1-2 channels).');
+    } else if (service.input?.backupUri && !/^https?:\/\//i.test(String(service.input.backupUri))) {
+      errors.push('AES67 source: the backup must be a web stream (http:// or https://).');
+    }
+  }
   // ALSA (local sound card): input.uri = ALSA capture device, passed to odr-audioenc -d
   if (mode === 'ALSA') {
     if (!/^[A-Za-z][A-Za-z0-9_]*(:[A-Za-z0-9_=,.-]+)?$/.test(uri)) {
