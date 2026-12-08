@@ -4439,9 +4439,10 @@ function alShowTab(tab) {
   });
 }
 document.querySelectorAll('#alTabs [data-al]').forEach((b) => b.addEventListener('click', () => alShowTab(b.dataset.al)));
+let whSavedHint = '';   // the saved address is never sent back by the server: shown masked in the empty field
 function webhookHelp() {
   const [ph, help] = WEBHOOK_HELP[$('#wh_format').value] || WEBHOOK_HELP.json;
-  $('#wh_url').placeholder = ph;
+  $('#wh_url').placeholder = whSavedHint ? `Saved: ${whSavedHint} — type a new address to replace it` : ph;
   $('#webhookHelp').textContent = help;
 }
 $('#wh_format')?.addEventListener('change', webhookHelp);
@@ -4460,6 +4461,7 @@ function fillWebhook(config) {
   $('#wh_recovery_outputs').checked = Boolean(config.recoveryOutputs);
   $('#wh_recovery_services').checked = Boolean(config.recoveryServices);
   $('#wh_url').value = '';
+  whSavedHint = config.configured ? config.urlHint : '';
   $('#webhookUrlHint').textContent = config.configured ? `Address saved (${config.urlHint}). Leave blank to keep it.` : 'No address saved.';
   webhookHelp();
   renderWebhookStatus(config);
@@ -4479,7 +4481,8 @@ async function saveWebhookConfig({ close = true, quiet = false } = {}) {
         recoveryServices: $('#wh_recovery_services').checked
       })
     });
-    $('#wh_url').value = '';
+    // the address typed stays in the field (it used to be cleared at each Save / Send test)
+    whSavedHint = result.configured ? result.urlHint : '';
     $('#webhookUrlHint').textContent = result.configured ? `Address saved (${result.urlHint}). Leave blank to keep it.` : 'No address saved.';
     renderWebhookStatus(result);
     if (!quiet) showToast('Webhook configuration saved', 'success');
