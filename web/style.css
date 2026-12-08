@@ -318,6 +318,7 @@ label.check-row { flex-direction: row; align-items: center; gap: 8px; color: var
 .field-sm { justify-self: start; width: min(240px, 100%); }
 .slsbox { margin-top: 8px; }
 #coverPreviewBox { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+#webCoverPreviewBox { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
 .slsrow { display:flex; gap: 12px; align-items:flex-start; }
 .slsctl { display:flex; flex-direction: column; gap: 10px; }
 .empty { padding: 18px 4px; }
@@ -342,6 +343,10 @@ input:disabled, select:disabled {
 }
 .span2 { grid-column: span 2; }
 .tg-grid { row-gap: 10px; }
+.al-tabs { margin: 0 0 12px; }
+.al-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-left: 4px; vertical-align: middle; background: transparent; }
+.al-dot.on { background: var(--green); }
+.al-dot.off { background: var(--muted); }
 .tg-section { font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); border-top: 1px solid var(--border); padding-top: 10px; margin-top: 2px; }
 .tg-section .muted { text-transform: none; letter-spacing: 0; font-weight: 400; }
 label.check-row.tg-recovery { align-items: flex-start; }

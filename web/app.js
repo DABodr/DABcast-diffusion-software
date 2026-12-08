@@ -891,6 +891,7 @@ function render() {
   if (!STATE) return;
   if (dlgPlayer?.open) renderPlayer();
   renderMiniPlayer();
+  plAutoResume();   // first state after a reload: the player was playing → play again
   if (document.getElementById('dlgSlides')?.open) renderSlides();
   if (dlg?.open) renderMetaLive();
 
@@ -1329,6 +1330,10 @@ function _showSlide(svcId) {
     // Remove failed file from rotation so we don't keep trying to load it
     rot.files = rot.files.filter(f => f !== file);
     if (rot.files.length && rot.index >= rot.files.length) rot.index = 0;
+    // a cover replaced on the server between two refreshes (new song: cover.jpg removed, then the new one
+    // written) also fails here: list read again at the next refresh, else the thumbnail stayed hidden
+    // ('no slide' in the Slides window) until the title or the slides on air changed
+    rot.key = '';
   };
   tmp.src = url;
 }
@@ -1537,6 +1542,8 @@ function openDialogFor(service) {
   $('#jsonTestStatus').textContent = '';
   $('#jsonTestStatus').className = 'json-status';
   const cpb = $('#coverPreviewBox'); if (cpb) cpb.style.display = 'none';
+  const wpb = $('#webCoverPreviewBox'); if (wpb) wpb.style.display = 'none';
+  if ($('#webCoverTestStatus')) $('#webCoverTestStatus').textContent = '';
   $('#btnMetaApply')?.classList.toggle('hidden', !editingId);   // new service: saved by OK only
   updateMetaModeVisibility();
   renderMetaLive();
@@ -2536,6 +2543,7 @@ function updateMetaModeVisibility() {
   if ($('#coverLookupHint')) $('#coverLookupHint').textContent = mode === 'JSON' ? 'when the JSON gives no cover' : 'from the "Artist - Title" of the stream';
   // covers: JSON, or Stream (ICY) with 'Cover from the web'
   const covers = mode === 'JSON' || (mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');
+  document.querySelectorAll('.stream-cover-test').forEach((el) => el.classList.toggle('hidden', !(mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web')));
   document.querySelectorAll('.cover-opt').forEach((el) => el.classList.toggle('hidden', !covers));
   document.querySelectorAll('#metaModeSeg button').forEach((b) => {
     const on = b.dataset.mode === mode;
@@ -2787,6 +2795,34 @@ async function saveMuxSettings() {
 const dlgPlayer = $('#dlgPlayer');
 const PL_DB_FLOOR = -60;
 const PL = { svcId: null, bufTimer: 0, key: '', useServer: false, lvTimer: 0, lv: [], lvSince: 0, lastDbs: null, flatSince: 0, audio: null, ctx: null, gain: null, an: [], buf: null, raf: 0, playing: false, peaks: [{ v: -99, hold: -99, at: 0 }, { v: -99, hold: -99, at: 0 }] };
+// station chosen in the player / mini player, kept across page reloads (this browser only)
+try { PL.svcId = localStorage.getItem('dabcast.playerStation') || null; } catch { /* storage blocked */ }
+const plRemember = () => { try { if (PL.svcId) localStorage.setItem('dabcast.playerStation', PL.svcId); } catch { /* storage blocked */ } };
+// playing when the page was left (reload): plays again at load (plAutoResume). Browsers often refuse sound
+// without a click (autoplay policy): then the first click anywhere on the page starts it (plResumeRefused).
+const plSetResume = (on) => { try { if (on) localStorage.setItem('dabcast.playerPlaying', '1'); else localStorage.removeItem('dabcast.playerPlaying'); } catch { /* storage blocked */ } };
+let plResumeTried = false;
+function plAutoResume() {
+  if (plResumeTried || !STATE) return;
+  plResumeTried = true;   // first state only
+  let want = false;
+  try { want = localStorage.getItem('dabcast.playerPlaying') === '1'; } catch { /* storage blocked */ }
+  if (!want || !STATE.muxRunning || PL.playing || !plServices().some((s) => s.id === PL.svcId)) return;
+  plPlay(PL.svcId);
+  PL.autoResume = true;
+}
+function plResumeRefused() {
+  const id = PL.svcId;
+  plStop();
+  plSetResume(true);
+  showToast('Player: click anywhere on the page to resume listening (the browser blocks sound until a click)', 'info');
+  const go = (e) => {
+    document.removeEventListener('pointerdown', go, true);
+    if (PL.playing || e.target.closest?.('#miniPlayer, #dlgPlayer')) return;   // its own buttons decide
+    plPlay(id);
+  };
+  document.addEventListener('pointerdown', go, true);
+}
 const plDirect = (svc) => ['ZMQ', 'EDI'].includes(String(svc?.input?.mode || '').toUpperCase());
 function plStatus(msg, err = false) {
   const el = $('#plStatus');
@@ -2882,7 +2918,7 @@ function plStep(d) {
   if (!list.length) return;
   const i = Math.max(0, list.findIndex((x) => x.id === PL.svcId));   // none chosen yet = the first (shown by the mini player)
   const id = list[(i + d + list.length) % list.length].id;
-  if (PL.playing) plPlay(id); else { PL.svcId = id; renderMiniPlayer(); }   // stopped (computer mini player): choose only
+  if (PL.playing) plPlay(id); else { PL.svcId = id; plRemember(); renderMiniPlayer(); }   // stopped (computer mini player): choose only
 }
 // Phone lock screen / notification: station, title, picture, play / stop (Media Session API)
 function plMediaSession(svc) {
@@ -2968,7 +3004,17 @@ function plEnsureAudio() {
   const onFail = async (fallback) => {
     if (!PL.playing) return;
     const key = PL.key;
+    const since = PL.muxSince;
     plStop();
+    // multiplex stopped or restarted (Stop / Start, change that restarts it): the stream ending is expected,
+    // not a player failure — no red message. Waits for the next state polls (up to 6 s) to see it.
+    plStatus('Stream interrupted…');
+    for (let i = 0; i < 12 && STATE?.muxRunning && STATE.muxSinceMs === since; i++) await new Promise((r) => setTimeout(r, 500));
+    if (PL.playing || PL.key !== key) return;   // listening again meanwhile
+    if (!STATE?.muxRunning || STATE.muxSinceMs !== since) {
+      plStatus(STATE?.muxRunning ? 'Multiplex restarted — press Play to listen again' : 'Multiplex off air');
+      return;
+    }
     let why = fallback;
     try {
       const info = await api(`/api/player/info?k=${encodeURIComponent(key)}`);
@@ -3014,7 +3060,14 @@ function plPrebuffer() {
     const ahead = plAhead();
     if (ahead >= PL_PREBUFFER_S || (Date.now() - started > 8000 && ahead > 0.5)) {
       clearInterval(PL.bufTimer); PL.bufTimer = 0;
-      PL.audio.play().catch((err) => { if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true); });
+      PL.audio.play().then(() => {
+        // reload resume: Web Audio still suspended = the browser refused the sound (silent play)
+        if (PL.autoResume && PL.ctx?.state === 'suspended') plResumeRefused();
+        PL.autoResume = false;
+      }).catch((err) => {
+        if (PL.autoResume && err?.name === 'NotAllowedError') { PL.autoResume = false; plResumeRefused(); return; }
+        if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true);
+      });
     } else {
       plStatus(ahead > 0.05 ? `Buffering… ${ahead.toFixed(1)} / ${PL_PREBUFFER_S} s` : 'Connecting… (the decoder needs a few seconds)');
     }
@@ -3106,8 +3159,12 @@ function plPlay(id) {
   plEnsureAudio();
   PL.svcId = id || PL.svcId;
   if (!PL.svcId) return;
+  plRemember();
+  PL.autoResume = false;
+  plSetResume(true);
   PL.ctx?.resume?.();
   PL.playing = true;
+  PL.muxSince = STATE?.muxSinceMs;   // a later change = multiplex stopped / restarted (onFail: no error)
   plResetMeters();
   plStatus('Connecting… (the decoder needs a few seconds)');
   PL.key = Math.random().toString(36).slice(2, 12);
@@ -3121,6 +3178,8 @@ function plPlay(id) {
 }
 function plStop() {
   PL.playing = false;
+  PL.autoResume = false;
+  plSetResume(false);
   clearInterval(PL.bufTimer); PL.bufTimer = 0;
   clearInterval(PL.lvTimer); PL.lvTimer = 0;
   if (PL.audio) { PL.audio.pause(); PL.audio.removeAttribute('src'); PL.audio.load(); }   // closes the stream → server stops dablin/ffmpeg
@@ -3152,7 +3211,7 @@ $('#plList')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-pl]');
   if (!b) return;
   PL.listOpen = false;   // phones: the list folds once a station is chosen
-  if (PL.playing) plPlay(b.dataset.pl); else { PL.svcId = b.dataset.pl; renderPlayer(); }
+  if (PL.playing) plPlay(b.dataset.pl); else { PL.svcId = b.dataset.pl; plRemember(); renderPlayer(); }
 });
 $('#plListToggle')?.addEventListener('click', () => { PL.listOpen = !PL.listOpen; renderPlayer(); });
 $('#plPlay')?.addEventListener('click', () => { if (PL.playing) plStop(); else plPlay(); });
@@ -4359,6 +4418,12 @@ async function showTelegram() {
       ? `Token saved (${config.tokenHint}). Leave blank to keep it.`
       : 'No token saved.';
     renderTelegramStatus(config);
+    // Webhook tab (ntfy, Discord…): opens on the channel in use (webhook when only it is on)
+    let wh = null;
+    try { wh = await api('/api/webhook'); fillWebhook(wh); } catch { /* older server: Telegram only */ }
+    $('#alDotTelegram').className = `al-dot ${config.enabled && config.configured ? 'on' : 'off'}`;
+    $('#alDotWebhook').className = `al-dot ${wh?.enabled && wh?.configured ? 'on' : 'off'}`;
+    alShowTab(wh?.enabled && !config.enabled ? 'webhook' : 'telegram');
     dlgTelegram.showModal();
   } catch (err) {
     showToast(err.message || String(err));
@@ -4398,7 +4463,7 @@ async function saveTelegramConfig({ close = true } = {}) {
 }
 
 $('#btnTelegram')?.addEventListener('click', showTelegram);
-dlgTelegram?.querySelector('[data-action="telegram-cancel"]')?.addEventListener('click', () => dlgTelegram.close());
+dlgTelegram?.querySelectorAll('[data-action="telegram-cancel"]').forEach((b) => b.addEventListener('click', () => dlgTelegram.close()));
 $('#btnToggleTelegramToken')?.addEventListener('click', () => {
   const input = $('#tg_token');
   input.type = input.type === 'password' ? 'text' : 'password';
@@ -4412,6 +4477,91 @@ $('#btnTelegramTest')?.addEventListener('click', async () => {
   } catch (err) {
     const errEl = $('#telegramError');
     errEl.textContent = String(err.message || err);
+    errEl.classList.remove('hidden');
+  }
+});
+
+// ── Alerts dialog, Webhook tab (ntfy on phones, Discord, Slack / Mattermost / Google Chat, Gotify, JSON) ──
+const WEBHOOK_HELP = {
+  ntfy: ['https://ntfy.sh/your-secret-topic', 'Install the ntfy app (Android / iOS, free, no account), subscribe to a topic with a name hard to guess (anyone knowing it can read it), and paste its address here: https://ntfy.sh/<topic>, or your own ntfy server. Errors ring the phone (top priority).'],
+  discord: ['https://discord.com/api/webhooks/…', 'Discord: channel settings → Integrations → Webhooks → New webhook → Copy webhook URL.'],
+  slack: ['https://hooks.slack.com/services/…', 'Slack: incoming webhook of an app (api.slack.com/apps). Mattermost: Integrations → Incoming webhooks. Google Chat: space → Apps & integrations → Webhooks.'],
+  gotify: ['https://gotify.example.com/message?token=…', 'Your Gotify server, with the token of an application: https://<server>/message?token=<token>.'],
+  json: ['https://…', 'Sends a JSON object { host, level, scope, message, timestamp, text } by POST — Home Assistant (/api/webhook/<id>), n8n, Node-RED, Uptime Kuma (push)…'],
+};
+function alShowTab(tab) {
+  $('#alTelegram').classList.toggle('hidden', tab !== 'telegram');
+  $('#alWebhook').classList.toggle('hidden', tab !== 'webhook');
+  document.querySelectorAll('#alTabs [data-al]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.al === tab);
+    b.setAttribute('aria-selected', b.dataset.al === tab ? 'true' : 'false');
+  });
+}
+document.querySelectorAll('#alTabs [data-al]').forEach((b) => b.addEventListener('click', () => alShowTab(b.dataset.al)));
+let whSavedHint = '';   // the saved address is never sent back by the server: shown masked in the empty field
+function webhookHelp() {
+  const [ph, help] = WEBHOOK_HELP[$('#wh_format').value] || WEBHOOK_HELP.json;
+  $('#wh_url').placeholder = whSavedHint ? `Saved: ${whSavedHint} — type a new address to replace it` : ph;
+  $('#webhookHelp').textContent = help;
+}
+$('#wh_format')?.addEventListener('change', webhookHelp);
+function renderWebhookStatus(config) {
+  const st = $('#webhookStatus');
+  if (!config.configured) st.innerHTML = '<div class="info-row"><span class="pill off">NOT CONFIGURED</span></div>';
+  else if (config.enabled) st.innerHTML = '<div class="info-row"><span class="pill ok">ACTIVE</span> Alerts are being sent.</div>';
+  else st.innerHTML = '<div class="info-row"><span class="pill warn">DISABLED</span> Configuration is preserved.</div>';
+  $('#alDotWebhook').className = `al-dot ${config.enabled && config.configured ? 'on' : 'off'}`;
+}
+function fillWebhook(config) {
+  $('#webhookError').classList.add('hidden');
+  $('#wh_enabled').checked = Boolean(config.enabled);
+  $('#wh_format').value = config.format || 'ntfy';
+  $('#wh_min_level').value = config.minLevel || 'ERROR';
+  $('#wh_recovery_outputs').checked = Boolean(config.recoveryOutputs);
+  $('#wh_recovery_services').checked = Boolean(config.recoveryServices);
+  $('#wh_url').value = '';
+  whSavedHint = config.configured ? config.urlHint : '';
+  $('#webhookUrlHint').textContent = config.configured ? `Address saved (${config.urlHint}). Leave blank to keep it.` : 'No address saved.';
+  webhookHelp();
+  renderWebhookStatus(config);
+}
+async function saveWebhookConfig({ close = true, quiet = false } = {}) {
+  const errEl = $('#webhookError');
+  errEl.classList.add('hidden');
+  try {
+    const result = await api('/api/webhook', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: $('#wh_enabled').checked,
+        url: $('#wh_url').value.trim(),
+        format: $('#wh_format').value,
+        minLevel: $('#wh_min_level').value,
+        recoveryOutputs: $('#wh_recovery_outputs').checked,
+        recoveryServices: $('#wh_recovery_services').checked
+      })
+    });
+    // the address typed stays in the field (it used to be cleared at each Save / Send test)
+    whSavedHint = result.configured ? result.urlHint : '';
+    $('#webhookUrlHint').textContent = result.configured ? `Address saved (${result.urlHint}). Leave blank to keep it.` : 'No address saved.';
+    renderWebhookStatus(result);
+    if (!quiet) showToast('Webhook configuration saved', 'success');
+    if (close) dlgTelegram.close();
+    return true;
+  } catch (err) {
+    errEl.textContent = String(err.message || err);
+    errEl.classList.remove('hidden');
+    return false;
+  }
+}
+$('#btnWebhookSave')?.addEventListener('click', () => saveWebhookConfig());
+$('#btnWebhookTest')?.addEventListener('click', async () => {
+  if (!await saveWebhookConfig({ close: false, quiet: true })) return;
+  try {
+    await api('/api/webhook/test', { method: 'POST', body: '{}' });
+    showToast('Test message sent', 'success');
+  } catch (err) {
+    const errEl = $('#webhookError');
+    errEl.textContent = `Test failed: ${String(err.message || err)}`;
     errEl.classList.remove('hidden');
   }
 });
@@ -4990,10 +5140,19 @@ $('#btnTestCover')?.addEventListener('click', async () => {
         slsKey: $('#f_json_sls').value.trim() || 'slide'
       })
     });
-    if (!jsonRes?.ok || !jsonRes.coverUrl) {
-      say('err', jsonRes?.ok ? '⚠ No cover URL in the JSON with this key' : `⚠ ${jsonRes?.error || 'JSON error'}`);
-      return;
+    if (!jsonRes?.ok) { say('err', `⚠ ${jsonRes?.error || 'JSON error'}`); return; }
+    // no cover in the JSON + 'Cover from the web': the search done on air (iTunes, then Deezer)
+    let webSource = '';
+    if (!jsonRes.coverUrl && $('#f_cover_lookup')?.value === 'web') {
+      if (!jsonRes.artist || !jsonRes.title) { say('err', '⚠ No cover in the JSON, and no artist + title to search the web'); return; }
+      say('', `No cover in the JSON — searching "${jsonRes.artist} - ${jsonRes.title}" on iTunes / Deezer…`);
+      const w = await api('/api/metadata/test/webcover', { method: 'POST', body: JSON.stringify({ artist: jsonRes.artist, title: jsonRes.title }) });
+      if (!w.ok) { say('err', `⚠ Web search failed: ${w.error || 'error'}`); return; }
+      if (!w.url) { say('err', `⚠ No cover in the JSON, none found on iTunes / Deezer for "${jsonRes.artist} - ${jsonRes.title}": logo on air`); return; }
+      jsonRes.coverUrl = w.url;
+      webSource = w.source === 'deezer' ? 'Deezer' : 'iTunes';
     }
+    if (!jsonRes.coverUrl) { say('err', '⚠ No cover URL in the JSON with this key'); return; }
     // Step 2: test cover download via backend proxy
     say('', 'Downloading cover...');
     const slsRes = await api('/api/metadata/test/sls', {
@@ -5002,7 +5161,7 @@ $('#btnTestCover')?.addEventListener('click', async () => {
     });
     if (slsRes?.ok && slsRes.dataUrl) {
       const kb = slsRes.bytes ? `${Math.round(slsRes.bytes / 1024)} KB` : '';
-      say('ok', `✓ Cover OK ${kb} (${slsRes.contentType || 'image'})`);
+      say('ok', `✓ Cover OK ${kb} (${slsRes.contentType || 'image'})${webSource ? ` — from ${webSource} (none in the JSON)` : ''}`);
       if (previewImg) previewImg.src = slsRes.dataUrl;
       if (previewBox) previewBox.style.display = 'flex';
       if (previewInfo) previewInfo.textContent = `${jsonRes.coverUrl.slice(0, 60)}...`;
@@ -5012,6 +5171,38 @@ $('#btnTestCover')?.addEventListener('click', async () => {
   } catch (err) {
     say('err', '⚠ Error');
     alert(err.message || String(err));
+  }
+});
+
+// 'Test cover' (Stream (ICY) + 'Cover from the web'): title the main stream sends now → search on
+// iTunes / Deezer (same rules as on air) → preview. Read-only, nothing saved.
+$('#btnTestWebCover')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const statusEl = $('#webCoverTestStatus');
+  const box = $('#webCoverPreviewBox');
+  const say = (cls, txt) => { statusEl.className = `json-status ${cls}`; statusEl.textContent = txt; };
+  box.style.display = 'none';
+  const url = ($('#f_uri')?.value || '').trim();
+  if (!url) { say('err', '⚠ Main stream URL required (Audio tab)'); return; }
+  btn.disabled = true;
+  try {
+    say('', 'Reading the stream title…');
+    const st = await api('/api/streams/test', { method: 'POST', body: JSON.stringify({ url }) });
+    if (!st.title) { say('err', `⚠ ${st.ok === false ? st.message : 'The stream sends no title now'}: the logo stays on air`); return; }
+    say('', `♪ ${st.title} — searching on iTunes / Deezer…`);
+    const w = await api('/api/metadata/test/webcover', { method: 'POST', body: JSON.stringify({ text: st.title }) });
+    if (!w.ok) { say('err', `⚠ ♪ ${st.title} — ${w.error || 'search failed'}`); return; }
+    if (!w.url) { say('err', `⚠ ♪ ${st.title} — no matching cover on iTunes / Deezer: the logo stays on air`); return; }
+    const img = await api('/api/metadata/test/sls', { method: 'POST', body: JSON.stringify({ url: w.url }) });
+    if (!img?.ok || !img.dataUrl) { say('err', `⚠ Cover found but not downloaded: ${img?.error || 'error'}`); return; }
+    say('ok', `✓ ♪ ${st.title} — cover from ${w.source === 'deezer' ? 'Deezer' : 'iTunes'}`);
+    $('#webCoverPreviewImg').src = img.dataUrl;
+    $('#webCoverPreviewInfo').textContent = `${w.artist} - ${w.title}`;
+    box.style.display = 'flex';
+  } catch (err) {
+    say('err', `⚠ ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
   }
 });
 
