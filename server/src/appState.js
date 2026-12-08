@@ -2049,6 +2049,12 @@ export class AppState {
   }
 
   async startMux() {
+    // A Stop still stopping processes (muxRunning is already false): wait for it, else the start found
+    // e.g. svc:X:padenc still running ('Process already running') and rolled back.
+    if (this._stopInFlight) {
+      this.logger.line('mux', 'start: waiting for the stop in progress');
+      await this._stopInFlight;
+    }
     if (this.muxRunning) {
       throw new Error('The multiplex is already running (ON AIR).');
     }
@@ -2157,7 +2163,15 @@ export class AppState {
     this._startMetadataLoop();
   }
 
-  async stopMux() {
+  // Tracked so that startMux() waits for the end of a stop in progress (_stopInFlight).
+  stopMux() {
+    const run = this._stopMuxNow();
+    const tracked = run.catch(() => {}).finally(() => { if (this._stopInFlight === tracked) this._stopInFlight = null; });
+    this._stopInFlight = tracked;
+    return run;
+  }
+
+  async _stopMuxNow() {
     this.logger.line('mux', '--- STOP SEQUENCE ---');
     this._muxGen = (this._muxGen || 0) + 1;   // cancels a start still in progress
     this._stopWatchdog();

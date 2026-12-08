@@ -59,6 +59,22 @@ describe('multiplex start / stop', () => {
     assert.equal(pm.procs.size, 0);
   });
 
+  it('Start pressed while a Stop is still stopping processes: the start waits for it, then goes ON AIR', async () => {
+    const pm = fakePm({ stopDelayMs: 300 });
+    const st = makeState(pm, { encoders: 1 });
+    await st.startMux();
+    const stop = st.stopMux();
+    await sleep(50);
+    assert.equal(st.muxRunning, false);   // already off while the processes are still being stopped
+    await st.startMux();                  // used to fail: 'Process already running', rolled back
+    await stop;
+    assert.equal(st.muxRunning, true);
+    assert.equal(st.muxStatus, 'on');
+    assert.ok(pm.isRunning('mux:odr-dabmux'));
+    await st.stopMux();
+    assert.equal(pm.procs.size, 0);
+  });
+
   it('odr-dabmux exiting with code 0 while ON AIR is a failure too', async () => {
     const pm = fakePm();
     const st = makeState(pm);
