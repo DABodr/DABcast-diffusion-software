@@ -323,7 +323,7 @@ function padRowWarning(svc) {
   if (svc.pad?.sls?.enabled === false) return '';
   // logos only (no cover can come: not JSON, not Stream + web cover): each logo is sent whole, no deadline
   const mode = svc.metadata?.mode;
-  if (!(mode === 'JSON' || (mode === 'STREAM' && svc.metadata?.coverLookup === 'web'))) return '';
+  if (!(mode === 'JSON' || mode === 'PUSH' || (mode === 'STREAM' && svc.metadata?.coverLookup === 'web'))) return '';
   const e = padSlideEstimate(pad, bitrate, svc.audio?.codec || '', Number(svc.audio?.sampleRateHz) || 48000, Number(svc.metadata?.logoEverySec ?? 40));
   return e.tooSlow ? `⚠ PAD too small for the slideshow (estimate): a 12 kB cover needs ≈ ${e.t(12)} s, longer than the ${e.limit} s it stays on air — receivers rarely get a whole picture` : '';
 }
@@ -2589,16 +2589,19 @@ $('#f_default_dls')?.addEventListener('input', updateDlsCount);
 const META_MODE_HELP = {
   STREAM: 'Titles come from the audio stream (ICY StreamTitle), read every 5 s. The default text is sent when the stream gives no title.',
   JSON: 'Titles and covers come from a now-playing API, read every “Refresh” seconds. A track cover is sent alone while it plays.',
+  PUSH: 'Your playout software sends each new item (artist, title, cover, type, duration) to DABcast: on air within a second. DL+ is added, the cover is converted to 320x240, the logo comes back after the duration or during ads.',
   NONE: 'No title source: the text below is sent as is.',
   OFF: 'No text (DLS) is sent to the encoder.',
 };
 function updateMetaModeVisibility() {
   const mode = ($('#f_meta_mode')?.value || 'STREAM').toUpperCase();
   document.querySelectorAll('.json-only').forEach((el) => el.classList.toggle('hidden', mode !== 'JSON'));
-  document.querySelectorAll('.cover-lookup-opt').forEach((el) => el.classList.toggle('hidden', mode !== 'STREAM' && mode !== 'JSON'));
-  if ($('#coverLookupHint')) $('#coverLookupHint').textContent = mode === 'JSON' ? 'when the JSON gives no cover' : 'from the "Artist - Title" of the stream';
-  // covers: JSON, or Stream (ICY) with 'Cover from the web'
-  const covers = mode === 'JSON' || (mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');
+  document.querySelectorAll('.push-only').forEach((el) => el.classList.toggle('hidden', mode !== 'PUSH'));
+  if (mode === 'PUSH') updatePushPanel();
+  document.querySelectorAll('.cover-lookup-opt').forEach((el) => el.classList.toggle('hidden', mode !== 'STREAM' && mode !== 'JSON' && mode !== 'PUSH'));
+  if ($('#coverLookupHint')) $('#coverLookupHint').textContent = mode === 'JSON' ? 'when the JSON gives no cover' : mode === 'PUSH' ? 'when the playout sends no cover' : 'from the "Artist - Title" of the stream';
+  // covers: JSON / Push, or Stream (ICY) with 'Cover from the web'
+  const covers = mode === 'JSON' || mode === 'PUSH' || (mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');
   document.querySelectorAll('.stream-cover-test').forEach((el) => el.classList.toggle('hidden', !(mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web')));
   document.querySelectorAll('.cover-opt').forEach((el) => el.classList.toggle('hidden', !covers));
   document.querySelectorAll('#metaModeSeg button').forEach((b) => {
@@ -2618,6 +2621,36 @@ function updateMetaModeVisibility() {
   $('#dlsAllowedLabel')?.parentElement?.classList.toggle('hidden', manual);
   updateMetaSummaries();   // folded 'Titles source' shows the button just made active
 }
+// 'Push (API)': request examples for this service + API key (shown once when created)
+let _pushKeyShown = '';
+function updatePushPanel() {
+  const ref = editingId || String($('#f_pi')?.value || '').trim().toUpperCase().replace(/^0X/, '') || 'SERVICE';
+  const base = `${location.origin}/api/push/${ref}`;
+  const key = _pushKeyShown || 'YOUR_KEY';
+  if ($('#pushExamples')) $('#pushExamples').textContent = [
+    `GET  ${base}?key=${key}&artist=Artist&title=Title&type=Music&duration=246`,
+    `POST ${base}   X-API-Key: ${key}`,
+    `     {"artist":"Artist","title":"Title","cover":"http://playout-pc/cover.jpg","type":"Music","duration":246}`,
+    `POST ${base}/cover   X-API-Key: ${key}   body = the JPEG / PNG / WebP picture (after the item)`,
+    `Optional: "dls" = text sent as it is (artist / title then only place the DL+ tags).`,
+  ].join('\n');
+  if (_pushKeyShown) return;
+  api('/api/metadata/push-key').then((r) => {
+    if ($('#pushKeyStatus')) $('#pushKeyStatus').textContent = r.configured ? `API key set (${r.hint}) — create a new one if it was lost` : 'No API key yet: create one';
+    if ($('#btnPushKey')) $('#btnPushKey').textContent = r.configured ? 'New API key' : 'Create API key';
+  }).catch(() => {});
+}
+$('#btnPushKey')?.addEventListener('click', async () => {
+  const st = await api('/api/metadata/push-key').catch(() => ({}));
+  if (st.configured && !confirm('A new key replaces the current one: playouts using it will be refused until they get the new key. Continue?')) return;
+  try {
+    const r = await api('/api/metadata/push-key', { method: 'POST' });
+    _pushKeyShown = r.key;
+    $('#pushKeyStatus').textContent = `New key (shown once, copy it now): ${r.key}`;
+    $('#btnPushKey').textContent = 'New API key';
+    updatePushPanel();
+  } catch (err) { $('#pushKeyStatus').textContent = err.message || String(err); }
+});
 $('#metaModeSeg')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-mode]');
   const sel = $('#f_meta_mode');
@@ -2643,7 +2676,7 @@ function updateMetaSummaries() {
   const size = ($('#slsSize')?.textContent || '').split(' / ')[0];
   const every = $('#f_json_logoevery')?.value;
   const metaMode = ($('#f_meta_mode')?.value || '').toUpperCase();
-  const json = metaMode === 'JSON' || (metaMode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');   // covers on air
+  const json = metaMode === 'JSON' || metaMode === 'PUSH' || (metaMode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');   // covers on air
   const eep = (editingId && STATE?.preset?.services?.find((x) => x.id === editingId)?.dab?.eepMode) || 'A';
   if ($('#metaSumCoding')) $('#metaSumCoding').textContent = [`${$('#f_bitrate')?.value || '—'} kbps`,
     ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,

@@ -15,6 +15,7 @@ import { DEFAULT_SETTINGS, WEAK_PASSWORDS, MIN_PASSWORD_LENGTH, DAB_FREQ_TABLE, 
 import { validateService } from './odr/validate.js';
 import { getDabmodValue, setDabmodValue } from './odr/dabmodRc.js';
 import { ensureDir, readJson, writeJson } from './fsutil.js';
+import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind } from './metadataPush.js';
 import { FileLogger } from './logger.js';
 import { TelegramLogNotifier } from './telegramNotifier.js';
 import { WebhookLogNotifier, WEBHOOK_FORMATS, combineNotifiers } from './webhookNotifier.js';
@@ -188,6 +189,49 @@ function logout(req, res) {
 }
 app.get('/api/logout', logout);
 app.post('/api/logout', logout);
+
+// Metadata pushed by the playout software (service metadata mode 'PUSH'). No browser session: the API key
+// of data/.metadata-push.json (header X-API-Key, Authorization: Bearer, or key=), wrong keys rate-limited.
+const pushKeyPath = path.resolve(dataDir, '.metadata-push.json');
+const pushLimiter = new LoginAttemptLimiter({ maxAttempts: 20, windowMs: 15 * 60 * 1000 });
+function pushAuth(req, res, next) {
+  req.originalUrl = req.originalUrl.replace(/([?&]key=)[^&]*/i, '$1***');   // never in the request log
+  const clientKey = req.ip || req.socket.remoteAddress || 'unknown';
+  const limit = pushLimiter.check(clientKey);
+  if (!limit.allowed) {
+    res.setHeader('Retry-After', String(limit.retryAfterSec));
+    return res.status(429).json({ error: `Too many wrong keys. Try again in ${limit.retryAfterSec} seconds.` });
+  }
+  const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''))?.[1];
+  const given = String(req.headers['x-api-key'] || bearer || req.query?.key || req.body?.key || '');
+  if (!pushKeyMatches(given, readPushKey(pushKeyPath))) {
+    pushLimiter.recordFailure(clientKey);
+    logger?.line('push', `rejected metadata push from ${clientKey} (${given ? 'wrong key' : 'no key'})`, 'WARN');
+    return res.status(401).json({ error: 'Invalid or missing API key' });
+  }
+  pushLimiter.recordSuccess(clientKey);
+  const svc = findPushService(state.preset.services, req.params.id);
+  if (!svc) return res.status(404).json({ error: `No service ${req.params.id}` });
+  req.pushService = svc;
+  return next();
+}
+const pushError = (res, err) => res.status(err.status || 400).json({ error: err.message || String(err) });
+// GET (query string) or POST (JSON or form): artist, title, dls, cover (http(s) URL), type, duration (s)
+app.all('/api/push/:id', express.urlencoded({ extended: false, limit: '64kb' }), pushAuth, (req, res) => {
+  if (req.method !== 'GET' && req.method !== 'POST') return res.status(405).json({ error: 'Use GET or POST' });
+  try {
+    const item = state.pushMetadata(req.pushService.id, normalizePushFields({ ...req.query, ...(req.body || {}) }));
+    res.json({ ok: true, service: req.pushService.id, item: { ...item, cover: item.cover ? 'url' : '' } });
+  } catch (err) { pushError(res, err); }
+});
+// Cover file of the item pushed last: the picture as the request body (JPEG / PNG / WebP, max 3 MB)
+app.post('/api/push/:id/cover', express.raw({ type: () => true, limit: '3mb' }), pushAuth, (req, res) => {
+  if (!imageKind(req.body)) return res.status(415).json({ error: 'Send a JPEG, PNG or WebP picture as the request body' });
+  try {
+    state.pushCover(req.pushService.id, req.body);
+    res.json({ ok: true, service: req.pushService.id });
+  } catch (err) { pushError(res, err); }
+});
 
 app.use((req, res, next) => {
   const session = getRequestSession(req);
@@ -652,6 +696,17 @@ app.post('/api/telegram/test', async (req, res) => {
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
   }
+});
+
+// Key of the metadata push API: shown once when created, then only its last characters
+app.get('/api/metadata/push-key', (req, res) => {
+  const key = readPushKey(pushKeyPath);
+  res.json({ configured: Boolean(key), hint: key ? `…${key.slice(-4)}` : '' });
+});
+app.post('/api/metadata/push-key', (req, res) => {
+  const key = createPushKey(pushKeyPath);
+  logger.line('push', 'metadata push API key created (the previous key no longer works)');
+  res.json({ configured: true, key, hint: `…${key.slice(-4)}` });
 });
 
 // Webhook alerts. The address is never returned (only a hint) nor exported: it may hold a secret.
