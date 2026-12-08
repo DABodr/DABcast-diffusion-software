@@ -22,6 +22,7 @@ import { OdrProcessManager } from './odr/processManager.js';
 import { AppState } from './appState.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder } from './slideImage.js';
+import { lookupCover, splitArtistTitle } from './coverLookup.js';
 import { detectJsonKeys } from './utils/jsonKeys.js';
 import { SPI_SIZES, normalizeSpiSettings, spiLogosDir, spiSid, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, buildSpiCarousel, spiGeneratorStatus, SPI_ENSEMBLE, importSpiLogos, exportSpiBundle, importSpiBundle, loadSpiWebUrls, saveSpiWebUrl, renameSpiService } from './spi.js';
 import { EPG_SOURCES, loadEpgConfig, saveEpgEntry, readEpgCache, refreshEpgCache, epgProgrammes, xmltvChannels } from './spiEpg.js';
@@ -1813,6 +1814,20 @@ app.post('/api/metadata/test/json', async (req, res) => {
     const title = resolveFirst(data, titleKey || 'title');
     const coverUrl = resolveFirst(data, slsKey || 'slide');
     res.json({ ok: true, artist, title, coverUrl });
+  } catch (e) {
+    res.status(500).json({ ok: false, error: String(e.message || e) });
+  }
+});
+
+// 'Test cover' (Metadata tab, 'Cover from the web'): read-only, the cover the iTunes / Deezer search
+// would put on air for { artist, title } (JSON) or { text: "Artist - Title" } (ICY title). Nothing written.
+app.post('/api/metadata/test/webcover', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const parts = b.artist && b.title ? { artist: String(b.artist), title: String(b.title) } : splitArtistTitle(String(b.text || ''));
+    if (!parts) return res.json({ ok: false, error: 'no "Artist - Title" in this text: the logo stays on air' });
+    const r = await lookupCover(parts.artist, parts.title);
+    res.json({ ok: !r.error, artist: parts.artist, title: parts.title, url: r.url || '', source: r.source || '', error: r.error });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e.message || e) });
   }
