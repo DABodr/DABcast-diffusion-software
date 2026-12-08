@@ -16,6 +16,36 @@ export function buildPadEncCommand(svc, motDirAbs, dlsPath) {
   };
 }
 
+// AES67 source (input.mode 'AES67'): input.uri = aes67://<multicast IPv4>:<port>?format=L24|L16&rate=<Hz>&channels=1|2[&iface=<nic>]
+// (port 5004, L24, 48000 Hz, 2 channels when absent). Strict parse: the values go into a GStreamer pipeline.
+export const AES67_RATES = [44100, 48000, 96000];
+export function parseAes67Uri(uri) {
+  const m = /^aes67:\/\/((?:22[4-9]|23\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3})(?::(\d{1,5}))?\/?(?:\?(.*))?$/i.exec(String(uri || '').trim());
+  if (!m) return null;
+  const port = m[2] ? Number(m[2]) : 5004;
+  if (port < 1 || port > 65535) return null;
+  const q = new URLSearchParams(m[3] || '');
+  const format = String(q.get('format') || 'L24').toUpperCase();
+  const rate = Number(q.get('rate') || 48000);
+  const channels = Number(q.get('channels') || 2);
+  const iface = q.get('iface') || '';
+  if (!['L24', 'L16'].includes(format) || !AES67_RATES.includes(rate) || ![1, 2].includes(channels)) return null;
+  if (iface && !/^[A-Za-z0-9_.-]{1,15}$/.test(iface)) return null;
+  return { address: m[1], port, format, rate, channels, iface };
+}
+// odr-audioenc --gst-pipeline: RTP multicast → jitter buffer → depayloader; odr-audioenc adds the caps
+// filter of its own format and rate (audioconvert / audioresample adapt the stream to it).
+export function aes67Pipeline(a) {
+  return `udpsrc address=${a.address} port=${a.port}${a.iface ? ` multicast-iface=${a.iface}` : ''}`
+    + ` ! application/x-rtp,media=audio,clock-rate=${a.rate},encoding-name=${a.format},channels=${a.channels}`
+    + ` ! rtpjitterbuffer ! rtp${a.format}depay ! audioconvert ! audioresample`;
+}
+const aes67Arg = (uri) => {
+  const a = parseAes67Uri(uri);
+  if (!a) throw new Error(`Invalid AES67 source: ${uri}`);
+  return `--gst-pipeline=${aes67Pipeline(a)}`;
+};
+
 // odr-audioenc command builder
 // Player used for a URI of the service: the backup stream can have its own (input.backupMode:
 // GSTREAMER / VLC; '' or missing = same as main). A sound card main source (ALSA) always needs a
@@ -26,7 +56,7 @@ export function inputModeFor(svc, uri) {
   if (!onBackup) return main;
   const b = String(svc.input?.backupMode || '').toUpperCase();
   if (b === 'GSTREAMER' || b === 'VLC') return b;
-  return main === 'ALSA' ? 'GSTREAMER' : main;
+  return main === 'ALSA' || main === 'AES67' ? 'GSTREAMER' : main;
 }
 // Sound card: seconds of silence before odr-audioenc stops (then the watchdog restarts it, or switches
 // to the backup stream) = the service's "Silence threshold", 30 s when not set, at least 5 s.
@@ -52,12 +82,15 @@ export function buildAudioEncCommand({ svc, activeUri, mtaPath }) {
   // 3. Input source
   // ALSA (local sound card, input.uri = device such as plughw:1,0): odr-audioenc reads it itself (-d);
   // -D always: a sound card clock never runs exactly at the DAB clock (else "input empty" underruns)
+  // AES67 (RTP multicast): GStreamer pipeline (no -D: GStreamer input), silence timeout as a sound card
   const isAlsa = mode === 'ALSA';
+  const isAes67 = mode === 'AES67';
   if (isAlsa) args.push('-d', activeUri, '-D');
+  else if (isAes67) args.push(aes67Arg(activeUri));
   else args.push(sourceFlag, activeUri);
 
   // 4. VLC-specific options (resampler + buffer + drift comp) - only for VLC mode
-  if (!isAlsa && sourceFlag === '-v') {
+  if (!isAlsa && !isAes67 && sourceFlag === '-v') {
     args.push(
       '-L', '--audio-resampler=speex-resampler',
       '-L', '--speex-resampler-quality=10',
@@ -77,7 +110,7 @@ export function buildAudioEncCommand({ svc, activeUri, mtaPath }) {
     '-b', String(svc.dab.bitrateKbps),
     '-r', String(svc.audio.sampleRateHz ?? 48000),
     '-g', String(svc.audio.gainDb ?? 0),
-    '-s', isAlsa ? String(alsaSilenceSec(svc)) : '180'  // silence timeout 180s (sound card: see alsaSilenceSec)
+    '-s', isAlsa || isAes67 ? String(alsaSilenceSec(svc)) : '180'  // silence timeout 180s (sound card / AES67: see alsaSilenceSec)
   );
 
   // 6. Output (ZMQ)
@@ -96,10 +129,11 @@ export function buildProbeCommand(uri, mode) {
   const isGst = String(mode || '').toUpperCase().includes('GST');
   const sourceFlag = isGst ? '-G' : '-v';
   const isAlsa = String(mode || '').toUpperCase() === 'ALSA';   // sound card main source: is the sound back?
+  const isAes67 = String(mode || '').toUpperCase() === 'AES67';
   return {
     bin: 'odr-audioenc',
     args: [
-      ...(isAlsa ? ['-d', uri] : [sourceFlag, uri]),
+      ...(isAlsa ? ['-d', uri] : isAes67 ? [aes67Arg(uri)] : [sourceFlag, uri]),
       '-c', '1',      // mono — less CPU
       '-b', '32',     // 32 kbps minimum
       '-r', '48000',

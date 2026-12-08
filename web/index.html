@@ -594,6 +594,7 @@
               <option value="GSTREAMER">GStreamer</option>
               <option value="VLC">VLC</option>
               <option value="ALSA">Sound card (ALSA)</option>
+              <option value="AES67">AES67 (RTP multicast)</option>
               <option value="ZMQ">ZMQ direct (external encoder)</option>
               <option value="EDI">EDI direct (external encoder)</option>
             </select>
@@ -650,6 +651,22 @@
             </span>
             <span class="field-note" id="f_uri_test"></span>
           </label>
+
+          <!-- AES67 only: stream format, as given by the sender's SDP (saved in the source as aes67://address:port?…) -->
+          <div id="f_aes67_row" class="row span2" style="display:none;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+            <label><span>Format</span>
+              <select id="f_aes67_format"><option value="L24">L24 (24 bit)</option><option value="L16">L16 (16 bit)</option></select>
+            </label>
+            <label><span>Stream sample rate</span>
+              <select id="f_aes67_rate"><option value="48000">48000 Hz</option><option value="44100">44100 Hz</option><option value="96000">96000 Hz</option></select>
+            </label>
+            <label><span>Stream channels</span>
+              <select id="f_aes67_ch"><option value="2">2</option><option value="1">1</option></select>
+            </label>
+            <label title="Network interface that receives the multicast stream (e.g. eth0). Empty = the system's default route."><span>Interface (optional)</span>
+              <input id="f_aes67_iface" placeholder="eth0" style="width:8em;" />
+            </label>
+          </div>
 
           <label id="f_backup_row" class="span2">
             <span>Backup stream</span>
