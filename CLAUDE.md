@@ -14,7 +14,7 @@ processes to produce and multiplex DAB+ radio signals.
 **Stack:**
 - Backend: Node.js 24 (ESM `type: "module"`), Express 4, no TypeScript — the .deb embeds Node 24 LTS (pkg)
 - Frontend: Vanilla JS single-page app (`web/app.js`), no framework, no build step
-- Tests: Node.js built-in test runner (`node --test server/tests/*.test.js` — Node 24 no longer accepts a bare directory)  — **511 tests**; CI runs them on every PR (`.github/workflows/tests.yml`)
+- Tests: Node.js built-in test runner (`node --test server/tests/*.test.js` — Node 24 no longer accepts a bare directory)  — **516 tests**; CI runs them on every PR (`.github/workflows/tests.yml`)
 - Build: `esbuild` (bundle) → `@yao-pkg/pkg` (binary) → `dpkg-deb` (.deb package)
 - Targets: `./build.sh` → amd64 | `./build.sh arm64` → Raspberry Pi OS 64-bit
 - Service port: **9090** (default)
@@ -563,6 +563,7 @@ These are non-obvious behaviors that have caused bugs in the past:
 | **Process group kill** | Use `process.kill(-pid, signal)` (negative). `child.kill()` only kills the direct process. |
 | **encWasAlive** | Set to `true` in `_startService()` for encoder modes. For ZMQ/EDI direct modes, set to `false` (no encoder). |
 | **Sound card source (ALSA)** | `input.mode === 'ALSA'`, `input.uri` = ALSA capture device (`plughw:CARD=<id>,DEV=<n>` from *Detect* = `GET /api/audio/devices`, read-only `/proc/asound`; stable across USB order). commandBuilder passes `-d <device> -D` (drift compensation always: a card clock never matches the DAB clock), no `-v`/`-G`/`-L`/`-C`. Silence: `-s` = the service's *Silence threshold* (`watchdog.silenceThresholdSec`, 30 s suggested by the UI, min 5) instead of the fixed 180 s of the streams. Backup = a web stream (http/https), played with `input.backupMode` (GSTREAMER default, or VLC; `inputModeFor()` in commandBuilder picks the player per URI, '' = same as main for stream services) — silence or a missing card → encoder exits → usual crash failover; the audio probe reads the card (`buildProbeCommand` `-d`) to return to it after *Back to main after*. One device per service, refused by the server too (`_checkSoundCard()` in setService / addService / upsertService). `backupMode` is kept by the three input normalizations of appState (load, add, setService; applied at the next switch). postinst adds the service user to the group `audio` (`/dev/snd`), never fatal. *Check* = `POST /api/audio/check` (read-only `/proc/asound`: card exists, can record, all substreams busy); the form warns before saving a card the server does not have. |
+| **EDI/TCP direct input** | `input.ediTransport` `'udp'` (default; absent = old presets, `.mux` byte-identical) or `'tcp'`: `inputuri "tcp://0.0.0.0:<port>"` — odr-dabmux **listens**, the external encoder connects (`odr-audioenc -e tcp://<mux>:<port>`) and may reconnect. Locked ON AIR (in the .mux, like the buffers; `f_edi_transport` in `MUX_RESTART_FIELDS`). Form row shown for EDI only. |
 | **ZMQ/EDI direct mode** | `svc.input.mode === 'ZMQ'` or `'EDI'`: no audioenc/padenc spawned, watchdog skips these services, `rt.activeUri = null`. |
 | **MOT dir on PI rename** | Changing `svc.id` (PI code) renames the MOT directory. Runtime references must follow. |
 | **Port conflicts** | 8080 = lighttpd — already in use on target systems. Default port is 9090. |
