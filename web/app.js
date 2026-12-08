@@ -4359,6 +4359,12 @@ async function showTelegram() {
       ? `Token saved (${config.tokenHint}). Leave blank to keep it.`
       : 'No token saved.';
     renderTelegramStatus(config);
+    // Webhook tab (ntfy, Discord…): opens on the channel in use (webhook when only it is on)
+    let wh = null;
+    try { wh = await api('/api/webhook'); fillWebhook(wh); } catch { /* older server: Telegram only */ }
+    $('#alDotTelegram').className = `al-dot ${config.enabled && config.configured ? 'on' : 'off'}`;
+    $('#alDotWebhook').className = `al-dot ${wh?.enabled && wh?.configured ? 'on' : 'off'}`;
+    alShowTab(wh?.enabled && !config.enabled ? 'webhook' : 'telegram');
     dlgTelegram.showModal();
   } catch (err) {
     showToast(err.message || String(err));
@@ -4398,7 +4404,7 @@ async function saveTelegramConfig({ close = true } = {}) {
 }
 
 $('#btnTelegram')?.addEventListener('click', showTelegram);
-dlgTelegram?.querySelector('[data-action="telegram-cancel"]')?.addEventListener('click', () => dlgTelegram.close());
+dlgTelegram?.querySelectorAll('[data-action="telegram-cancel"]').forEach((b) => b.addEventListener('click', () => dlgTelegram.close()));
 $('#btnToggleTelegramToken')?.addEventListener('click', () => {
   const input = $('#tg_token');
   input.type = input.type === 'password' ? 'text' : 'password';
@@ -4412,6 +4418,88 @@ $('#btnTelegramTest')?.addEventListener('click', async () => {
   } catch (err) {
     const errEl = $('#telegramError');
     errEl.textContent = String(err.message || err);
+    errEl.classList.remove('hidden');
+  }
+});
+
+// ── Alerts dialog, Webhook tab (ntfy on phones, Discord, Slack / Mattermost / Google Chat, Gotify, JSON) ──
+const WEBHOOK_HELP = {
+  ntfy: ['https://ntfy.sh/your-secret-topic', 'Install the ntfy app (Android / iOS, free, no account), subscribe to a topic with a name hard to guess (anyone knowing it can read it), and paste its address here: https://ntfy.sh/<topic>, or your own ntfy server. Errors ring the phone (top priority).'],
+  discord: ['https://discord.com/api/webhooks/…', 'Discord: channel settings → Integrations → Webhooks → New webhook → Copy webhook URL.'],
+  slack: ['https://hooks.slack.com/services/…', 'Slack: incoming webhook of an app (api.slack.com/apps). Mattermost: Integrations → Incoming webhooks. Google Chat: space → Apps & integrations → Webhooks.'],
+  gotify: ['https://gotify.example.com/message?token=…', 'Your Gotify server, with the token of an application: https://<server>/message?token=<token>.'],
+  json: ['https://…', 'Sends a JSON object { host, level, scope, message, timestamp, text } by POST — Home Assistant (/api/webhook/<id>), n8n, Node-RED, Uptime Kuma (push)…'],
+};
+function alShowTab(tab) {
+  $('#alTelegram').classList.toggle('hidden', tab !== 'telegram');
+  $('#alWebhook').classList.toggle('hidden', tab !== 'webhook');
+  document.querySelectorAll('#alTabs [data-al]').forEach((b) => {
+    b.classList.toggle('active', b.dataset.al === tab);
+    b.setAttribute('aria-selected', b.dataset.al === tab ? 'true' : 'false');
+  });
+}
+document.querySelectorAll('#alTabs [data-al]').forEach((b) => b.addEventListener('click', () => alShowTab(b.dataset.al)));
+function webhookHelp() {
+  const [ph, help] = WEBHOOK_HELP[$('#wh_format').value] || WEBHOOK_HELP.json;
+  $('#wh_url').placeholder = ph;
+  $('#webhookHelp').textContent = help;
+}
+$('#wh_format')?.addEventListener('change', webhookHelp);
+function renderWebhookStatus(config) {
+  const st = $('#webhookStatus');
+  if (!config.configured) st.innerHTML = '<div class="info-row"><span class="pill off">NOT CONFIGURED</span></div>';
+  else if (config.enabled) st.innerHTML = '<div class="info-row"><span class="pill ok">ACTIVE</span> Alerts are being sent.</div>';
+  else st.innerHTML = '<div class="info-row"><span class="pill warn">DISABLED</span> Configuration is preserved.</div>';
+  $('#alDotWebhook').className = `al-dot ${config.enabled && config.configured ? 'on' : 'off'}`;
+}
+function fillWebhook(config) {
+  $('#webhookError').classList.add('hidden');
+  $('#wh_enabled').checked = Boolean(config.enabled);
+  $('#wh_format').value = config.format || 'ntfy';
+  $('#wh_min_level').value = config.minLevel || 'ERROR';
+  $('#wh_recovery_outputs').checked = Boolean(config.recoveryOutputs);
+  $('#wh_recovery_services').checked = Boolean(config.recoveryServices);
+  $('#wh_url').value = '';
+  $('#webhookUrlHint').textContent = config.configured ? `Address saved (${config.urlHint}). Leave blank to keep it.` : 'No address saved.';
+  webhookHelp();
+  renderWebhookStatus(config);
+}
+async function saveWebhookConfig({ close = true } = {}) {
+  const errEl = $('#webhookError');
+  errEl.classList.add('hidden');
+  try {
+    const result = await api('/api/webhook', {
+      method: 'PUT',
+      body: JSON.stringify({
+        enabled: $('#wh_enabled').checked,
+        url: $('#wh_url').value.trim(),
+        format: $('#wh_format').value,
+        minLevel: $('#wh_min_level').value,
+        recoveryOutputs: $('#wh_recovery_outputs').checked,
+        recoveryServices: $('#wh_recovery_services').checked
+      })
+    });
+    $('#wh_url').value = '';
+    $('#webhookUrlHint').textContent = result.configured ? `Address saved (${result.urlHint}). Leave blank to keep it.` : 'No address saved.';
+    renderWebhookStatus(result);
+    showToast('Webhook configuration saved', 'success');
+    if (close) dlgTelegram.close();
+    return true;
+  } catch (err) {
+    errEl.textContent = String(err.message || err);
+    errEl.classList.remove('hidden');
+    return false;
+  }
+}
+$('#btnWebhookSave')?.addEventListener('click', () => saveWebhookConfig());
+$('#btnWebhookTest')?.addEventListener('click', async () => {
+  if (!await saveWebhookConfig({ close: false })) return;
+  try {
+    await api('/api/webhook/test', { method: 'POST', body: '{}' });
+    showToast('Test message sent', 'success');
+  } catch (err) {
+    const errEl = $('#webhookError');
+    errEl.textContent = `Test failed: ${String(err.message || err)}`;
     errEl.classList.remove('hidden');
   }
 });

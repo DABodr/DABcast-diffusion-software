@@ -17,6 +17,7 @@ import { getDabmodValue, setDabmodValue } from './odr/dabmodRc.js';
 import { ensureDir, readJson, writeJson } from './fsutil.js';
 import { FileLogger } from './logger.js';
 import { TelegramLogNotifier } from './telegramNotifier.js';
+import { WebhookLogNotifier, WEBHOOK_FORMATS, combineNotifiers } from './webhookNotifier.js';
 import { OutputMonitor } from './outputMonitor.js';
 import { OdrProcessManager } from './odr/processManager.js';
 import { AppState } from './appState.js';
@@ -240,8 +241,28 @@ function buildTelegramNotifier(config) {
 }
 
 let telegramNotifier = buildTelegramNotifier(telegramConfig);
+
+// Webhook alerts (ntfy, Discord, Slack…): same rules as Telegram, own file (the address may hold a secret)
+const webhookConfigPath = path.resolve(dataDir, '.webhook.json');
+let webhookConfig = readJson(webhookConfigPath, null) || { enabled: false, url: '', format: 'ntfy', minLevel: 'ERROR' };
+function buildWebhookNotifier(config) {
+  if (!config.enabled || !config.url) return null;
+  try {
+    return new WebhookLogNotifier({
+      url: config.url,
+      format: config.format,
+      minLevel: config.minLevel,
+      recovery: { outputs: config.recoveryOutputs === true, services: config.recoveryServices === true },
+      onError: (message) => console.error(message)
+    });
+  } catch { return null; }
+}
+let webhookNotifier = buildWebhookNotifier(webhookConfig);
+// every alert channel behind the logger (and the update reports)
+let alertNotifier = combineNotifiers(telegramNotifier, webhookNotifier);
+
 logger = new FileLogger(path.resolve(dataDir, 'logs', 'dabweb.log'), {
-  notifier: telegramNotifier
+  notifier: alertNotifier
 });
 const pm = new OdrProcessManager({ logger, odrBinDir: settings.odrBinDir, runtimeDir: path.resolve(dataDir, 'runtime') });
 
@@ -613,7 +634,8 @@ app.put('/api/telegram', (req, res) => {
     fs.chmodSync(telegramConfigPath, 0o600);
     telegramConfig = next;
     telegramNotifier = buildTelegramNotifier(telegramConfig);
-    logger.notifier = telegramNotifier;
+    alertNotifier = combineNotifiers(telegramNotifier, webhookNotifier);
+    logger.notifier = alertNotifier;
     logger.line('telegram', next.enabled ? 'Telegram notifications enabled' : 'Telegram notifications disabled');
     res.json({ ok: true, enabled: next.enabled, configured: Boolean(next.token && next.chatId) });
   } catch (e) {
@@ -625,6 +647,62 @@ app.post('/api/telegram/test', async (req, res) => {
   try {
     if (!telegramNotifier) throw new Error('Telegram notifications are not enabled or configured');
     await telegramNotifier.sendTest();
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(502).json({ error: String(e.message || e) });
+  }
+});
+
+// Webhook alerts. The address is never returned (only a hint) nor exported: it may hold a secret.
+const webhookHint = (url) => { try { const u = new URL(url); return `${u.host}/…${url.slice(-4)}`; } catch { return ''; } };
+app.get('/api/webhook', (req, res) => {
+  const url = String(webhookConfig.url || '');
+  res.json({
+    enabled: Boolean(webhookConfig.enabled),
+    configured: Boolean(url),
+    urlHint: url ? webhookHint(url) : '',
+    format: WEBHOOK_FORMATS.includes(webhookConfig.format) ? webhookConfig.format : 'ntfy',
+    minLevel: webhookConfig.minLevel || 'ERROR',
+    recoveryOutputs: webhookConfig.recoveryOutputs === true,
+    recoveryServices: webhookConfig.recoveryServices === true
+  });
+});
+
+app.put('/api/webhook', (req, res) => {
+  try {
+    const body = req.body || {};
+    const minLevel = String(body.minLevel || 'ERROR').toUpperCase();
+    if (!['DEBUG', 'INFO', 'WARN', 'ERROR'].includes(minLevel)) throw new Error('Invalid log level');
+    const format = String(body.format || 'ntfy');
+    if (!WEBHOOK_FORMATS.includes(format)) throw new Error('Invalid webhook format');
+    const url = String(body.url || '').trim() || String(webhookConfig.url || '');
+    if (url && !/^https?:\/\/[^\s]+$/i.test(url)) throw new Error('The address must start with http:// or https://');
+    const next = {
+      enabled: Boolean(body.enabled),
+      url: body.clearUrl === true ? '' : url,
+      format,
+      minLevel,
+      recoveryOutputs: body.recoveryOutputs === true,
+      recoveryServices: body.recoveryServices === true
+    };
+    if (next.enabled && !next.url) throw new Error('Webhook address required');
+    writeJson(webhookConfigPath, next);
+    fs.chmodSync(webhookConfigPath, 0o600);
+    webhookConfig = next;
+    webhookNotifier = buildWebhookNotifier(webhookConfig);
+    alertNotifier = combineNotifiers(telegramNotifier, webhookNotifier);
+    logger.notifier = alertNotifier;
+    logger.line('webhook', next.enabled ? `Webhook notifications enabled (${format})` : 'Webhook notifications disabled');
+    res.json({ ok: true, enabled: next.enabled, configured: Boolean(next.url), urlHint: next.url ? webhookHint(next.url) : '' });
+  } catch (e) {
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
+app.post('/api/webhook/test', async (req, res) => {
+  try {
+    if (!webhookNotifier) throw new Error('Webhook notifications are not enabled or configured');
+    await webhookNotifier.sendTest();
     res.json({ ok: true });
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
@@ -2698,7 +2776,7 @@ const clearAutoMarker = () => { try { fs.unlinkSync(autoMarkerPath()); } catch {
 const runningServices = () => (state.preset?.services || []).filter((s) => s.enabled !== false && state.serviceRuntime.get(s.id)?.status === 'RUNNING').length;
 function autoReport(ok, message) {
   logger.line('update', message, ok ? 'INFO' : 'ERROR');
-  try { telegramNotifier?.notifyAlways({ level: ok ? '✅ UPDATE' : 'ERROR', scope: 'update', message }); } catch { /* never blocks */ }
+  try { alertNotifier?.notifyAlways({ level: ok ? '✅ UPDATE' : 'ERROR', scope: 'update', message }); } catch { /* never blocks */ }
   settings.autoUpdateLast = { at: new Date().toISOString(), ok, message };
   try { writeJson(settingsPath, settings); } catch { /* ignore */ }
 }

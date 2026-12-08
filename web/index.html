@@ -31,7 +31,7 @@
       <button id="btnDablin" class="btn">Dablin</button>
       <button id="btnPlayer" class="btn" title="Listen to a service of the multiplex in this browser">Player</button>
       <button id="btnSlides" class="btn" title="Every slide on air with the station name and text: wall or carousel">Slides</button>
-      <button id="btnTelegram" class="btn" title="Telegram notifications">Telegram</button>
+      <button id="btnTelegram" class="btn" title="Alert notifications: Telegram, or a web address (ntfy on phones, Discord, Slack…)">Alerts</button>
       <button id="btnAbout" class="btn" title="System information">Sys. info</button>
       <button id="btnAuth" class="btn btn-about" title="Settings: account, password, web port, automatic updates" aria-label="Settings">&#9881;</button>
       <button id="btnSignOut" class="btn btn-about" title="Sign out" aria-label="Sign out">&#x23FB;</button>
@@ -1348,12 +1348,17 @@
     <form method="dialog" class="modal-body">
       <div class="modal-head">
         <div>
-          <div class="modal-title">Telegram notifications</div>
-          <div class="modal-sub">Automatically forward logs to a bot</div>
+          <div class="modal-title">Alerts</div>
+          <div class="modal-sub">Forward errors to Telegram, or to a web address (ntfy on phones, Discord, Slack…)</div>
         </div>
         <button class="icon" value="cancel" aria-label="Close">&#10005;</button>
       </div>
+      <div class="seg al-tabs" id="alTabs" role="tablist">
+        <button type="button" class="seg-btn" data-al="telegram" role="tab">Telegram <span class="al-dot" id="alDotTelegram"></span></button>
+        <button type="button" class="seg-btn" data-al="webhook" role="tab">Webhook <span class="al-dot" id="alDotWebhook"></span></button>
+      </div>
 
+      <div id="alTelegram">
       <div class="alert hidden" id="telegramError"></div>
       <div id="telegramStatus" class="info-status"></div>
 
@@ -1406,6 +1411,59 @@
         <div class="spacer"></div>
         <button type="button" class="btn" data-action="telegram-cancel">Cancel</button>
         <button type="button" class="btn btn-success" id="btnTelegramSave">Save</button>
+      </div>
+      </div>
+
+      <div id="alWebhook" class="hidden">
+        <div class="alert hidden" id="webhookError"></div>
+        <div id="webhookStatus" class="info-status"></div>
+        <div class="grid2 tg-grid">
+          <label class="check-row span2">
+            <input type="checkbox" id="wh_enabled" />
+            Enable webhook notifications
+          </label>
+          <label>
+            <span>Send to</span>
+            <select id="wh_format">
+              <option value="ntfy">ntfy — phone notifications</option>
+              <option value="discord">Discord</option>
+              <option value="slack">Slack / Mattermost / Google Chat</option>
+              <option value="gotify">Gotify</option>
+              <option value="json">Other (JSON: Home Assistant, n8n…)</option>
+            </select>
+          </label>
+          <label>
+            <span>Minimum level</span>
+            <select id="wh_min_level">
+              <option value="ERROR">Errors only</option>
+              <option value="WARN">Warnings and errors</option>
+              <option value="INFO">Information, warnings and errors</option>
+              <option value="DEBUG">All logs (very verbose)</option>
+            </select>
+          </label>
+          <label class="span2">
+            <span>Address</span>
+            <input id="wh_url" type="text" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/your-secret-topic" />
+            <small class="muted" id="webhookUrlHint">No address saved.</small>
+          </label>
+          <p class="meta-help span2" id="webhookHelp"></p>
+
+          <div class="tg-section span2">When the problem is over <span class="muted">— ✅ RESOLVED message, sent whatever the minimum level</span></div>
+          <label class="check-row tg-recovery">
+            <input type="checkbox" id="wh_recovery_outputs" />
+            <span>Transmitter output back<small class="muted">SDR / HackRF transmitting again, EasyDAB / modulator reconnected</small></span>
+          </label>
+          <label class="check-row tg-recovery">
+            <input type="checkbox" id="wh_recovery_services" />
+            <span>Service back on air<small class="muted">encoder running again, back on the main stream</small></span>
+          </label>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="btnWebhookTest">Send test</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn" data-action="telegram-cancel">Cancel</button>
+          <button type="button" class="btn btn-success" id="btnWebhookSave">Save</button>
+        </div>
       </div>
     </form>
   </dialog>
