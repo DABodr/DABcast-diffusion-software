@@ -89,9 +89,10 @@ export function buildMuxConfig({ settings, preset }) {
       lines.push(`        zmq-buffer ${svc.input.zmqBuffer ?? 40}`);
       lines.push(`        zmq-prebuffering ${svc.input.zmqPrebuffering ?? 20}`);
     } else if (inputMode === 'EDI') {
-      // Direct EDI input: external encoder pushes EDI/UDP to dabmux
+      // Direct EDI input: external encoder pushes EDI/UDP to dabmux, or connects to it over TCP
+      // (input.ediTransport 'tcp': odr-dabmux listens on every interface, e.g. odr-audioenc -e tcp://mux:port)
       lines.push('        inputproto edi');
-      lines.push(`        inputuri "udp://:${port}"`);
+      lines.push(svc.input?.ediTransport === 'tcp' ? `        inputuri "tcp://0.0.0.0:${port}"` : `        inputuri "udp://:${port}"`);
       lines.push('        buffer-management prebuffering');
       lines.push(`        buffer ${svc.input.zmqBuffer ?? 40}`);
       lines.push(`        prebuffering ${svc.input.zmqPrebuffering ?? 20}`);

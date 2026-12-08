@@ -126,6 +126,20 @@ describe('buildMuxConfig', () => {
     assert.ok(!mux.includes('zmq-prebuffering'));
   });
 
+  it('EDI direct mode over TCP: odr-dabmux listens on tcp://0.0.0.0:port, same buffers', () => {
+    const cfg = makeConfig();
+    cfg.preset.services[0].input.mode = 'EDI';
+    const udp = buildMuxConfig(cfg);
+    cfg.preset.services[0].input.ediTransport = 'udp';
+    assert.equal(buildMuxConfig(cfg), udp);   // explicit 'udp' = old presets, byte-identical
+    cfg.preset.services[0].input.ediTransport = 'tcp';
+    const tcp = buildMuxConfig(cfg);
+    assert.ok(tcp.includes('inputproto edi'));
+    assert.ok(tcp.includes('inputuri "tcp://0.0.0.0:9001"'));
+    assert.ok(!tcp.includes('udp://'));
+    assert.equal(tcp.replace('inputuri "tcp://0.0.0.0:9001"', 'inputuri "udp://:9001"'), udp);
+  });
+
   it('default (no mode): inputproto "zmq", tcp://127.0.0.1', () => {
     const cfg = makeConfig();
     // No input.mode set — defaults to local audioenc

@@ -613,6 +613,13 @@
             <span>Input port (external encoder sends here)</span>
             <input id="f_direct_port" type="number" min="1024" max="65535" placeholder="auto" style="font-family:monospace;" />
           </label>
+          <label id="f_edi_transport_row" style="display:none;" title="UDP: the encoder sends to this port. TCP: odr-dabmux listens on this port and the encoder connects to it (e.g. odr-audioenc -e tcp://server:port).">
+            <span>EDI transport</span>
+            <select id="f_edi_transport">
+              <option value="udp">UDP (encoder sends)</option>
+              <option value="tcp">TCP (encoder connects)</option>
+            </select>
+          </label>
           <label id="f_direct_bitrate_row" style="display:none;">
             <span>Bitrate (kbps)</span>
             <select id="f_direct_bitrate"></select>

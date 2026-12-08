@@ -387,7 +387,8 @@ export class AppState {
         zmqBuffer: Number.isInteger(svc.input?.zmqBuffer) ? svc.input.zmqBuffer : DEFAULT_ZMQ_BUFFER,
         zmqPrebuffering: Number.isInteger(svc.input?.zmqPrebuffering) ? svc.input.zmqPrebuffering : DEFAULT_ZMQ_PREBUFFER,
         encoderBufferMs: Number.isInteger(svc.input?.encoderBufferMs) ? svc.input.encoderBufferMs : 200,
-        driftComp: svc.input?.driftComp === true
+        driftComp: svc.input?.driftComp === true,
+        ediTransport: svc.input?.ediTransport === 'tcp' ? 'tcp' : 'udp'   // EDI direct input: UDP (default, old presets) or TCP
       },
       audio: {
         channels: Number.isInteger(svc.audio?.channels) ? svc.audio.channels : 2,
@@ -729,6 +730,7 @@ export class AppState {
       if (patch.input) {
         if (Number.isInteger(patch.input.zmqBuffer)) next.input.zmqBuffer = patch.input.zmqBuffer;
         if (Number.isInteger(patch.input.zmqPrebuffering)) next.input.zmqPrebuffering = patch.input.zmqPrebuffering;
+        if (patch.input.ediTransport === 'udp' || patch.input.ediTransport === 'tcp') next.input.ediTransport = patch.input.ediTransport;
       }
 
       // Mux input port (written to the .mux; for ZMQ/EDI direct it is the port the external encoder sends to)
@@ -943,7 +945,8 @@ export class AppState {
         zmqBuffer: Number.isInteger(svc.input?.zmqBuffer) ? svc.input.zmqBuffer : DEFAULT_ZMQ_BUFFER,
         zmqPrebuffering: Number.isInteger(svc.input?.zmqPrebuffering) ? svc.input.zmqPrebuffering : DEFAULT_ZMQ_PREBUFFER,
         encoderBufferMs: Number.isInteger(svc.input?.encoderBufferMs) ? svc.input.encoderBufferMs : 200,
-        driftComp: svc.input?.driftComp === true
+        driftComp: svc.input?.driftComp === true,
+        ediTransport: svc.input?.ediTransport === 'tcp' ? 'tcp' : 'udp'   // EDI direct input: UDP (default, old presets) or TCP
       },
       audio: {
         channels: Number.isInteger(svc.audio?.channels) ? svc.audio.channels : 2,

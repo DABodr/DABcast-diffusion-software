@@ -16,7 +16,7 @@ let activeLogTab = 'all';
 let STATE = null;
 let editingId = null;
 // Fields the server only accepts while the mux is stopped. Editing them ON AIR = Stop → save → Start.
-const MUX_RESTART_FIELDS = ['f_pi','f_ps8','f_ps16','f_bitrate','f_prot','f_sr','f_zbuf','f_zpre','f_codec','f_lang','f_pty','f_ch','f_padsize','f_slideshow','f_direct_port'];
+const MUX_RESTART_FIELDS = ['f_pi','f_ps8','f_ps16','f_bitrate','f_prot','f_sr','f_zbuf','f_zpre','f_codec','f_lang','f_pty','f_ch','f_padsize','f_slideshow','f_direct_port','f_edi_transport'];
 let restartSnapshot = null;   // field values when the edit dialog opened ON AIR (null otherwise)
 const restartFieldValues = () => MUX_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
 const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
@@ -462,6 +462,8 @@ function updateSourceVisibility() {
     const el = document.getElementById(id);
     if (el) el.style.display = isDirect ? '' : 'none';
   }
+  const ediTrRow = document.getElementById('f_edi_transport_row');
+  if (ediTrRow) ediTrRow.style.display = mode === 'EDI' ? '' : 'none';
   // Sound card (ALSA): the "stream" is a capture device; no backup stream / failover (encoder restart only)
   const isAlsa = mode === 'ALSA';
   if ($('#f_uri_label')) $('#f_uri_label').textContent = isAlsa ? 'Sound card (ALSA device)' : 'Main stream';
@@ -1540,6 +1542,7 @@ function openDialogFor(service) {
   fillBitrates($('#f_direct_bitrate'), STATE.allowedBitratesKbps || [], service?.dab?.bitrateKbps ?? 88);
   const _dprotEl = document.getElementById('f_direct_prot');
   if (_dprotEl) _dprotEl.value = String(service?.dab?.protectionLevel ?? 3);
+  if ($('#f_edi_transport')) $('#f_edi_transport').value = service?.input?.ediTransport === 'tcp' ? 'tcp' : 'udp';
   updateSourceVisibility();
   $('#f_uri').value = service?.input?.uri || '';
   $('#f_backup').value = service?.input?.backupUri || '';
@@ -5458,7 +5461,8 @@ $('#svcForm').addEventListener('submit', async (e) => {
       encoderBufferMs: Number($('#f_encbuf').value || 200),
       driftComp: $('#f_drift')?.value === '1',
       zmqBuffer: Number($('#f_zbuf').value || 40),
-      zmqPrebuffering: Number($('#f_zpre').value || 20)
+      zmqPrebuffering: Number($('#f_zpre').value || 20),
+      ediTransport: $('#f_edi_transport')?.value === 'tcp' ? 'tcp' : 'udp'
     },
     audio: {
       gainDb: Number($('#f_gain').value || 0),
