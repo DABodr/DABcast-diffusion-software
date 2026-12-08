@@ -4464,7 +4464,7 @@ function fillWebhook(config) {
   webhookHelp();
   renderWebhookStatus(config);
 }
-async function saveWebhookConfig({ close = true } = {}) {
+async function saveWebhookConfig({ close = true, quiet = false } = {}) {
   const errEl = $('#webhookError');
   errEl.classList.add('hidden');
   try {
@@ -4482,7 +4482,7 @@ async function saveWebhookConfig({ close = true } = {}) {
     $('#wh_url').value = '';
     $('#webhookUrlHint').textContent = result.configured ? `Address saved (${result.urlHint}). Leave blank to keep it.` : 'No address saved.';
     renderWebhookStatus(result);
-    showToast('Webhook configuration saved', 'success');
+    if (!quiet) showToast('Webhook configuration saved', 'success');
     if (close) dlgTelegram.close();
     return true;
   } catch (err) {
@@ -4493,7 +4493,7 @@ async function saveWebhookConfig({ close = true } = {}) {
 }
 $('#btnWebhookSave')?.addEventListener('click', () => saveWebhookConfig());
 $('#btnWebhookTest')?.addEventListener('click', async () => {
-  if (!await saveWebhookConfig({ close: false })) return;
+  if (!await saveWebhookConfig({ close: false, quiet: true })) return;
   try {
     await api('/api/webhook/test', { method: 'POST', body: '{}' });
     showToast('Test message sent', 'success');
