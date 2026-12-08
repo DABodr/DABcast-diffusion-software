@@ -1280,3 +1280,7 @@ dialog.mux-inline:focus { outline: none; }
   .sl-nav { font-size: 22px; padding: 6px 8px; }
   .sl-car .sl-img { width: 100%; }
 }
+
+/* Metadata tab, 'Push (API)': request examples (readable on the dark theme, selectable) */
+.push-examples { white-space: pre-wrap; word-break: break-all; font-family: var(--font-mono); font-size: 12px; margin: 0;
+  color: var(--text); background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; padding: 8px 10px; user-select: text; }
