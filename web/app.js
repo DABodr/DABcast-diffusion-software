@@ -2968,7 +2968,17 @@ function plEnsureAudio() {
   const onFail = async (fallback) => {
     if (!PL.playing) return;
     const key = PL.key;
+    const since = PL.muxSince;
     plStop();
+    // multiplex stopped or restarted (Stop / Start, change that restarts it): the stream ending is expected,
+    // not a player failure — no red message. Waits for the next state polls (up to 6 s) to see it.
+    plStatus('Stream interrupted…');
+    for (let i = 0; i < 12 && STATE?.muxRunning && STATE.muxSinceMs === since; i++) await new Promise((r) => setTimeout(r, 500));
+    if (PL.playing || PL.key !== key) return;   // listening again meanwhile
+    if (!STATE?.muxRunning || STATE.muxSinceMs !== since) {
+      plStatus(STATE?.muxRunning ? 'Multiplex restarted — press Play to listen again' : 'Multiplex off air');
+      return;
+    }
     let why = fallback;
     try {
       const info = await api(`/api/player/info?k=${encodeURIComponent(key)}`);
@@ -3108,6 +3118,7 @@ function plPlay(id) {
   if (!PL.svcId) return;
   PL.ctx?.resume?.();
   PL.playing = true;
+  PL.muxSince = STATE?.muxSinceMs;   // a later change = multiplex stopped / restarted (onFail: no error)
   plResetMeters();
   plStatus('Connecting… (the decoder needs a few seconds)');
   PL.key = Math.random().toString(36).slice(2, 12);
