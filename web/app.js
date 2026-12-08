@@ -891,6 +891,7 @@ function render() {
   if (!STATE) return;
   if (dlgPlayer?.open) renderPlayer();
   renderMiniPlayer();
+  plAutoResume();   // first state after a reload: the player was playing → play again
   if (document.getElementById('dlgSlides')?.open) renderSlides();
   if (dlg?.open) renderMetaLive();
 
@@ -2797,6 +2798,31 @@ const PL = { svcId: null, bufTimer: 0, key: '', useServer: false, lvTimer: 0, lv
 // station chosen in the player / mini player, kept across page reloads (this browser only)
 try { PL.svcId = localStorage.getItem('dabcast.playerStation') || null; } catch { /* storage blocked */ }
 const plRemember = () => { try { if (PL.svcId) localStorage.setItem('dabcast.playerStation', PL.svcId); } catch { /* storage blocked */ } };
+// playing when the page was left (reload): plays again at load (plAutoResume). Browsers often refuse sound
+// without a click (autoplay policy): then the first click anywhere on the page starts it (plResumeRefused).
+const plSetResume = (on) => { try { if (on) localStorage.setItem('dabcast.playerPlaying', '1'); else localStorage.removeItem('dabcast.playerPlaying'); } catch { /* storage blocked */ } };
+let plResumeTried = false;
+function plAutoResume() {
+  if (plResumeTried || !STATE) return;
+  plResumeTried = true;   // first state only
+  let want = false;
+  try { want = localStorage.getItem('dabcast.playerPlaying') === '1'; } catch { /* storage blocked */ }
+  if (!want || !STATE.muxRunning || PL.playing || !plServices().some((s) => s.id === PL.svcId)) return;
+  plPlay(PL.svcId);
+  PL.autoResume = true;
+}
+function plResumeRefused() {
+  const id = PL.svcId;
+  plStop();
+  plSetResume(true);
+  showToast('Player: click anywhere on the page to resume listening (the browser blocks sound until a click)', 'info');
+  const go = (e) => {
+    document.removeEventListener('pointerdown', go, true);
+    if (PL.playing || e.target.closest?.('#miniPlayer, #dlgPlayer')) return;   // its own buttons decide
+    plPlay(id);
+  };
+  document.addEventListener('pointerdown', go, true);
+}
 const plDirect = (svc) => ['ZMQ', 'EDI'].includes(String(svc?.input?.mode || '').toUpperCase());
 function plStatus(msg, err = false) {
   const el = $('#plStatus');
@@ -3034,7 +3060,14 @@ function plPrebuffer() {
     const ahead = plAhead();
     if (ahead >= PL_PREBUFFER_S || (Date.now() - started > 8000 && ahead > 0.5)) {
       clearInterval(PL.bufTimer); PL.bufTimer = 0;
-      PL.audio.play().catch((err) => { if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true); });
+      PL.audio.play().then(() => {
+        // reload resume: Web Audio still suspended = the browser refused the sound (silent play)
+        if (PL.autoResume && PL.ctx?.state === 'suspended') plResumeRefused();
+        PL.autoResume = false;
+      }).catch((err) => {
+        if (PL.autoResume && err?.name === 'NotAllowedError') { PL.autoResume = false; plResumeRefused(); return; }
+        if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true);
+      });
     } else {
       plStatus(ahead > 0.05 ? `Buffering… ${ahead.toFixed(1)} / ${PL_PREBUFFER_S} s` : 'Connecting… (the decoder needs a few seconds)');
     }
@@ -3127,6 +3160,8 @@ function plPlay(id) {
   PL.svcId = id || PL.svcId;
   if (!PL.svcId) return;
   plRemember();
+  PL.autoResume = false;
+  plSetResume(true);
   PL.ctx?.resume?.();
   PL.playing = true;
   PL.muxSince = STATE?.muxSinceMs;   // a later change = multiplex stopped / restarted (onFail: no error)
@@ -3143,6 +3178,8 @@ function plPlay(id) {
 }
 function plStop() {
   PL.playing = false;
+  PL.autoResume = false;
+  plSetResume(false);
   clearInterval(PL.bufTimer); PL.bufTimer = 0;
   clearInterval(PL.lvTimer); PL.lvTimer = 0;
   if (PL.audio) { PL.audio.pause(); PL.audio.removeAttribute('src'); PL.audio.load(); }   // closes the stream → server stops dablin/ffmpeg
