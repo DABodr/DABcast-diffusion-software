@@ -734,6 +734,16 @@
                 </select>
                 <span class="muted" id="coverLookupHint">from the "Artist - Title" of the stream</span>
               </label>
+              <div class="stream-cover-test hidden">
+                <div class="row meta-tests">
+                  <button type="button" class="btn btn-sm" id="btnTestWebCover" title="Reads the title the main stream sends now and searches its cover on iTunes, then Deezer (nothing is saved)">Test cover</button>
+                  <span class="json-status" id="webCoverTestStatus"></span>
+                </div>
+                <div id="webCoverPreviewBox" class="cover-preview" style="display:none;">
+                  <img id="webCoverPreviewImg" alt="Cover preview" style="width: 160px; height: 120px; object-fit: contain; background: #000; border-radius: 8px;" />
+                  <span class="muted" id="webCoverPreviewInfo"></span>
+                </div>
+              </div>
 
               <div class="json-only">
                 <label class="meta-full">

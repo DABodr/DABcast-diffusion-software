@@ -1537,6 +1537,8 @@ function openDialogFor(service) {
   $('#jsonTestStatus').textContent = '';
   $('#jsonTestStatus').className = 'json-status';
   const cpb = $('#coverPreviewBox'); if (cpb) cpb.style.display = 'none';
+  const wpb = $('#webCoverPreviewBox'); if (wpb) wpb.style.display = 'none';
+  if ($('#webCoverTestStatus')) $('#webCoverTestStatus').textContent = '';
   $('#btnMetaApply')?.classList.toggle('hidden', !editingId);   // new service: saved by OK only
   updateMetaModeVisibility();
   renderMetaLive();
@@ -2536,6 +2538,7 @@ function updateMetaModeVisibility() {
   if ($('#coverLookupHint')) $('#coverLookupHint').textContent = mode === 'JSON' ? 'when the JSON gives no cover' : 'from the "Artist - Title" of the stream';
   // covers: JSON, or Stream (ICY) with 'Cover from the web'
   const covers = mode === 'JSON' || (mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');
+  document.querySelectorAll('.stream-cover-test').forEach((el) => el.classList.toggle('hidden', !(mode === 'STREAM' && $('#f_cover_lookup')?.value === 'web')));
   document.querySelectorAll('.cover-opt').forEach((el) => el.classList.toggle('hidden', !covers));
   document.querySelectorAll('#metaModeSeg button').forEach((b) => {
     const on = b.dataset.mode === mode;
@@ -4990,10 +4993,19 @@ $('#btnTestCover')?.addEventListener('click', async () => {
         slsKey: $('#f_json_sls').value.trim() || 'slide'
       })
     });
-    if (!jsonRes?.ok || !jsonRes.coverUrl) {
-      say('err', jsonRes?.ok ? '⚠ No cover URL in the JSON with this key' : `⚠ ${jsonRes?.error || 'JSON error'}`);
-      return;
+    if (!jsonRes?.ok) { say('err', `⚠ ${jsonRes?.error || 'JSON error'}`); return; }
+    // no cover in the JSON + 'Cover from the web': the search done on air (iTunes, then Deezer)
+    let webSource = '';
+    if (!jsonRes.coverUrl && $('#f_cover_lookup')?.value === 'web') {
+      if (!jsonRes.artist || !jsonRes.title) { say('err', '⚠ No cover in the JSON, and no artist + title to search the web'); return; }
+      say('', `No cover in the JSON — searching "${jsonRes.artist} - ${jsonRes.title}" on iTunes / Deezer…`);
+      const w = await api('/api/metadata/test/webcover', { method: 'POST', body: JSON.stringify({ artist: jsonRes.artist, title: jsonRes.title }) });
+      if (!w.ok) { say('err', `⚠ Web search failed: ${w.error || 'error'}`); return; }
+      if (!w.url) { say('err', `⚠ No cover in the JSON, none found on iTunes / Deezer for "${jsonRes.artist} - ${jsonRes.title}": logo on air`); return; }
+      jsonRes.coverUrl = w.url;
+      webSource = w.source === 'deezer' ? 'Deezer' : 'iTunes';
     }
+    if (!jsonRes.coverUrl) { say('err', '⚠ No cover URL in the JSON with this key'); return; }
     // Step 2: test cover download via backend proxy
     say('', 'Downloading cover...');
     const slsRes = await api('/api/metadata/test/sls', {
@@ -5002,7 +5014,7 @@ $('#btnTestCover')?.addEventListener('click', async () => {
     });
     if (slsRes?.ok && slsRes.dataUrl) {
       const kb = slsRes.bytes ? `${Math.round(slsRes.bytes / 1024)} KB` : '';
-      say('ok', `✓ Cover OK ${kb} (${slsRes.contentType || 'image'})`);
+      say('ok', `✓ Cover OK ${kb} (${slsRes.contentType || 'image'})${webSource ? ` — from ${webSource} (none in the JSON)` : ''}`);
       if (previewImg) previewImg.src = slsRes.dataUrl;
       if (previewBox) previewBox.style.display = 'flex';
       if (previewInfo) previewInfo.textContent = `${jsonRes.coverUrl.slice(0, 60)}...`;
@@ -5012,6 +5024,38 @@ $('#btnTestCover')?.addEventListener('click', async () => {
   } catch (err) {
     say('err', '⚠ Error');
     alert(err.message || String(err));
+  }
+});
+
+// 'Test cover' (Stream (ICY) + 'Cover from the web'): title the main stream sends now → search on
+// iTunes / Deezer (same rules as on air) → preview. Read-only, nothing saved.
+$('#btnTestWebCover')?.addEventListener('click', async (e) => {
+  const btn = e.currentTarget;
+  const statusEl = $('#webCoverTestStatus');
+  const box = $('#webCoverPreviewBox');
+  const say = (cls, txt) => { statusEl.className = `json-status ${cls}`; statusEl.textContent = txt; };
+  box.style.display = 'none';
+  const url = ($('#f_uri')?.value || '').trim();
+  if (!url) { say('err', '⚠ Main stream URL required (Audio tab)'); return; }
+  btn.disabled = true;
+  try {
+    say('', 'Reading the stream title…');
+    const st = await api('/api/streams/test', { method: 'POST', body: JSON.stringify({ url }) });
+    if (!st.title) { say('err', `⚠ ${st.ok === false ? st.message : 'The stream sends no title now'}: the logo stays on air`); return; }
+    say('', `♪ ${st.title} — searching on iTunes / Deezer…`);
+    const w = await api('/api/metadata/test/webcover', { method: 'POST', body: JSON.stringify({ text: st.title }) });
+    if (!w.ok) { say('err', `⚠ ${w.error || 'search failed'}`); return; }
+    if (!w.url) { say('err', `⚠ ♪ ${st.title} — no matching cover on iTunes / Deezer: the logo stays on air`); return; }
+    const img = await api('/api/metadata/test/sls', { method: 'POST', body: JSON.stringify({ url: w.url }) });
+    if (!img?.ok || !img.dataUrl) { say('err', `⚠ Cover found but not downloaded: ${img?.error || 'error'}`); return; }
+    say('ok', `✓ ♪ ${st.title} — cover from ${w.source === 'deezer' ? 'Deezer' : 'iTunes'}`);
+    $('#webCoverPreviewImg').src = img.dataUrl;
+    $('#webCoverPreviewInfo').textContent = `${w.artist} - ${w.title}`;
+    box.style.display = 'flex';
+  } catch (err) {
+    say('err', `⚠ ${err.message || err}`);
+  } finally {
+    btn.disabled = false;
   }
 });
 
