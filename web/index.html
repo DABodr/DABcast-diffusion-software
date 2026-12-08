@@ -301,6 +301,7 @@
               <th class="col-codec">Codec</th>
               <th class="col-ch">Channels</th>
               <th class="col-sr">Sample</th>
+              <th class="col-pad" title="PAD size in bytes (DLS + slides), taken from the audio bitrate">PAD</th>
               <th class="col-port">Port</th>
               <th class="col-main"><span class="hide-mobile">Main</span><span class="show-mobile">M</span></th>
               <th class="col-bkp"><span class="hide-mobile">Bkp</span><span class="show-mobile">B</span></th>
@@ -659,6 +660,10 @@
 
           <div id="f_swap_row" class="row span2">
             <button type="button" class="btn btn-sm" id="btnSwap">Swap main/backup</button>
+            <span id="f_restart_btns" style="display:none;">
+              <button type="button" class="btn btn-sm btn-danger" data-restart="main" title="ON AIR: restart only this service's encoder, on its main stream (saved settings)">Restart on main</button>
+              <button type="button" class="btn btn-sm btn-danger" data-restart="backup" title="ON AIR: restart only this service's encoder, on its backup stream (saved settings)">Restart on backup</button>
+            </span>
           </div>
 
           <div class="meta-card span2" id="f_failover_card" data-fold="failover">
