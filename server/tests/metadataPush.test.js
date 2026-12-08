@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppState } from '../src/appState.js';
 import { DEFAULT_SETTINGS } from '../src/defaults.js';
-import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind } from '../src/metadataPush.js';
+import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind, multipartFile } from '../src/metadataPush.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const demoPreset = path.resolve(__dirname, 'fixtures/preset-7-services.json');
@@ -50,6 +50,21 @@ describe('metadata push helpers', () => {
     assert.equal(imageKind(Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(8)])), 'png');
     assert.equal(imageKind(Buffer.from('RIFF0000WEBPVP8 ', 'latin1')), 'webp');
     assert.equal(imageKind(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"/>')), '');
+  });
+});
+
+describe('metadata push: multipart cover upload', () => {
+  it('file part found whatever its field name (C# MultipartFormDataContent style), text parts skipped', () => {
+    const b = 'b2c1e7f0-9d3a';
+    const body = Buffer.concat([
+      Buffer.from(`--${b}\r\nContent-Disposition: form-data; name=artist\r\n\r\nA\r\n`),
+      Buffer.from(`--${b}\r\nContent-Disposition: form-data; name=slide_file; filename=Four80East.jpg; filename*=utf-8''Four80East.jpg\r\n\r\n`),
+      JPEG, Buffer.from(`\r\n--${b}--\r\n`),
+    ]);
+    assert.ok(multipartFile(body, `multipart/form-data; boundary="${b}"`).equals(JPEG));
+    assert.ok(multipartFile(body, `multipart/form-data; boundary=${b}`).equals(JPEG));
+    assert.equal(multipartFile(body, 'multipart/form-data'), null);
+    assert.equal(multipartFile(Buffer.from(`--${b}\r\nContent-Disposition: form-data; name=x\r\n\r\nv\r\n--${b}--`), `multipart/form-data; boundary=${b}`), null);
   });
 });
 

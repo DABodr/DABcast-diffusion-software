@@ -15,7 +15,7 @@ import { DEFAULT_SETTINGS, WEAK_PASSWORDS, MIN_PASSWORD_LENGTH, DAB_FREQ_TABLE, 
 import { validateService } from './odr/validate.js';
 import { getDabmodValue, setDabmodValue } from './odr/dabmodRc.js';
 import { ensureDir, readJson, writeJson } from './fsutil.js';
-import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind } from './metadataPush.js';
+import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind, multipartFile } from './metadataPush.js';
 import { FileLogger } from './logger.js';
 import { TelegramLogNotifier } from './telegramNotifier.js';
 import { WebhookLogNotifier, WEBHOOK_FORMATS, combineNotifiers } from './webhookNotifier.js';
@@ -224,11 +224,13 @@ app.all('/api/push/:id', express.urlencoded({ extended: false, limit: '64kb' }),
     res.json({ ok: true, service: req.pushService.id, item: { ...item, cover: item.cover ? 'url' : '' } });
   } catch (err) { pushError(res, err); }
 });
-// Cover file of the item pushed last: the picture as the request body (JPEG / PNG / WebP, max 3 MB)
+// Cover file of the item pushed last: the picture as the request body, or as the file of a
+// multipart/form-data upload (any field name) — JPEG / PNG / WebP, max 3 MB
 app.post('/api/push/:id/cover', express.raw({ type: () => true, limit: '3mb' }), pushAuth, (req, res) => {
-  if (!imageKind(req.body)) return res.status(415).json({ error: 'Send a JPEG, PNG or WebP picture as the request body' });
+  const img = /multipart\/form-data/i.test(req.headers['content-type'] || '') ? multipartFile(req.body, req.headers['content-type']) : req.body;
+  if (!imageKind(img)) return res.status(415).json({ error: 'Send a JPEG, PNG or WebP picture (request body or multipart file)' });
   try {
-    state.pushCover(req.pushService.id, req.body);
+    state.pushCover(req.pushService.id, Buffer.from(img));
     res.json({ ok: true, service: req.pushService.id });
   } catch (err) { pushError(res, err); }
 });

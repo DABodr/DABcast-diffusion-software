@@ -57,3 +57,22 @@ export function imageKind(buf) {
   if (buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP') return 'webp';
   return '';
 }
+
+// Cover sent as multipart/form-data (e.g. C# MultipartFormDataContent, field 'slide_file' as for the
+// EncoderManager /api/setSLS call): bytes of the first part that carries a file name, null otherwise.
+export function multipartFile(buf, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;\s]+))/i.exec(String(contentType || ''));
+  if (!Buffer.isBuffer(buf) || !m) return null;
+  const delim = Buffer.from(`--${m[1] || m[2]}`);
+  let pos = buf.indexOf(delim);
+  while (pos !== -1) {
+    const headStart = pos + delim.length + 2;   // after the boundary and its CRLF
+    const headEnd = buf.indexOf('\r\n\r\n', headStart);
+    if (headEnd === -1) return null;
+    const next = buf.indexOf(Buffer.concat([Buffer.from('\r\n'), delim]), headEnd + 4);
+    if (next === -1) return null;
+    if (/filename\*?=/i.test(buf.subarray(headStart, headEnd).toString('latin1'))) return buf.subarray(headEnd + 4, next);
+    pos = next + 2;
+  }
+  return null;
+}
