@@ -1329,6 +1329,10 @@ function _showSlide(svcId) {
     // Remove failed file from rotation so we don't keep trying to load it
     rot.files = rot.files.filter(f => f !== file);
     if (rot.files.length && rot.index >= rot.files.length) rot.index = 0;
+    // a cover replaced on the server between two refreshes (new song: cover.jpg removed, then the new one
+    // written) also fails here: list read again at the next refresh, else the thumbnail stayed hidden
+    // ('no slide' in the Slides window) until the title or the slides on air changed
+    rot.key = '';
   };
   tmp.src = url;
 }
