@@ -150,6 +150,20 @@ export function dabmuxErrorLine(line) {
 // Restarts in a row without a stable run: the service is shown ERROR (not RUNNING) until it runs
 // FAILOVER_STABLE_MS (a wrong sound card or a dead stream used to show RUNNING between restarts)
 const ENC_LOOP_CRASHES = 2;
+// odr-dabmod is stopped with SIGINT: its clean shutdown closes the SDR. SIGTERM killed it at once and left
+// the HackRF in TX mode (TX LED on after Stop). It takes ~1 s to exit; SIGKILL after 4 s as before.
+export const DABMOD_STOP = { signal: 'SIGINT', timeoutMs: 4000 };
+// A HackRF 'sdr' output (no extra SoapySDR args) is driven by hackrf_transfer, not SoapySDR: tested on air,
+// SoapySDR gave reception errors from digital gain 2.4 and no signal at 8, hackrf_transfer (odr-dabmod
+// clipping its own s8 samples) stays decodable. Other SDR devices keep SoapySDR.
+export function sdrUsesHackrfTransfer(hk) {
+  return hk?.type === 'sdr' && hk.device === 'hackrf' && !hk.deviceArgs;
+}
+// SoapySDR overall HackRF gain 0-61 (VGA 0-47 + 14 dB amplifier) → hackrf_transfer -x with -a 1 (amplifier on)
+export function hackrfTransferGain(txGain) {
+  const g = Number(txGain);
+  return Math.min(47, Math.max(0, Math.round((Number.isFinite(g) ? g : 61) - 14)));
+}
 
 // On the backup, stops in a row without a stable run (FAILOVER_STABLE_MS) before the main stream is
 // tried again, even with "Back to main after" = 0: a dead backup must not loop forever while the main
@@ -1837,7 +1851,8 @@ export class AppState {
 
   // true when the local SDR chain is odr-dabmod alone (SoapySDR, the 'sdr' output); false = hackrf_transfer
   _localSoapy() {
-    return this._localHackrf()?.hk.type === 'sdr';
+    const hk = this._localHackrf()?.hk;
+    return hk?.type === 'sdr' && !sdrUsesHackrfTransfer(hk);
   }
 
   // Writes dabmod.ini and spawns the local modulator chain: odr-dabmod (+ hackrf_transfer unless SoapySDR).
@@ -1876,7 +1891,7 @@ export class AppState {
     // the limit, with a warning (the panel refuses those values since 1.10.7)
     let txGain = hk.txGain;
     let digitalGain = num(hk.digitalGain, 1);
-    if (soapy && hk.type === 'sdr') {
+    if (hk.type === 'sdr') {   // hackrf_transfer chain too (HackRF 'sdr' output)
       const gmax = SDR_DEVICES[hk.device]?.maxTxGain;
       if (gmax !== undefined && Number(txGain) > gmax) {
         this.logger.line('mux', `SDR TX gain ${txGain} above the ${SDR_DEVICES[hk.device].label} maximum: ${gmax} used — set it in Multiplex & modulator`, 'WARN');
@@ -1923,7 +1938,7 @@ export class AppState {
         }
       } : {}),
       onExit: (code) => {
-        if (this.muxRunning && code !== 0) {
+        if (this.muxRunning && code !== 0 && !this._modRestarting) {   // Apply now restart: not a crash
           // while the watchdog retries a broken chain: WARN (the failure was already reported as ERROR)
           this.logger.line('mux', `odr-dabmod crashed (code=${code})`, this._modState?.failing ? 'WARN' : 'ERROR');
         }
@@ -1934,7 +1949,7 @@ export class AppState {
     // Start hackrf_transfer (SoapySDR driver: none, odr-dabmod sends to the HackRF itself)
     if (!soapy) {
       const hackrfCmd = buildHackrfTransferCommand({
-        fifoPath, freqHz, txGain: hk.txGain ?? 47, rate
+        fifoPath, freqHz, txGain: hk.type === 'sdr' ? hackrfTransferGain(txGain) : (hk.txGain ?? 47), rate
       });
       this.pm.spawn('mux:hackrf_transfer', hackrfCmd.bin, hackrfCmd.args, {
         onStderr: (line) => {
@@ -1951,7 +1966,7 @@ export class AppState {
         onExit: (code) => {
           // any exit while ON AIR is a failure, a clean one (code 0) too: a stopped dabmux left the
           // dashboard ON AIR before. stopMux() clears muxRunning first, so a requested stop never lands here.
-          if (this.muxRunning) {
+          if (this.muxRunning && !this._modRestarting) {   // Apply now restart: not a crash
             this.logger.line('mux', `hackrf_transfer crashed (code=${code})`, this._modState?.failing ? 'WARN' : 'ERROR');
           }
         }
@@ -1981,7 +1996,7 @@ export class AppState {
 
   async _superviseLocalModulator() {
     const localHk = this._localHackrf();
-    if (!localHk) return;
+    if (!localHk || this._modRestarting) return;   // Apply now is restarting the chain
     const st = this._modState || (this._modState = { lastFrames: -1, lastProgressMs: Date.now(), failing: false, failingSinceMs: 0, restartAfterMs: 0, attempts: 0 });
     const now = Date.now();
     const label = localHk.hk.type === 'sdr' ? 'SDR' : 'HACKRF';
@@ -2032,7 +2047,7 @@ export class AppState {
     st.attempts += 1;
     this.logger.line('watchdog', `restarting the ${label} chain (attempt ${st.attempts}): ${problem}`);
     try { await this.pm.stop('mux:hackrf_transfer'); } catch { /* not running */ }
-    try { await this.pm.stop('mux:odr-dabmod'); } catch { /* not running */ }
+    try { await this.pm.stop('mux:odr-dabmod', DABMOD_STOP); } catch { /* not running */ }
     if (!this.muxRunning) return;   // Stop pressed meanwhile: never spawn after it
     if (this.pm.isRunning('mux:odr-dabmod') || this.pm.isRunning('mux:hackrf_transfer')) {
       st.restartAfterMs = now + 5000;   // still exiting (SIGKILL sent): spawn at the next tick
@@ -2045,6 +2060,23 @@ export class AppState {
       this._spawnLocalModulator(this._localHackrf());
     } catch (e) {
       this.logger.line('watchdog', `${label} restart failed: ${e?.message || e}`, 'WARN');
+    }
+  }
+
+  // 'Apply now' of a HackRF output driven by hackrf_transfer: DAB block / TX gain cannot change live, the
+  // local chain (odr-dabmod + hackrf_transfer) is restarted alone — odr-dabmux and the encoders stay on air
+  async restartLocalModulator() {
+    if (!this.muxRunning || !this._localHackrf() || this._modRestarting) return false;
+    this._modRestarting = true;
+    try {
+      try { await this.pm.stop('mux:odr-dabmod', DABMOD_STOP); } catch { /* not running */ }   // same order as stopMux
+      try { await this.pm.stop('mux:hackrf_transfer'); } catch { /* not running */ }
+      if (!this.muxRunning) return false;   // Stop pressed meanwhile
+      if (this._modState) Object.assign(this._modState, { lastFrames: -1, lastProgressMs: Date.now(), restartedMs: Date.now() });
+      this._spawnLocalModulator(this._localHackrf());
+      return true;
+    } finally {
+      this._modRestarting = false;
     }
   }
 
@@ -2142,7 +2174,7 @@ export class AppState {
       for (const svc of startedServices) {
         try { await this._stopService(svc); } catch { /* ignore */ }
       }
-      try { await this.pm.stop('mux:odr-dabmod'); } catch { /* ignore */ }
+      try { await this.pm.stop('mux:odr-dabmod', DABMOD_STOP); } catch { /* ignore */ }
       try { await this.pm.stop('mux:hackrf_transfer'); } catch { /* ignore */ }
       try { await this.pm.stop('mux:odr-dabmux'); } catch { /* ignore */ }
       this.muxStatus = gen !== this._muxGen ? 'off' : 'fail';   // cancelled by Stop: off, not failed
@@ -2191,12 +2223,13 @@ export class AppState {
     this.muxRunning = false;
     this.muxSinceMs = Date.now();
 
-    // HACKRF: stop in reverse order (consumer first)
+    // HackRF chain: odr-dabmod first (SIGINT, clean exit), hackrf_transfer then reads the end of the FIFO and
+    // closes the HackRF itself. Consumer first made odr-dabmod die of SIGPIPE: an ERROR line (alert) at each Stop.
+    try { await this.pm.stop('mux:odr-dabmod', DABMOD_STOP); } catch (e) {
+      if (e?.message !== 'not running') this.logger.line('mux', `stop odr-dabmod: ${e?.message || e}`, 'WARN');
+    }
     try { await this.pm.stop('mux:hackrf_transfer'); } catch (e) {
       if (e?.message !== 'not running') this.logger.line('mux', `stop hackrf_transfer: ${e?.message || e}`, 'WARN');
-    }
-    try { await this.pm.stop('mux:odr-dabmod'); } catch (e) {
-      if (e?.message !== 'not running') this.logger.line('mux', `stop odr-dabmod: ${e?.message || e}`, 'WARN');
     }
     try { await this.pm.stop('mux:odr-dabmux'); } catch (e) {
       this.logger.line('mux', `stop mux error: ${e?.message || e}`, 'WARN');

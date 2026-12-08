@@ -1534,14 +1534,16 @@ app.post('/api/sdr/check', (req, res) => {
   const o = normalizeOutput({ ...(req.body || {}), type: 'sdr' });
   const device = sdrDeviceString(o);
   if (!device || !/^[A-Za-z0-9_=,.:/ -]+$/.test(device)) return res.json({ ok: false, message: 'Enter the SoapySDR device args (e.g. driver=lime)' });
-  if (pm.isRunning('mux:odr-dabmod') && state._localSoapy()) {
+  // the HackRF chain is odr-dabmod + hackrf_transfer: the device is held by hackrf_transfer
+  const viaTransfer = !state._localSoapy() && pm.isRunning('mux:hackrf_transfer');
+  if (pm.isRunning('mux:odr-dabmod') && (state._localSoapy() || viaTransfer)) {
     const inUse = 'SDR in use by odr-dabmod (SoapySDR, transmitting)';
     if (o.device !== 'hackrf') return res.json({ ok: true, inUse: true, message: inUse });
     // HackRF busy: hackrf_info still lists its serial; board / firmware from the last check while free
     return execFile('hackrf_info', [], { timeout: 6000 }, (e3, so, se) => {
       const serial = (/Serial number:\s*(\S+)/i.exec(`${so || ''}${se || ''}`) || [])[1]?.replace(/^0+/, '') || '';
       const known = serial && lastHackrfInfo?.serial === serial ? lastHackrfInfo : null;
-      res.json({ ok: true, inUse: true, message: `HackRF in use by odr-dabmod (transmitting)${known?.board ? ` — ${known.board}` : ''}${known?.firmware ? ` · firmware ${known.firmware}` : ''}${serial ? ` · serial …${serial.slice(-8)}` : ''}` });
+      res.json({ ok: true, inUse: true, message: `HackRF in use by ${viaTransfer ? 'hackrf_transfer' : 'odr-dabmod'} (transmitting)${known?.board ? ` — ${known.board}` : ''}${known?.firmware ? ` · firmware ${known.firmware}` : ''}${serial ? ` · serial …${serial.slice(-8)}` : ''}` });
     });
   }
   execFile('SoapySDRUtil', [`--find=${device}`], { timeout: 10000 }, (err, stdout, stderr) => {
@@ -1581,26 +1583,42 @@ app.post('/api/sdr/apply', async (req, res) => {
     if (body.dabBlock !== undefined) changed.dabBlock = String(body.dabBlock);
     if (body.txGain !== undefined) changed.txGain = Number(body.txGain);
     if (body.digitalGain !== undefined) changed.digitalGain = Number(body.digitalGain);
+    if (body.gainmode !== undefined) changed.gainmode = Number(body.gainmode);
     const outputs = list.map((x, i) => (i === idx ? changed : x));
     const errors = validateOutputs(normalizeOutputs(outputs), { reserved: reservedForOutputs(dm), ediOptions: normalizeEdiOptions(dm.ediOptions) });
     if (errors.length) return res.status(400).json({ error: errors.join(' · ') });
     const o = normalizeOutput(changed, idx);
-    settings.dabmux.outputs = list.map((x, i) => (i === idx ? { ...x, dabBlock: o.dabBlock, txGain: o.txGain, digitalGain: o.digitalGain } : x));
+    settings.dabmux.outputs = list.map((x, i) => (i === idx ? { ...x, dabBlock: o.dabBlock, txGain: o.txGain, digitalGain: o.digitalGain, gainmode: o.gainmode } : x));
     writeJson(settingsPath, settings);
-    const what = `${o.dabBlock} (${(DAB_FREQ_TABLE[o.dabBlock] / 1e6).toFixed(3)} MHz), TX gain ${o.txGain}, digital gain ${o.digitalGain}`;
+    const what = `${o.dabBlock} (${(DAB_FREQ_TABLE[o.dabBlock] / 1e6).toFixed(3)} MHz), TX gain ${o.txGain}, digital gain ${o.digitalGain}, gain mode ${['FIX', 'MAX', 'VAR'][o.gainmode] ?? o.gainmode}`;
     const local = state._localHackrf();
-    const live = state.muxRunning && state._localSoapy() && local?.hk?.id === o.id && pm.isRunning('mux:odr-dabmod');
+    const live = state.muxRunning && local?.hk?.id === o.id && pm.isRunning('mux:odr-dabmod');
     if (!live) {
       logger.line('settings', `SDR output "${o.name}": ${what} saved (used at the next Start)`);
       return res.json({ ok: true, live: false });
     }
+    // HackRF through hackrf_transfer: block / TX gain only at its start → the modulation chain alone restarts
+    const viaHackrfTransfer = !state._localSoapy();
+    if (viaHackrfTransfer && (list[idx].dabBlock !== o.dabBlock || Number(list[idx].txGain) !== o.txGain)) {
+      await state.restartLocalModulator();
+      logger.line('settings', `SDR output "${o.name}": ${what} applied (HackRF chain restarted, a few seconds off air)`);
+      return res.json({ ok: true, live: true });
+    }
     const failed = [];
-    for (const [c, p, want] of [['sdr', 'freq', DAB_FREQ_TABLE[o.dabBlock]], ['sdr', 'txgain', o.txGain], ['gain', 'digital', o.digitalGain]]) {
+    const params = viaHackrfTransfer ? [['gain', 'digital', o.digitalGain]]
+      : [['sdr', 'freq', DAB_FREQ_TABLE[o.dabBlock]], ['sdr', 'txgain', o.txGain], ['gain', 'digital', o.digitalGain]];
+    for (const [c, p, want] of params) {
       await setDabmodValue(c, p, String(want));
       const got = Number(await getDabmodValue(c, p));
       if (!(Number.isFinite(got) && Math.abs(got - want) <= Math.max(0.01, Math.abs(want) * 0.001))) {
         failed.push(`${c} ${p}: asked ${want}, now ${Number.isFinite(got) ? got : 'unknown'}`);
       }
+    }
+    const modeName = ['fix', 'max', 'var'][o.gainmode];   // gain mode: live too (remote control takes the name)
+    if (modeName) {
+      await setDabmodValue('gain', 'mode', modeName);
+      const gotMode = String((await getDabmodValue('gain', 'mode')) ?? '').trim();
+      if (gotMode !== modeName) failed.push(`gain mode: asked ${modeName}, now ${gotMode || 'unknown'}`);
     }
     if (failed.length) {
       logger.line('settings', `SDR output "${o.name}": live change incomplete (${failed.join(' · ')}) — saved, applied in full at the next Start`, 'WARN');
