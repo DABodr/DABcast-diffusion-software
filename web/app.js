@@ -2787,6 +2787,9 @@ async function saveMuxSettings() {
 const dlgPlayer = $('#dlgPlayer');
 const PL_DB_FLOOR = -60;
 const PL = { svcId: null, bufTimer: 0, key: '', useServer: false, lvTimer: 0, lv: [], lvSince: 0, lastDbs: null, flatSince: 0, audio: null, ctx: null, gain: null, an: [], buf: null, raf: 0, playing: false, peaks: [{ v: -99, hold: -99, at: 0 }, { v: -99, hold: -99, at: 0 }] };
+// station chosen in the player / mini player, kept across page reloads (this browser only)
+try { PL.svcId = localStorage.getItem('dabcast.playerStation') || null; } catch { /* storage blocked */ }
+const plRemember = () => { try { if (PL.svcId) localStorage.setItem('dabcast.playerStation', PL.svcId); } catch { /* storage blocked */ } };
 const plDirect = (svc) => ['ZMQ', 'EDI'].includes(String(svc?.input?.mode || '').toUpperCase());
 function plStatus(msg, err = false) {
   const el = $('#plStatus');
@@ -2882,7 +2885,7 @@ function plStep(d) {
   if (!list.length) return;
   const i = Math.max(0, list.findIndex((x) => x.id === PL.svcId));   // none chosen yet = the first (shown by the mini player)
   const id = list[(i + d + list.length) % list.length].id;
-  if (PL.playing) plPlay(id); else { PL.svcId = id; renderMiniPlayer(); }   // stopped (computer mini player): choose only
+  if (PL.playing) plPlay(id); else { PL.svcId = id; plRemember(); renderMiniPlayer(); }   // stopped (computer mini player): choose only
 }
 // Phone lock screen / notification: station, title, picture, play / stop (Media Session API)
 function plMediaSession(svc) {
@@ -3106,6 +3109,7 @@ function plPlay(id) {
   plEnsureAudio();
   PL.svcId = id || PL.svcId;
   if (!PL.svcId) return;
+  plRemember();
   PL.ctx?.resume?.();
   PL.playing = true;
   plResetMeters();
@@ -3152,7 +3156,7 @@ $('#plList')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-pl]');
   if (!b) return;
   PL.listOpen = false;   // phones: the list folds once a station is chosen
-  if (PL.playing) plPlay(b.dataset.pl); else { PL.svcId = b.dataset.pl; renderPlayer(); }
+  if (PL.playing) plPlay(b.dataset.pl); else { PL.svcId = b.dataset.pl; plRemember(); renderPlayer(); }
 });
 $('#plListToggle')?.addEventListener('click', () => { PL.listOpen = !PL.listOpen; renderPlayer(); });
 $('#plPlay')?.addEventListener('click', () => { if (PL.playing) plStop(); else plPlay(); });
