@@ -307,6 +307,9 @@ const META_LOCAL_INTERVAL_SEC = 5;
 // During a track cover, the station logo comes back every N seconds unless the service sets
 // metadata.logoEverySec (0 = cover only).
 const LOGO_EVERY_DEFAULT_SEC = 40;
+// Metadata mode 'PUSH': the playout software sends the item (/api/push/:id); it goes through the JSON path
+// with these fixed keys (the JSON key settings of the service are not used)
+const PUSH_META_KEYS = { artistKey: 'artist', titleKey: 'title', slsKey: 'cover', dlsKey: 'dls', typeKey: 'type', durationKey: 'duration', startKey: 'start' };
 
 export class AppState {
   constructor({ settings, dataDir, logger, processManager }) {
@@ -341,6 +344,9 @@ export class AppState {
     this._switchLocks = new Map();        // Per-service locks for URI switching
     this._probeTimer = null;              // Probe loop timer
     this._probeRunning = false;           // Guard flag for probe loop
+    this._pushedMeta = new Map();         // service id -> last item pushed by the playout (mode PUSH), kept across Start / Stop
+    this._pushedCovers = new Map();       // service id -> { token, buf } cover file pushed for that item
+    this._pushSeq = 0;
 
     this._initRuntime();
     this._imgBinLogged = false;
@@ -657,7 +663,7 @@ export class AppState {
       }
       // Cleanup cover.jpg when switching away from JSON mode
       const newMode = String(next.metadata.mode || 'NONE').toUpperCase();
-      if (newMode !== 'JSON') {
+      if (newMode !== 'JSON' && newMode !== 'PUSH') {
         const motDir = this._resolveMotDir(next);
         const coverPath = path.resolve(motDir, next.pad?.slideDir || 'slide', 'cover.jpg');
         if (safeExists(coverPath)) {
@@ -1413,6 +1419,41 @@ export class AppState {
    * Download and convert SLS image for a service (can be called outside ON AIR).
    * Returns true if a slide was saved.
    */
+  // Metadata pushed by the playout (/api/push/:id), service in metadata mode 'PUSH'. A push describes the
+  // item now on air (fields: normalizePushFields); applied at the next metadata tick (≤ 1 s).
+  pushMetadata(id, fields) {
+    const svc = this.preset.services.find((s) => s.id === id);
+    if (!svc) throw Object.assign(new Error('Service not found'), { status: 404 });
+    if (String(svc.metadata?.mode || '').toUpperCase() !== 'PUSH') {
+      throw Object.assign(new Error('This service does not take pushed metadata: choose "Push (API)" as titles source in its Metadata tab'), { status: 409 });
+    }
+    const item = { ...fields, start: new Date().toISOString() };
+    this._pushedMeta.set(id, item);
+    this._pushedCovers.delete(id);   // a new item: the previous cover file no longer applies
+    const rt = this.serviceRuntime.get(id);
+    if (rt) rt.lastMetaUpdateMs = 0;
+    this._logMeta(svc, 'push', `item received: "${[item.artist, item.title].filter(Boolean).join(' - ') || item.dls}"${item.cover ? ' + cover URL' : ''}`);
+    return item;
+  }
+
+  // Cover file for the item pushed last (JPEG / PNG / WebP bytes, checked by the route)
+  pushCover(id, buf) {
+    const svc = this.preset.services.find((s) => s.id === id);
+    if (!svc) throw Object.assign(new Error('Service not found'), { status: 404 });
+    if (String(svc.metadata?.mode || '').toUpperCase() !== 'PUSH') {
+      throw Object.assign(new Error('This service does not take pushed metadata: choose "Push (API)" as titles source in its Metadata tab'), { status: 409 });
+    }
+    const item = this._pushedMeta.get(id);
+    if (!item) throw Object.assign(new Error('Push the item (artist / title) before its cover'), { status: 409 });
+    const token = `push:${++this._pushSeq}`;
+    this._pushedCovers.set(id, { token, buf });
+    item.cover = token;
+    const rt = this.serviceRuntime.get(id);
+    if (rt) rt.lastMetaUpdateMs = 0;
+    this._logMeta(svc, 'push', `cover file received (${Math.round(buf.length / 1024)} kB)`);
+    return token;
+  }
+
   async downloadSlideForService(svc) {
     const slsUrl = String(svc.metadata?.slsUrl || '').trim();
     if (!slsUrl) return false;
@@ -1638,7 +1679,7 @@ export class AppState {
     const webCover = mode === 'STREAM' && svc.metadata?.coverLookup === 'web';
 
     // Cleanup cover.jpg when mode is not JSON
-    if (mode !== 'JSON' && !webCover) {
+    if (mode !== 'JSON' && mode !== 'PUSH' && !webCover) {
       rt.webCoverKey = undefined;   // option turned on again later: search the current song again
       const coverPath = path.resolve(slideDir, 'cover.jpg');
       if (safeExists(coverPath)) {
@@ -1673,26 +1714,30 @@ export class AppState {
         }
       }
       if (!dlsValue && defaultDlsAllowed) dlsValue = svc.metadata?.defaultDls || '';
-    } else if (mode === 'JSON') {
-      const url = String(svc.metadata?.url || '');
-      metaStatus = { ok: false, msg: 'no JSON URL' };
-      if (url) {
-        this._logMeta(svc, 'json', 'fetch URL OK', 'DEBUG');
-        const text = await this._fetchText(url);
+    } else if (mode === 'JSON' || mode === 'PUSH') {
+      // PUSH: same path, the item comes from the last push of the playout instead of a URL
+      const push = mode === 'PUSH';
+      const mk = push ? PUSH_META_KEYS : (svc.metadata || {});
+      const url = push ? '' : String(svc.metadata?.url || '');
+      const pushed = push ? this._pushedMeta.get(svc.id) : null;
+      metaStatus = { ok: false, msg: push ? 'waiting for the playout (nothing pushed yet)' : 'no JSON URL' };
+      if (url || pushed) {
+        if (!push) this._logMeta(svc, 'json', 'fetch URL OK', 'DEBUG');
+        const text = push ? JSON.stringify(pushed) : await this._fetchText(url);
         if (!text) {
           this._logMeta(svc, 'err', 'empty response from URL', 'WARN');
           metaStatus = { ok: false, msg: 'no answer from the JSON URL (or empty)' };
         } else {
           try {
             const data = JSON.parse(text);
-            const artistKey = svc.metadata?.artistKey || 'artist';
-            const titleKey = svc.metadata?.titleKey || 'title';
-            const slsKey = svc.metadata?.slsKey || 'slide';
+            const artistKey = mk.artistKey || 'artist';
+            const titleKey = mk.titleKey || 'title';
+            const slsKey = mk.slsKey || 'slide';
             const artist = resolveFirst(data, artistKey);
             const title = resolveFirst(data, titleKey);
             // 'DLS key' (optional): the text of the feed goes on air as it is, artist / title only place the
             // DL+ tags in it; empty key or empty text = "Artist - Title" (previous behaviour)
-            const dlsKey = svc.metadata?.dlsKey || '';
+            const dlsKey = mk.dlsKey || '';
             const freeDls = dlsKey ? resolveFirst(data, dlsKey) : '';
             dlsValue = freeDls || [artist, title].filter(Boolean).join(' - ');
             if (freeDls) dlsTags = { artist: cleanDlsText(artist), title: cleanDlsText(title) };
@@ -1711,16 +1756,16 @@ export class AppState {
               }
             }
             this._logMeta(svc, 'json', `${dlsKey ? `dls=${freeDls ? 'OK' : 'none'} ` : ''}artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? `yes${coverFrom}` : 'none'}`);
-            metaStatus = { ok: Boolean(freeDls || artist || title), msg: `JSON: ${dlsKey ? `DLS ${freeDls ? '✓' : '✗'} · ` : ''}artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? `✓${coverFrom}` : '✗'}` };
+            metaStatus = { ok: Boolean(freeDls || artist || title), msg: `${push ? 'Pushed' : 'JSON'}: ${dlsKey && !push ? `DLS ${freeDls ? '✓' : '✗'} · ` : ''}artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? `✓${coverFrom}` : '✗'}` };
             // Track over (ad / jingle while the API still returns the last song): logo + default text
             if (dlsValue) {
               if (rt.trackKey !== dlsValue) { rt.trackKey = dlsValue; rt.trackFirstSeenMs = Date.now(); rt.trackOverLogged = false; }
               // configured keys first, else the usual fields next to the title (start, duration, type)
               const near = (key, kind) => (key ? resolveFirst(data, key) : findNearTitle(data, titleKey, kind));
-              const itemType = classifyItemType(near(svc.metadata?.typeKey, 'type'));
-              const durationMs = parseDurationMs(near(svc.metadata?.durationKey, 'duration'));
+              const itemType = classifyItemType(near(mk.typeKey, 'type'));
+              const durationMs = parseDurationMs(near(mk.durationKey, 'duration'));
               const end = trackEndMs({
-                startMs: parseTimeMs(near(svc.metadata?.startKey, 'start')),
+                startMs: parseTimeMs(near(mk.startKey, 'start')),
                 durationMs,
                 firstSeenMs: rt.trackFirstSeenMs,
                 maxMin: svc.metadata?.trackMaxMin ?? 8,
@@ -1746,7 +1791,11 @@ export class AppState {
               if (coverUrl !== rt.currentSlsUrl || dlsChanged) {
                 this._logMeta(svc, 'sls', `download cover${dlsChanged ? ' (new track)' : ''}`, 'DEBUG');
                 const tmpPath = path.resolve(slideDir, 'cover_tmp');
-                const ok = await this._downloadImage(coverUrl, tmpPath);
+                // pushed cover file ('push:<n>'): written from memory, never downloaded
+                const pushedImg = push && coverUrl.startsWith('push:') ? this._pushedCovers.get(svc.id) : null;
+                const ok = coverUrl.startsWith('push:')
+                  ? Boolean(pushedImg && pushedImg.token === coverUrl && (() => { try { fs.writeFileSync(tmpPath, pushedImg.buf); return true; } catch { return false; } })())
+                  : await this._downloadImage(coverUrl, tmpPath);
                 let converted = false;
                 if (ok) {
                   const coverDest = path.resolve(slideDir, 'cover.jpg');
@@ -1822,8 +1871,8 @@ export class AppState {
       rt.currentDlsTags = dlsTagsKey;
     }
 
-    // Download and convert SLS to 320x240 JPEG (skip for JSON — handled inline above)
-    if (mode !== 'JSON') {
+    // Download and convert SLS to 320x240 JPEG (skip for JSON / PUSH — handled inline above)
+    if (mode !== 'JSON' && mode !== 'PUSH') {
       if (slsUrl && slsUrl !== rt.currentSlsUrl) {
         const ok = await this.downloadSlideForService(svc);
         if (ok) {
