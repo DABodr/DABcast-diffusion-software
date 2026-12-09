@@ -304,6 +304,9 @@ function quickTcpCheck(uri, timeoutMs = 1000) {
 // Metadata refresh period for modes that read local data (STREAM = ICY file written by
 // odr-audioenc, NONE = fixed text). URL modes use the service's 'Refresh (sec)'.
 const META_LOCAL_INTERVAL_SEC = 5;
+// JSON metadata URL: wait up to 8 s (the 2.5 s default of _fetchText stays for the rest). Some APIs take
+// 3-7 s to set up each HTTPS connection (radioradio.es TLS handshake): 2.5 s gave 'empty response' nearly every time
+export const META_JSON_TIMEOUT_MS = 8000;
 // During a track cover, the station logo comes back every N seconds unless the service sets
 // metadata.logoEverySec (0 = cover only).
 const LOGO_EVERY_DEFAULT_SEC = 40;
@@ -1723,7 +1726,7 @@ export class AppState {
       metaStatus = { ok: false, msg: push ? 'waiting for the playout (nothing pushed yet)' : 'no JSON URL' };
       if (url || pushed) {
         if (!push) this._logMeta(svc, 'json', 'fetch URL OK', 'DEBUG');
-        const text = push ? JSON.stringify(pushed) : await this._fetchText(url);
+        const text = push ? JSON.stringify(pushed) : await this._fetchText(url, META_JSON_TIMEOUT_MS);
         if (!text) {
           this._logMeta(svc, 'err', 'empty response from URL', 'WARN');
           metaStatus = { ok: false, msg: 'no answer from the JSON URL (or empty)' };
