@@ -287,6 +287,20 @@ export function parseNowPlaying(nowPlaying) {
     };
   }
 
+  const loose = splitLooseDash(str);
+  if (loose) return loose;
+
   // Fallback: treat entire string as title
   return { artist: '', title: str };
+}
+
+// Titles without the usual " - ": a spaced en / em dash ("A – T"), else the first dash with a space on one
+// side only ("B movie- Nowhere girl", "B movie -Nowhere girl"). A dash with no space at all is never a
+// separator (Jay-Z, a-ha, Anti-Hero): no DL+ rather than a wrong artist. null = nothing to split.
+export function splitLooseDash(text) {
+  const str = String(text || '');
+  const m = str.match(/^(.+?)\s+[–—]\s+(.+)$/) || str.match(/^(.+?)(?:\s+[-–—](?=\S)|(?<=\S)[-–—]\s+)(.+)$/);
+  if (!m) return null;
+  const artist = m[1].trim(), title = m[2].trim();
+  return artist && title ? { artist, title } : null;
 }
