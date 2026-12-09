@@ -1167,7 +1167,8 @@ dialog.mux-inline:focus { outline: none; }
 .net-grid .about-value { white-space: nowrap; }
 .net-grid .net-client { font-size: 12px; font-weight: 400; padding-left: 12px; margin-top: -4px; }
 .net-grid .about-value.net-client { padding-left: 0; }
-.modal-about .about-update-row { margin-top: 8px; }
+.modal-about .about-update-row { margin-top: 0; min-height: 0; }
+.about-version-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }   /* version + update badge on one line */
 @media (max-width: 820px) { .about-layout { grid-template-columns: 1fr; } }
 .sys-upcell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* service details ("?" of the phone action bar) */
