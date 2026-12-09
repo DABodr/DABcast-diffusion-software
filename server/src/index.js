@@ -35,6 +35,8 @@ import { streamService, missingPlayerTools, acquireListenerSlot, playerListeners
 import { createLoudnessQueue, LOUDNESS_DURATIONS } from './loudness.js';
 import { createPadMonitor } from './padMonitor.js';
 import { systemReport } from './systemCheck.js';
+import { muxNetOut } from './muxNetOut.js';
+import { buildMuxConfig } from './odr/muxBuilder.js';
 import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
 import {
   LoginAttemptLimiter,
@@ -1376,7 +1378,7 @@ function refreshOdrVersions() {
   app._odrVersionsCacheTs = Date.now();
 }
 
-app.get('/api/system/info', (req, res) => {
+app.get('/api/system/info', async (req, res) => {
   try {
     // Memory: read /proc/meminfo
     let memAvailableMb = null;
@@ -1407,11 +1409,23 @@ app.get('/api/system/info', (req, res) => {
       refreshOdrVersions();
     }
 
+    // Mux network output (Sys. info): measured per TCP client while ON AIR, estimated otherwise.
+    // ON AIR = the running current.mux; off air = the .mux the current settings would give.
+    let muxNet = null;
+    try {
+      const running = state.muxRunning === true;
+      const muxText = running
+        ? await fs.promises.readFile(path.resolve(dataDir, 'runtime', 'current.mux'), 'utf8')
+        : buildMuxConfig({ settings: state.settings, preset: state.preset });
+      muxNet = await muxNetOut({ muxText, running });
+    } catch { /* optional */ }
+
     res.json({
       memAvailableMb,
       cpuLoadPct,
       diskUsedPct,
-      versions: app._odrVersionsCache
+      versions: app._odrVersionsCache,
+      muxNet
     });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
