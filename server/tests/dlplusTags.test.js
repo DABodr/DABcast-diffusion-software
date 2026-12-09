@@ -3,7 +3,7 @@
 // (it converts the UTF-8 DLS file, one byte per character), not UTF-8 bytes.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildDlPlusFileContent, buildDlPlusForText } from '../src/utils/dlplus.js';
+import { buildDlPlusFileContent, buildDlPlusForText, parseNowPlaying } from '../src/utils/dlplus.js';
 
 const tags = (content) => (content.match(/^DL_PLUS_TAG=.*$/gm) || []);
 const payload = (content) => content.split('##### parameters } #####\n')[1];
@@ -46,5 +46,29 @@ describe('DL+ tags — length marker and EBU Latin positions', () => {
     const c = buildDlPlusFileContent({ artist: 'x'.repeat(126), title: 'Titre', maxPayloadLen: 128 });
     assert.ok(decode(c).every(([, s]) => s.length > 0));
     assert.ok(!tags(c).some((t) => t.startsWith('DL_PLUS_TAG=1')));
+  });
+});
+
+describe('parseNowPlaying: loose separators', () => {
+  it('" - " first, then a spaced en / em dash, then a dash spaced on one side only', () => {
+    assert.deepEqual(parseNowPlaying('B movie - Nowhere girl'), { artist: 'B movie', title: 'Nowhere girl' });
+    assert.deepEqual(parseNowPlaying('B movie- Nowhere girl'), { artist: 'B movie', title: 'Nowhere girl' });
+    assert.deepEqual(parseNowPlaying('B movie -Nowhere girl'), { artist: 'B movie', title: 'Nowhere girl' });
+    assert.deepEqual(parseNowPlaying('a-ha – Take On Me'), { artist: 'a-ha', title: 'Take On Me' });
+    assert.deepEqual(parseNowPlaying('Jay-Z- Empire State'), { artist: 'Jay-Z', title: 'Empire State' });
+    assert.deepEqual(parseNowPlaying('Artist - Song -Remix'), { artist: 'Artist', title: 'Song -Remix' });   // " - " wins
+  });
+
+  it('a dash with no space is never a separator: no DL+ rather than a wrong artist', () => {
+    for (const t of ['B movie-Nowhere girl', 'Anti-Hero', 'Jay-Z', '- Intro', 'Outro -', 'RADIO RADIO NETWORK']) {
+      assert.equal(parseNowPlaying(t).artist, '', t);
+    }
+  });
+
+  it('the DLS goes on air rewritten as "Artist - Title" with its tags', () => {
+    const { artist, title } = parseNowPlaying('B movie- Nowhere girl');
+    const out = buildDlPlusFileContent({ artist, title, url: '', offsetMode: 'chars', maxPayloadLen: 128 });
+    assert.match(out, /^B movie - Nowhere girl$/m);
+    assert.deepEqual(tags(out), ['DL_PLUS_TAG=4 0 6', 'DL_PLUS_TAG=1 10 11']);
   });
 });

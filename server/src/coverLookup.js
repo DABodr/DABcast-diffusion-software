@@ -4,6 +4,8 @@
 // result match the ICY title: no cover (logo on air) is better than a wrong one.
 // Pure module (fetch injectable), results cached in memory: one search per song.
 
+import { splitLooseDash } from './utils/dlplus.js';
+
 const CACHE_MAX = 300;
 const HIT_TTL_MS = 24 * 3600 * 1000;
 const MISS_TTL_MS = 6 * 3600 * 1000;
@@ -30,7 +32,7 @@ function mainArtist(s) {
 // "Artist - Title" (also – and —): first separator, both sides needed
 export function splitArtistTitle(text) {
   const m = String(text || '').match(/^(.+?)\s+[-–—]\s+(.+)$/);
-  if (!m) return null;
+  if (!m) return splitLooseDash(text);   // "B movie- Nowhere girl": same rule as the DL+ split
   const artist = m[1].trim(), title = m[2].trim();
   return artist && title ? { artist, title } : null;
 }

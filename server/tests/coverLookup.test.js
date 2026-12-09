@@ -31,6 +31,8 @@ test('splitArtistTitle: first " - ", dashes, nothing to split', () => {
   assert.deepEqual(splitArtistTitle('AC/DC – Back In Black - Live'), { artist: 'AC/DC', title: 'Back In Black - Live' });
   assert.equal(splitArtistTitle('RADIO RADIO NETWORK'), null);
   assert.equal(splitArtistTitle('Jay-Z'), null);   // hyphen without spaces
+  assert.deepEqual(splitArtistTitle('B movie- Nowhere girl'), { artist: 'B movie', title: 'Nowhere girl' });   // spaced on one side
+  assert.equal(splitArtistTitle('B movie-Nowhere girl'), null);
   assert.equal(splitArtistTitle(''), null);
 });
 
