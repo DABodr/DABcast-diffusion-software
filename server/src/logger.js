@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ensureDir } from './fsutil.js';
+import { isReportEvent, EVENTS_MAX_SIZE, EVENTS_MAX_FILES, EVENTS_STARTED_MSG } from './alertReport.js';
 
 const DEFAULT_MAX_SIZE = 10 * 1024 * 1024; // 10 MB
 const DEFAULT_MAX_FILES = 5;
@@ -11,7 +12,7 @@ const DEDUP_ERROR_WINDOW_MS = 300000;
 const DEDUP_ERROR_SCOPES = new Set(['sls', 'img', 'dls', 'probe']);
 
 export class FileLogger {
-  constructor(logFilePath, { maxSize = DEFAULT_MAX_SIZE, maxFiles = DEFAULT_MAX_FILES, notifier = null } = {}) {
+  constructor(logFilePath, { maxSize = DEFAULT_MAX_SIZE, maxFiles = DEFAULT_MAX_FILES, notifier = null, eventsLogPath = null } = {}) {
     this.logFilePath = logFilePath;
     this.maxSize = maxSize;
     this.maxFiles = maxFiles;
@@ -27,6 +28,17 @@ export class FileLogger {
       this._currentSize = fs.statSync(logFilePath).size;
     } catch {
       this._currentSize = 0;
+    }
+
+    // events.log: WARN / ERROR and a few INFO lines (isReportEvent) for the Alerts report, kept for months
+    // (2 MB × 3, append-only, own rotation) while this log keeps hours of DEBUG
+    this._events = null;
+    if (eventsLogPath) {
+      try {
+        const fresh = !fs.existsSync(eventsLogPath);
+        this._events = new FileLogger(eventsLogPath, { maxSize: EVENTS_MAX_SIZE, maxFiles: EVENTS_MAX_FILES });
+        if (fresh) this._events._write(`[${new Date().toISOString()}] [INFO] [report] ${EVENTS_STARTED_MSG}\n`);
+      } catch { this._events = null; }
     }
   }
 
@@ -65,7 +77,11 @@ export class FileLogger {
 
   _emit(scope, msg, level, recoveryKind = null) {
     const timestamp = new Date().toISOString();
-    this._write(`[${timestamp}] [${level}] [${scope}] ${msg}\n`);
+    const logLine = `[${timestamp}] [${level}] [${scope}] ${msg}\n`;
+    this._write(logLine);
+    if (this._events && isReportEvent(level, scope, msg)) {
+      try { this._events._write(logLine); } catch { /* the report journal never affects logging */ }
+    }
     if (!this.notifier) return;
 
     try {
@@ -74,6 +90,19 @@ export class FileLogger {
       const result = this.notifier.notify({ timestamp, level, scope, message: String(msg) });
       if (result && typeof result.catch === 'function') result.catch(() => {});
     } catch { /* remote notifications must never affect file logging */ }
+  }
+
+  // Clear report history (Alerts → Report): events.log and its rotations removed, the journal restarts
+  // with its marker line (the report then says "events recorded only since …"). dabweb.log untouched.
+  clearEvents() {
+    const ev = this._events;
+    if (!ev) return false;
+    for (let i = ev.maxFiles; i >= 1; i--) { try { fs.unlinkSync(`${ev.logFilePath}.${i}`); } catch { /* none */ } }
+    try { fs.unlinkSync(ev.logFilePath); } catch { /* none */ }
+    ev._currentSize = 0;
+    ev._writeCount = 0;
+    ev._write(`[${new Date().toISOString()}] [INFO] [report] ${EVENTS_STARTED_MSG}\n`);
+    return true;
   }
 
   // INFO line telling that an incident is over (kind: 'outputs' | 'services', see TelegramLogNotifier.recovery)
