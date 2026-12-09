@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encoderErrorLine, dabmuxErrorLine } from '../src/appState.js';
-import { AppState, parseTimeMs, parseDurationMs, trackEndMs, TRACK_END_GRACE_MS, classifyItemType, findNearTitle } from '../src/appState.js';
+import { AppState, META_JSON_TIMEOUT_MS, parseTimeMs, parseDurationMs, trackEndMs, TRACK_END_GRACE_MS, classifyItemType, findNearTitle } from '../src/appState.js';
 import { DEFAULT_SETTINGS } from '../src/defaults.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -210,6 +210,36 @@ describe('end of track (no cover / title stuck on air during ads)', () => {
     const flat = { now: { title: 'T', artist: 'A', Duration: '3:35', played_at: '2026-11-11T21:58:00Z' } };
     assert.equal(findNearTitle(flat, 'now.title', 'duration'), '3:35');
     assert.equal(findNearTitle(flat, 'now.title', 'start'), '2026-11-11T21:58:00Z');
+  });
+
+  it('JSON URL read with the long timeout: an API slow to connect (3 s) still answers', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-slowjson-'));
+    fs.mkdirSync(path.join(dir, 'presets'), { recursive: true });
+    fs.copyFileSync(demoPreset, path.join(dir, 'presets', 'demo.json'));
+    const state = new AppState({ settings: structuredClone(DEFAULT_SETTINGS), dataDir: dir, logger: { line() {} }, processManager: { isRunning: () => false } });
+    state._initRuntime();
+    state.muxRunning = true;
+    state.preset.services.forEach((s, i) => { s.enabled = i === 0; });
+    const svc = state.preset.services[0];
+    Object.assign(svc.metadata, { mode: 'JSON', url: 'http://api.invalid/now', artistKey: 'artist', titleKey: 'title', slsKey: '', defaultDls: 'Station', defaultDlsAllowed: true, intervalSec: 10 });
+    const timeouts = [];
+    state._fetchText = async (url, timeoutMs) => { timeouts.push(timeoutMs); return JSON.stringify({ artist: 'A', title: 'B' }); };
+    await state._updateMetadata();
+    assert.deepEqual(timeouts, [META_JSON_TIMEOUT_MS]);
+    assert.ok(META_JSON_TIMEOUT_MS >= 8000);
+    fs.rmSync(dir, { recursive: true, force: true });
+
+    // real fetch: answer after 3 s (radioradio.es: 3-7 s of TLS handshake) — empty with the old 2.5 s
+    const { createServer } = await import('node:http');
+    const srv = createServer((req, res) => setTimeout(() => { res.setHeader('content-type', 'application/json'); res.end('{"title":"T"}'); }, 3000));
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const url = `http://127.0.0.1:${srv.address().port}/now`;
+      assert.equal(await AppState.prototype._fetchText.call({}, url, META_JSON_TIMEOUT_MS), '{"title":"T"}');
+    } finally {
+      srv.closeAllConnections?.();
+      srv.close();
+    }
   });
 
   it('JSON still returning the last song after its end → logo + default DLS, then the next track', async () => {
