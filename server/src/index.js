@@ -25,6 +25,7 @@ import { AppState } from './appState.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder } from './slideImage.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
+import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES } from './alertReport.js';
 import { detectJsonKeys } from './utils/jsonKeys.js';
 import { SPI_SIZES, normalizeSpiSettings, spiLogosDir, spiSid, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, buildSpiCarousel, spiGeneratorStatus, SPI_ENSEMBLE, importSpiLogos, exportSpiBundle, importSpiBundle, loadSpiWebUrls, saveSpiWebUrl, renameSpiService } from './spi.js';
 import { EPG_SOURCES, loadEpgConfig, saveEpgEntry, readEpgCache, refreshEpgCache, epgProgrammes, xmltvChannels } from './spiEpg.js';
@@ -327,8 +328,10 @@ function withServiceNames(n) {
   };
 }
 
+const eventsLogPath = path.resolve(dataDir, 'logs', 'events.log');   // WARN / ERROR journal of the Alerts report
 logger = new FileLogger(path.resolve(dataDir, 'logs', 'dabweb.log'), {
-  notifier: withServiceNames(alertNotifier)
+  notifier: withServiceNames(alertNotifier),
+  eventsLogPath
 });
 const pm = new OdrProcessManager({ logger, odrBinDir: settings.odrBinDir, runtimeDir: path.resolve(dataDir, 'runtime') });
 
@@ -784,6 +787,83 @@ app.post('/api/webhook/test', async (req, res) => {
     res.json({ ok: true });
   } catch (e) {
     res.status(502).json({ error: String(e.message || e) });
+  }
+});
+
+// ── Alerts dialog, Report tab: daily / weekly / monthly summary of the events (alertReport.js) ──
+function reportChannels() {
+  return [telegramNotifier && 'Telegram', webhookNotifier && 'webhook'].filter(Boolean);
+}
+async function makeReport(frequency, end, manual) {
+  const from = periodStart(frequency, end);
+  const { events, coverFrom } = await readEvents(eventsLogPath, from, end);
+  const services = (state.preset?.services || []).filter((s) => s.enabled !== false).map((s) => ({ id: s.id, name: s.identity?.ps8 || '' }));
+  return buildReport({ events, coverFrom, services, from, to: end, frequency, manual });
+}
+// a long report goes in several messages (splitReport), in order (each channel sends its queue one by one)
+function sendReport(text) {
+  const parts = splitReport(text);
+  for (const message of parts) alertNotifier?.notifyAlways({ timestamp: new Date().toISOString(), level: '📋 REPORT', scope: 'report', message });
+  return parts.length;
+}
+let reportBusy = false;
+async function reportTick(now = new Date()) {
+  const cfg = normalizeReportSettings(settings.alertReport);
+  const at = reportDue(cfg, now);
+  if (!at || reportBusy) return;
+  reportBusy = true;
+  try {
+    settings.alertReport = { ...cfg, lastSentAt: now.toISOString() };
+    writeJson(settingsPath, settings);
+    if (!reportChannels().length) return logger.line('report', `${cfg.frequency} report not sent: no alert channel enabled (Telegram / webhook)`, 'WARN');
+    const n = sendReport(await makeReport(cfg.frequency, at, false));
+    logger.line('report', `${cfg.frequency} report sent (${reportChannels().join(' + ')}${n > 1 ? `, ${n} messages` : ''})`);
+  } catch (e) {
+    logger.line('report', `report failed: ${e.message || e}`, 'WARN');
+  } finally { reportBusy = false; }
+}
+setInterval(() => reportTick().catch(() => {}), 30000).unref?.();
+
+app.get('/api/alerts/report', (req, res) => {
+  res.json({ ...normalizeReportSettings(settings.alertReport), channels: reportChannels() });
+});
+app.put('/api/alerts/report', (req, res) => {
+  const b = req.body || {};
+  if (b.frequency !== undefined && !REPORT_FREQUENCIES.includes(b.frequency)) return res.status(400).json({ error: 'Unknown report frequency' });
+  if (b.time !== undefined && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(b.time))) return res.status(400).json({ error: 'Time must be HH:MM' });
+  const prev = normalizeReportSettings(settings.alertReport);
+  const next = normalizeReportSettings({ ...prev, ...b, lastSentAt: prev.lastSentAt });
+  // a new schedule starts from now: no report sent at once for a time already passed today
+  if (next.frequency !== prev.frequency || next.time !== prev.time) next.lastSentAt = new Date().toISOString();
+  settings.alertReport = next;
+  writeJson(settingsPath, settings);
+  logger.line('report', next.frequency === 'off' ? 'Report turned off' : `Report: ${next.frequency} at ${next.time}`);
+  res.json({ ...next, channels: reportChannels() });
+});
+// Clear report history: events.log emptied (the log of the Log tab is not touched)
+app.delete('/api/alerts/report/history', (req, res) => {
+  try {
+    if (!logger.clearEvents()) throw new Error('No report history');
+    logger.line('report', 'Report history cleared by user');
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  }
+});
+// Preview (preview: true) or send the report now, over the period of the chosen frequency (daily when off)
+app.post('/api/alerts/report/send', async (req, res) => {
+  try {
+    const f = req.body?.frequency;
+    const frequency = REPORT_FREQUENCIES.includes(f) && f !== 'off' ? f : 'daily';
+    const text = await makeReport(frequency, new Date(), true);
+    const parts = splitReport(text).length;
+    if (req.body?.preview) return res.json({ ok: true, text, parts });
+    if (!reportChannels().length) return res.status(400).json({ error: 'No alert channel enabled: turn on Telegram or the webhook first', text, parts });
+    sendReport(text);
+    logger.line('report', `report sent by hand (${reportChannels().join(' + ')}${parts > 1 ? `, ${parts} messages` : ''})`);
+    res.json({ ok: true, text, parts, channels: reportChannels() });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
   }
 });
 

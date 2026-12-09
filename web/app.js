@@ -950,6 +950,12 @@ function render() {
       badgeEl.classList.add('hidden');
     }
   }
+  // same condition: "1" on the Sys. info button (its update row is at the top of the window)
+  const sysBadge = $('#sysUpdateBadge');
+  if (sysBadge) {
+    sysBadge.classList.toggle('hidden', !_updateInfo?.updateAvailable);
+    sysBadge.title = _updateInfo?.updateAvailable ? `Update available: v${_updateInfo.latestVersion}` : '';
+  }
   const tx = (STATE.settings.dabmux?.txMode || 'EASYDAB');
   const ip = STATE.localIp || '127.0.0.1';
   const out = (tx === 'EASYDAB')
@@ -1236,6 +1242,17 @@ function updateActBar() {
   document.body.classList.toggle('has-actbar', Boolean(svc));
   if (!svc) return;
   $('#svcActName').textContent = svc.identity?.ps8 || svc.id;
+  // ▶ listens to this station in the mini player (ON AIR, service ON); ■ when it is the one playing
+  const play = bar.querySelector('[data-bar-play]');
+  if (play) {
+    const can = Boolean(STATE?.muxRunning) && svc.enabled !== false;
+    const here = PL.playing && PL.svcId === svc.id;
+    play.classList.toggle('hidden', !can && !here);
+    play.textContent = here ? '■' : '▶';
+    play.title = here ? 'Stop the player' : 'Listen to this station (mini player)';
+    play.setAttribute('aria-label', play.title);
+    play.classList.toggle('playing', here);
+  }
   for (const b of bar.querySelectorAll('[data-bar-act]')) {
     const src = row.querySelector(`[data-act="${b.dataset.barAct}"]`);
     b.disabled = !src || src.disabled;
@@ -1272,6 +1289,11 @@ function showSvcInfo(svc) {
 }
 $('#svcInfoBody')?.addEventListener('click', (e) => e.target.closest('.svcinfo-url')?.classList.toggle('open'));   // long stream address: 2 lines / all
 $('#svcActBar')?.addEventListener('click', (e) => {
+  if (e.target.closest('[data-bar-play]')) {
+    if (!selectedServiceId) return;
+    if (PL.playing && PL.svcId === selectedServiceId) plStop(); else { plPlay(selectedServiceId); renderMiniPlayer(); }
+    return;
+  }
   if (e.target.closest('[data-bar-info]')) {
     const svc = selectedServiceId && STATE?.preset?.services.find((s) => s.id === selectedServiceId);
     if (svc) showSvcInfo(svc);
@@ -1520,6 +1542,7 @@ function openDialogFor(service) {
   if ($('#f_drift')) $('#f_drift').value = service?.input?.driftComp === true ? '1' : '0';
   $('#f_gain').value = service?.audio?.gainDb ?? 0;
   $('#f_codec').value = service?.audio?.codec || 'HE-AAC v1 (SBR)';
+  resetInfo($('#dlgService'));   // codec advice opens hidden (ⓘ)
   // New service: 40 bytes (58 took ~13 % of an 88 kbps HE-AAC stream; 40 still sends a 15 kB cover in ~16 s)
   $('#f_padsize').value = service ? (service.dab?.padSize ?? 58) : 40;
   $('#f_slideshow').value = service?.pad?.sls?.enabled === false ? '0' : '1';
@@ -2989,6 +3012,7 @@ function plNowPlaying(svc) {
 // with ▶. No animation (CPU on a Pi): text and picture only, updated with the page refresh.
 const MP_DESKTOP = window.matchMedia('(min-width: 821px)');
 function renderMiniPlayer() {
+  updateActBar();   // phones: ▶ / ■ of the selected service follows the player
   const el = $('#miniPlayer');
   if (!el) return;
   const list = plServices();
@@ -4563,6 +4587,7 @@ async function showTelegram() {
     try { wh = await api('/api/webhook'); fillWebhook(wh); } catch { /* older server: Telegram only */ }
     $('#alDotTelegram').className = `al-dot ${config.enabled && config.configured ? 'on' : 'off'}`;
     $('#alDotWebhook').className = `al-dot ${wh?.enabled && wh?.configured ? 'on' : 'off'}`;
+    try { fillReport(await api('/api/alerts/report')); } catch { /* older server: no Report tab content */ }
     alShowTab(wh?.enabled && !config.enabled ? 'webhook' : 'telegram');
     dlgTelegram.showModal();
   } catch (err) {
@@ -4593,6 +4618,7 @@ async function saveTelegramConfig({ close = true } = {}) {
       : 'No token saved.';
     renderTelegramStatus(result);
     showToast('Telegram configuration saved', 'success');
+    refreshAlertsDot();
     if (close) dlgTelegram.close();
     return true;
   } catch (err) {
@@ -4603,6 +4629,15 @@ async function saveTelegramConfig({ close = true } = {}) {
 }
 
 $('#btnTelegram')?.addEventListener('click', showTelegram);
+$('#btnAuthTile')?.addEventListener('click', () => $('#btnAuth')?.click());   // phones: Settings tile = the ⚙ button
+// header: green dot on Alerts while Telegram or the webhook sends alerts (read at load and after each save)
+async function refreshAlertsDot() {
+  const dot = $('#alertsDot');
+  if (!dot) return;
+  const on = (c) => Boolean(c?.enabled && c?.configured);
+  const [tg, wh] = await Promise.all([api('/api/telegram').catch(() => null), api('/api/webhook').catch(() => null)]);
+  dot.classList.toggle('hidden', !(on(tg) || on(wh)));
+}
 dlgTelegram?.querySelectorAll('[data-action="telegram-cancel"]').forEach((b) => b.addEventListener('click', () => dlgTelegram.close()));
 $('#btnToggleTelegramToken')?.addEventListener('click', () => {
   const input = $('#tg_token');
@@ -4632,6 +4667,7 @@ const WEBHOOK_HELP = {
 function alShowTab(tab) {
   $('#alTelegram').classList.toggle('hidden', tab !== 'telegram');
   $('#alWebhook').classList.toggle('hidden', tab !== 'webhook');
+  $('#alReport')?.classList.toggle('hidden', tab !== 'report');
   document.querySelectorAll('#alTabs [data-al]').forEach((b) => {
     b.classList.toggle('active', b.dataset.al === tab);
     b.setAttribute('aria-selected', b.dataset.al === tab ? 'true' : 'false');
@@ -4685,6 +4721,7 @@ async function saveWebhookConfig({ close = true, quiet = false } = {}) {
     $('#webhookUrlHint').textContent = result.configured ? `Address saved (${result.urlHint}). Leave blank to keep it.` : 'No address saved.';
     renderWebhookStatus(result);
     if (!quiet) showToast('Webhook configuration saved', 'success');
+    refreshAlertsDot();
     if (close) dlgTelegram.close();
     return true;
   } catch (err) {
@@ -4705,6 +4742,78 @@ $('#btnWebhookTest')?.addEventListener('click', async () => {
     errEl.classList.remove('hidden');
   }
 });
+
+// ── Alerts dialog, Report tab: daily / weekly / monthly summary sent through the alert channels ──
+const REPORT_LABEL = { daily: 'every day', weekly: 'every Monday', monthly: 'on the 1st of each month' };
+function renderReportStatus(cfg) {
+  const st = $('#reportStatus');
+  const ch = (cfg.channels || []).join(' + ');
+  if (cfg.frequency === 'off') st.innerHTML = '<div class="info-row"><span class="pill off">OFF</span> No scheduled report.</div>';
+  else if (!ch) st.innerHTML = `<div class="info-row"><span class="pill warn">NO CHANNEL</span> Scheduled ${esc(REPORT_LABEL[cfg.frequency])} at ${esc(cfg.time)}, but Telegram and the webhook are off.</div>`;
+  else st.innerHTML = `<div class="info-row"><span class="pill ok">ACTIVE</span> Sent ${esc(REPORT_LABEL[cfg.frequency])} at ${esc(cfg.time)} to ${esc(ch)}.</div>`;
+  $('#alDotReport').className = `al-dot ${cfg.frequency !== 'off' && ch ? 'on' : 'off'}`;
+}
+function fillReport(cfg) {
+  $('#reportError').classList.add('hidden');
+  $('#rp_frequency').value = cfg.frequency || 'off';
+  $('#rp_time').value = cfg.time || '08:00';
+  $('#rpPreview').classList.add('hidden');
+  renderReportStatus(cfg);
+}
+// preview lines coloured from their mark (the messages keep the emoji only: no colour in messaging apps)
+const REPORT_LINE_CLASS = [['📋', 'rp-head'], ['📡', 'rp-head'], ['🔴', 'rp-err'], ['🟠', 'rp-warn'], ['🟡', 'rp-sys'], ['🟢', 'rp-ok'], ['  ', 'rp-detail'], ['(', 'rp-detail'], ['…', 'rp-detail']];
+function reportPreviewHtml(text) {
+  return text.split('\n').map((l) => {
+    const cls = REPORT_LINE_CLASS.find(([m]) => l.startsWith(m))?.[1];
+    if (!cls) return esc(l);
+    // the colour dots drawn in CSS: 🟠 🟡 🟢 are missing from many desktop fonts (empty squares)
+    const dot = /^(🔴|🟠|🟡|🟢) /u.exec(l);
+    return dot ? `<span class="${cls}"><i class="rp-dot"></i>${esc(l.slice(dot[0].length))}</span>` : `<span class="${cls}">${esc(l)}</span>`;
+  }).join('\n');
+}
+function reportError(err) {
+  const errEl = $('#reportError');
+  errEl.textContent = String(err?.message || err);
+  errEl.classList.remove('hidden');
+}
+async function saveReportConfig({ close = true } = {}) {
+  $('#reportError').classList.add('hidden');
+  try {
+    const cfg = await api('/api/alerts/report', { method: 'PUT', body: JSON.stringify({ frequency: $('#rp_frequency').value, time: $('#rp_time').value || '08:00' }) });
+    renderReportStatus(cfg);
+    showToast('Report settings saved', 'success');
+    if (close) dlgTelegram.close();
+    return true;
+  } catch (err) { reportError(err); return false; }
+}
+async function reportNow(preview) {
+  $('#reportError').classList.add('hidden');
+  const btn = $(preview ? '#btnReportPreview' : '#btnReportSend');
+  btn.disabled = true;
+  try {
+    const r = await api('/api/alerts/report/send', { method: 'POST', body: JSON.stringify({ preview, frequency: $('#rp_frequency').value }) });
+    const pre = $('#rpPreview');
+    pre.innerHTML = reportPreviewHtml(r.text || '')
+      + (r.parts > 1 ? `\n\n<span class="rp-detail">— sent in ${r.parts} messages (channel size limit) —</span>` : '');
+    pre.classList.remove('hidden');
+    if (!preview) showToast(`Report sent to ${(r.channels || []).join(' + ')}${r.parts > 1 ? ` (${r.parts} messages)` : ''}`, 'success');
+  } catch (err) { reportError(err); }
+  finally { btn.disabled = false; }
+}
+$('#btnReportSave')?.addEventListener('click', () => saveReportConfig());
+$('#btnReportPreview')?.addEventListener('click', () => reportNow(true));
+$('#btnReportClear')?.addEventListener('click', async () => {
+  if (!confirm('Clear the report history?\n\nThe next reports will only cover the events from now on. The log of the Log tab is not touched.')) return;
+  $('#reportError').classList.add('hidden');
+  try {
+    await api('/api/alerts/report/history', { method: 'DELETE' });
+    showToast('Report history cleared', 'success');
+    if (!$('#rpPreview').classList.contains('hidden')) reportNow(true);
+  } catch (err) { reportError(err); }
+});
+// the preview already shown follows the period chosen (nothing sent)
+$('#rp_frequency')?.addEventListener('change', () => { if (!$('#rpPreview').classList.contains('hidden')) reportNow(true); });
+$('#btnReportSend')?.addEventListener('click', () => reportNow(false));
 
 // events
 $('#btnAbout').addEventListener('click', showAbout);
@@ -5761,6 +5870,7 @@ fileImportService?.addEventListener('change', async (e) => {
 
 // periodic refresh for live status
 refresh();
+refreshAlertsDot();
 let refreshTimer = setInterval(refresh, 2500);
 
 // Update check: once at startup (after first state load), then every hour
