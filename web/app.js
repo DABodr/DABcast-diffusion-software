@@ -4019,6 +4019,47 @@ function renderAboutGrid(grid, info) {
   // ODR versions: shown in the System and components card (binary versions kept for source builds)
   if (info.versions) _odrBinVersions = info.versions;
   grid.innerHTML = html;
+  renderMuxNet($('#aboutMuxNet'), info.muxNet);
+}
+
+// What odr-dabmux sends out of the computer (/api/system/info muxNet): measured per TCP client
+// ON AIR, estimated for UDP and off air. Local clients (player, odr-dabmod) are not counted.
+function renderMuxNet(el, net) {
+  if (!el) return;
+  if (!net?.outputs?.length) { el.innerHTML = ''; return; }
+  const kb = (v) => `${Math.round(v).toLocaleString()} kbit/s`;
+  const outs = STATE?.settings?.dabmux?.outputs || [];
+  const conf = (o) => outs.find((x) => x.id === o.id) || (o.kind === 'zmq' ? outs.find((x) => x.type === 'zmq' && x.port === o.port) : null);
+  const rows = net.outputs.filter((o) => {
+    const t = conf(o)?.type;
+    if (t === 'hackrf' || t === 'sdr') return o.clients.length > 0;   // local odr-dabmod: never leaves the PC
+    if (o.monitor) return o.clients.length > 0;                        // ETI monitoring: shown only with a remote client
+    return true;
+  });
+  // narrow card (≤ 340 px): numbers only in the right column, one indented line per client below its output
+  const row = (l, v, cls = '', tip = '') => `<span class="about-label${cls}"${tip ? ` title="${esc(tip)}"` : ''}>${l}</span><span class="about-value${cls}">${v}</span>`;
+  const mut = (t) => `<span class="muted">${esc(t)}</span>`;
+  const MAX_CLIENTS = 4;
+  const tip = 'Payload sent by odr-dabmux, IP / TCP / UDP headers not included (+3-5 %). TCP: measured on each connection; UDP and off air: estimated from the bit rates.';
+  let html = `<hr class="about-sep"><div class="mux-stats-title" title="${esc(tip)}">Mux network output <span class="muted">ⓘ</span></div><div class="about-grid net-grid">`;
+  if (net.running) html += row('Total leaving the PC', `<b>${esc(kb(net.totalKbps))}</b>`);
+  else html += row(mut('Off air: estimate per client'), '');
+  for (const o of rows) {
+    const kind = o.kind === 'edi' ? `EDI/${o.proto.toUpperCase()}` : o.kind === 'zmq' ? 'ZMQ' : o.monitor ? 'ETI monitor' : 'ETI/TCP';
+    const name = conf(o)?.name;
+    const where = o.proto === 'udp' ? ` →\u00a0${o.dest}:${o.port}` : `\u00a0:${o.port}`;
+    const label = esc(`${name ? `${name} · ` : ''}${kind}${where}`);
+    const est = `≈ ${kb(o.estimateKbps)}`;
+    if (!net.running) { html += row(label, mut(est)); continue; }
+    if (o.proto === 'udp') { html += row(label, o.local ? mut('local') : mut(est), '', o.local ? 'Sent to this PC only' : 'UDP: estimated'); continue; }
+    if (!o.clients.length) { html += row(label, mut('no client'), '', `No remote client connected (${est} each)`); continue; }
+    const sum = o.clients.reduce((t, c) => t + (c.kbps ?? o.estimateKbps), 0);
+    html += row(label, esc(kb(sum)));
+    for (const c of o.clients.slice(0, MAX_CLIENTS)) html += row(`→\u00a0${esc(c.peer)}`, c.kbps != null ? esc(kb(c.kbps)) : mut(est), ' net-client');
+    if (o.clients.length > MAX_CLIENTS) html += row(mut(`+${o.clients.length - MAX_CLIENTS} more`), '', ' net-client', o.clients.slice(MAX_CLIENTS).map((c) => c.peer).join(', '));
+  }
+  html += '</div>';
+  el.innerHTML = html;
 }
 
 function renderAboutUpdateRow(container) {
@@ -4058,7 +4099,7 @@ function renderMuxStats(container, stats) {
   }
   html += '<div class="mux-stats-grid">';
   for (const inp of entries) {
-    html += `<span class="mux-stat-label">${esc(inp.name)}</span>`;
+    html += `<span class="mux-stat-label" title="${esc(inp.name)}">${esc(inp.name)}</span>`;
     html += `<span>${bufTag(inp, true)}</span>`;
     html += `<span class="mux-stat-pct">U ${inp.underruns ?? 0} · O ${inp.overruns ?? 0} · ${inp.peakLeft ?? '—'}/${inp.peakRight ?? '—'} dB</span>`;
   }

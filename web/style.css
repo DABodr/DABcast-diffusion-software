@@ -631,11 +631,11 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .legal-text { font-size: 13px; line-height: 1.5; margin: 0; color: var(--text); }
 .mux-stats-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 10px; }
 .mux-stats-off { font-size: 12px; color: var(--muted); }
-.mux-stats-grid { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; font-size: 12px; }
-.mux-stat-label { color: var(--muted); white-space: nowrap; }
+.mux-stats-grid { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 10px; align-items: center; font-size: 12px; }   /* narrow card: name + state, counters below */
+.mux-stat-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; padding-top: 5px; }
 .mux-stat-bar-wrap { background: var(--surface2); border-radius: 3px; height: 6px; overflow: hidden; }
 .mux-stat-bar { height: 100%; border-radius: 3px; transition: width .4s ease; }
-.mux-stat-pct { font-variant-numeric: tabular-nums; color: #fff; font-weight: 600; white-space: nowrap; }
+.mux-stat-pct { grid-column: 1 / -1; font-variant-numeric: tabular-nums; color: var(--text); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mux-stat-warn { color: var(--yellow); font-weight: 700; }
 .about-update-row { margin-top: 14px; min-height: 20px; }
 .about-update-badge { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; }
@@ -976,6 +976,7 @@ input[type="file"]::file-selector-button { background: var(--surface3); color: v
 .ur-badge { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.5; background: rgba(241,196,15,.16); color: var(--yellow); vertical-align: middle; cursor: help; white-space: nowrap; }
 .ur-badge.quiet { opacity: .55; }
 .mux-stats-grid .buf-tag { margin-left: 0; }
+.mux-stats-grid > span:nth-child(3n+2) { justify-self: end; padding-top: 5px; }   /* state tag, right-aligned */
 @media (max-width: 820px) { .buf-tag { display: none; } }
 /* Drop-down list of the dialogs (see _selPop in app.js) */
 .sel-pop { position: fixed; z-index: 1000; overflow-y: auto; background: var(--surface2); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 6px 20px rgba(0,0,0,.5); padding: 4px 0; font-size: 13px; color: var(--text); }
@@ -1162,6 +1163,10 @@ dialog.mux-inline:focus { outline: none; }
 .about-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--bg-soft); min-width: 0; }
 .about-card-title { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin-bottom: 10px; }
 .about-card .about-grid { margin-top: 0; }
+.net-grid .about-label { min-width: 0; overflow-wrap: anywhere; }
+.net-grid .about-value { white-space: nowrap; }
+.net-grid .net-client { font-size: 12px; font-weight: 400; padding-left: 12px; margin-top: -4px; }
+.net-grid .about-value.net-client { padding-left: 0; }
 .modal-about .about-update-row { margin-top: 8px; }
 @media (max-width: 820px) { .about-layout { grid-template-columns: 1fr; } }
 .sys-upcell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
