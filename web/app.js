@@ -890,11 +890,13 @@ function renderStats(cap) {
   const bufBad = settled.filter((i) => i.state === 'NoData' || (i.state === 'Silence' && !i.noLevels)).length;
   const bufUnstable = settled.filter((i) => i.state === 'Unstable' && i.recentGlitch).length;
   const alarms = warn + err + bufBad;
+  // data-detail: the card in one line, shown under the compact grid of phones when the card is tapped
+  const plain = (h) => String(h).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
   const card = (title, val, sub, valCls = '', tip = '', attrs = '') =>
-    `<div class="stat-card"${tip ? ` title="${esc(tip)}"` : ''}${attrs}><div class="stat-title">${title}</div><div class="stat-val ${valCls}">${val}</div><div class="stat-sub">${sub}</div></div>`;
+    `<div class="stat-card" data-stat="${esc(title)}" data-detail="${esc(`${title}: ${plain(val)} · ${plain(sub)}`)}"${tip ? ` title="${esc(tip)}"` : ''}${attrs}><div class="stat-title">${title}</div><div class="stat-val ${valCls}">${val}</div><div class="stat-sub">${sub}</div></div>`;
   const html = [
     card('Ensemble', esc(ens.label || '—'), `${esc(ens.idHex || '')} · ${muxSub}`, 'stat-val-sm'),
-    card('Capacity', `${cap.totalCu} / ${cap.maxCu} CU`,
+    card('Capacity', `${cap.totalCu}<span class="stat-of"> / ${cap.maxCu}<span class="stat-cu"> CU</span></span>`,
       `<div class="stat-bar"><div class="stat-bar-fill ${capCls}" style="width:${Math.min(ratio * 100, 100).toFixed(0)}%"></div></div>${Math.round(ratio * 100)} %${cap.dataCu ? ` · audio ${cap.totalCu - cap.dataCu}, SPI ${cap.dataCu}` : ''}`, capCls),
     card('Services', `${enabled.length}`, `enabled / ${all.length}`, ''),
     card('Encoders', STATE.muxRunning ? `${running}` : '—', STATE.muxRunning ? `running / ${enabled.length}` : 'off air', STATE.muxRunning && running === enabled.length ? 'cap-ok' : ''),
@@ -909,7 +911,25 @@ function renderStats(cap) {
     card('Alarms', `${alarms}`, alarms ? `${warn} warning · ${err} error · ${bufBad} mux input` : 'none', alarms ? (err ? 'cap-bad' : 'cap-warn') : 'cap-ok'),
   ].join('');
   if (el._last !== html) { el.innerHTML = html; el._last = html; }
+  statDetailSync();
 }
+// Phones: a tap on a stat card shows its detail line under the grid (a 2nd tap closes it); the
+// selection survives the refreshes. Mux inputs keeps its action (opens Levels).
+let _statSel = '';
+function statDetailSync() {
+  const box = $('#statDetail');
+  if (!box) return;
+  const c = _statSel && $('#statsRow')?.querySelector(`.stat-card[data-stat="${CSS.escape(_statSel)}"]`);
+  $('#statsRow')?.querySelectorAll('.stat-card').forEach((x) => x.classList.toggle('sel', x === c));
+  box.textContent = c ? c.dataset.detail : '';
+  box.classList.toggle('hidden', !c);
+}
+$('#statsRow')?.addEventListener('click', (e) => {
+  const c = e.target.closest('.stat-card');
+  if (!c || c.dataset.act || !window.matchMedia('(max-width: 820px)').matches) return;
+  _statSel = _statSel === c.dataset.stat ? '' : c.dataset.stat;
+  statDetailSync();
+});
 
 function render() {
   renderMuxSummary();
