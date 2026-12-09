@@ -310,8 +310,25 @@ let webhookNotifier = buildWebhookNotifier(webhookConfig);
 // every alert channel behind the logger (and the update reports)
 let alertNotifier = combineNotifiers(telegramNotifier, webhookNotifier);
 
+// Alerts: a service scope also gets its PS8, as in the log view (app.js): svc:22DE:meta → 22DE RRN+:meta.
+// The log file keeps svc:<id>. Names come from the current preset (set once the state exists).
+let alertServiceName = () => '';
+function labelAlertScope(entry) {
+  const m = /^svc:([^:]+)(.*)$/.exec(entry?.scope || '');
+  const name = m ? String(alertServiceName(m[1]) || '').trim() : '';
+  return name ? { ...entry, scope: `${m[1]} ${name}${m[2]}` } : entry;
+}
+function withServiceNames(n) {
+  if (!n) return n;
+  return {
+    notify: (e) => n.notify(labelAlertScope(e)),
+    notifyAlways: (e) => n.notifyAlways?.(labelAlertScope(e)),
+    notifyRecovery: (kind, e) => n.notifyRecovery?.(kind, labelAlertScope(e)) ?? false,
+  };
+}
+
 logger = new FileLogger(path.resolve(dataDir, 'logs', 'dabweb.log'), {
-  notifier: alertNotifier
+  notifier: withServiceNames(alertNotifier)
 });
 const pm = new OdrProcessManager({ logger, odrBinDir: settings.odrBinDir, runtimeDir: path.resolve(dataDir, 'runtime') });
 
@@ -467,6 +484,7 @@ function regenerateBandedLogos() {
 regenerateBandedLogos();
 
 const state = new AppState({ settings, dataDir, logger, processManager: pm });
+alertServiceName = (id) => (state.preset?.services || []).find((s) => s.id === id)?.identity?.ps8 || '';
 
 // static web
 // no-cache: the browser checks its copy at each load (ETag, 304 when unchanged) — after an update the
@@ -684,7 +702,7 @@ app.put('/api/telegram', (req, res) => {
     telegramConfig = next;
     telegramNotifier = buildTelegramNotifier(telegramConfig);
     alertNotifier = combineNotifiers(telegramNotifier, webhookNotifier);
-    logger.notifier = alertNotifier;
+    logger.notifier = withServiceNames(alertNotifier);
     logger.line('telegram', next.enabled ? 'Telegram notifications enabled' : 'Telegram notifications disabled');
     res.json({ ok: true, enabled: next.enabled, configured: Boolean(next.token && next.chatId) });
   } catch (e) {
@@ -751,7 +769,7 @@ app.put('/api/webhook', (req, res) => {
     webhookConfig = next;
     webhookNotifier = buildWebhookNotifier(webhookConfig);
     alertNotifier = combineNotifiers(telegramNotifier, webhookNotifier);
-    logger.notifier = alertNotifier;
+    logger.notifier = withServiceNames(alertNotifier);
     logger.line('webhook', next.enabled ? `Webhook notifications enabled (${format})` : 'Webhook notifications disabled');
     res.json({ ok: true, enabled: next.enabled, configured: Boolean(next.url), urlHint: next.url ? webhookHint(next.url) : '' });
   } catch (e) {
