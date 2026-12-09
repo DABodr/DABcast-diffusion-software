@@ -171,3 +171,47 @@ describe('odr-dabmod remote control: live settings (SDR Apply now)', () => {
     assert.equal(received.length, before, 'nothing sent to odr-dabmod');
   });
 });
+
+// hackrf_transfer reports no HackRF at Start: the mux stopped even with other outputs on air (EasyDAB…)
+describe('HackRF missing at start', () => {
+  async function start(others) {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-hk-'));
+    const spawns = {};
+    const lines = [];
+    const f = {
+      muxRunning: true, muxStatus: 'on', lastError: null, _modRestarting: false,
+      _modState: { lastFrames: -1, lastProgressMs: Date.now(), failing: false, failingSinceMs: 0, restartAfterMs: 0, attempts: 0 },
+      dataDir: dir, runtimeDir: dir,
+      logger: { line: (scope, msg, lvl = 'INFO') => lines.push(`${lvl} ${msg}`) },
+      pm: { spawn: (key, bin, args, opts) => { spawns[key] = opts; } },
+      _localSoapy: () => false,
+      _otherOutputsOn: () => others,
+      stopped: 0,
+      stopMux: async () => { f.stopped++; },
+    };
+    AppState.prototype._spawnLocalModulator.call(f, { hk: { type: 'hackrf', dabBlock: '7A', txGain: 20 }, ediPort: 13090 });
+    spawns['mux:hackrf_transfer'].onStderr('hackrf_open() failed: HackRF not found (-5)');
+    fs.rmSync(dir, { recursive: true, force: true });
+    return { f, lines };
+  }
+
+  it('other outputs on: the mux stays ON AIR, the HackRF output fails, the watchdog retries in 30 s', async () => {
+    const { f, lines } = await start(true);
+    assert.equal(f.stopped, 0, 'mux not stopped');
+    assert.equal(f.muxStatus, 'on');
+    assert.equal(f.lastError, null);
+    assert.equal(f._modState.failing, true, 'shown on the HackRF output, reported once');
+    assert.ok(f._modState.restartAfterMs - Date.now() > 25000, 'next try in 30 s');
+    assert.ok(lines.some((l) => l === 'ERROR HackRF not detected — please connect HackRF device'));
+  });
+
+  it('HackRF alone: Start fails as before', async () => {
+    const { f } = await start(false);
+    assert.equal(f.stopped, 1);
+    assert.equal(f.muxStatus, 'fail');
+    assert.match(f.lastError, /HackRF not detected/);
+  });
+});

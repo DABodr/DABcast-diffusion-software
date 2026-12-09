@@ -2010,6 +2010,13 @@ export class AppState {
             // watchdog restart of the chain: keep the mux (and the other outputs) on air, retry later
             if (this._modState?.attempts) { this.logger.line('mux', `${msg} (retry ${this._modState.attempts})`, 'WARN'); return; }
             this.logger.line('mux', msg, 'ERROR');
+            if (this._otherOutputsOn()) {
+              // other outputs (EasyDAB, EDI…) on air: the mux stays ON AIR, the HackRF output alone shows
+              // the error and the watchdog restarts the chain every MOD_RETRY_MS until the HackRF is plugged in
+              const st = this._modState;
+              if (st && !st.failing) Object.assign(st, { failing: true, failingSinceMs: Date.now(), restartAfterMs: Date.now() + MOD_RETRY_MS });
+              return;
+            }
             this.lastError = msg;
             this.muxStatus = 'fail';
             this.stopMux().catch(() => {});
