@@ -282,6 +282,38 @@ async function headOk(url, timeoutMs = 3000) {
   }
 }
 
+// HTTP checks of every stream the watchdog looks at, run at the same time: a tick then lasts as long as
+// the slowest check (≤ 2 × timeout). One after another, an unreachable address cost 6 s (HEAD + GET) and
+// 18 unreachable services with a backup held each tick for ~216 s: crashes were seen minutes late and
+// "previous iteration still running" was logged every 5 s.
+export async function checkStreams(urls, check = headOk) {
+  const uniq = [...new Set(urls.filter(Boolean))];
+  const results = await Promise.all(uniq.map((u) => Promise.resolve().then(() => check(u)).catch(() => false)));
+  return new Map(uniq.map((u, i) => [u, results[i] === true]));
+}
+
+// Run time of an encoder that died: up to its real exit, not up to the tick that notices it
+export function encoderRanMs(rt, now) {
+  if (!rt?.lastStartMs) return 0;
+  const end = rt.encExitMs && rt.encExitMs >= rt.lastStartMs ? rt.encExitMs : now;
+  return Math.max(0, end - rt.lastStartMs);
+}
+
+// Station logo (metadata slsUrl) that fails to download: retried after 1 min, then 2, 4… up to 1 h, instead
+// of at every metadata tick (a 404 logo was asked for every 5 s, all day long). A new address retries at once.
+export const SLS_RETRY_MIN_MS = 60000;
+export const SLS_RETRY_MAX_MS = 3600000;
+export function slsRetryDue(rt, url, now) {
+  const f = rt?.slsFail;
+  return !f || f.url !== url || now >= f.retryAtMs;
+}
+export function noteSlsFailure(rt, url, now) {
+  const fails = rt.slsFail?.url === url ? rt.slsFail.fails + 1 : 1;
+  const delay = Math.min(SLS_RETRY_MAX_MS, SLS_RETRY_MIN_MS * 2 ** (fails - 1));
+  rt.slsFail = { url, fails, retryAtMs: now + delay };
+  return delay;
+}
+
 // Quick TCP connectivity check (~1s). Returns true if a TCP connection succeeds.
 // For protocols without a TCP handshake (UDP, RTP, ALSA), returns true immediately
 // to let the audio probe decide.
@@ -1887,9 +1919,15 @@ export class AppState {
     // Download and convert SLS to 320x240 JPEG (skip for JSON / PUSH — handled inline above)
     if (mode !== 'JSON' && mode !== 'PUSH') {
       if (slsUrl && slsUrl !== rt.currentSlsUrl) {
-        const ok = await this.downloadSlideForService(svc);
-        if (ok) {
-          rt.currentSlsUrl = slsUrl;
+        if (slsRetryDue(rt, slsUrl, nowMs())) {
+          const ok = await this.downloadSlideForService(svc);
+          if (ok) {
+            rt.currentSlsUrl = slsUrl;
+            rt.slsFail = null;
+          } else {
+            const delay = noteSlsFailure(rt, slsUrl, nowMs());
+            this._logMeta(svc, 'sls', `logo retried in ${Math.round(delay / 60000)} min (failure ${rt.slsFail.fails} in a row)`);
+          }
         }
       } else if (!slsUrl && defaultSlsAllowed) {
         this._copyDefaultSls(slideDir);
@@ -2411,7 +2449,8 @@ export class AppState {
           if (lvl && rt) rt.audioLevels = lvl;
           const errLine = encoderErrorLine(text);
           if (errLine && rt) rt.encLastError = errLine;
-        }
+        },
+        onExit: () => { if (rt) rt.encExitMs = nowMs(); }
       });
     } catch (err) {
       try { await this.pm.stop(`svc:${svc.id}:padenc`); } catch { /* not running */ }
@@ -2475,7 +2514,11 @@ export class AppState {
             if (r) this.logger.line(`svc:${svc.id}`, `odr-dabmux input underruns: +${r.delta} in ${Math.max(1, Math.round(r.sinceMs / 60000))} min (total ${r.total}) — audio gaps on air: the input does not deliver its data in time`, 'WARN');
           }
         }
-        for (const svc of this.preset.services.filter((s) => s.enabled && s.watchdog?.enabled)) {
+        const watched = this.preset.services.filter((s) => s.enabled && s.watchdog?.enabled);
+        const isDirect = (s) => ['ZMQ', 'EDI'].includes((s.input?.mode || '').toUpperCase());
+        const streamOk = await checkStreams(watched.filter((s) => !isDirect(s))
+          .flatMap((s) => [s.input?.uri, s.input?.backupUri !== s.input?.uri ? s.input?.backupUri : null]));
+        for (const svc of watched) {
           const rt = this.serviceRuntime.get(svc.id);
           if (!rt) continue;
 
@@ -2491,8 +2534,8 @@ export class AppState {
 
           // Health check main & backup (always, for both alive/dead paths)
           const hasDistinctBackup = svc.input.backupUri && svc.input.backupUri !== svc.input.uri;
-          const okMain = await headOk(svc.input.uri);
-          const okBackup = hasDistinctBackup ? await headOk(svc.input.backupUri) : false;
+          const okMain = streamOk.get(svc.input.uri) === true;
+          const okBackup = hasDistinctBackup ? streamOk.get(svc.input.backupUri) === true : false;
           // Stop pressed during the HTTP checks above: the encoders were stopped on purpose, not crashed
           if (!this.muxRunning) break;
 
@@ -2501,7 +2544,7 @@ export class AppState {
           if (!encAlive && rt.encWasAlive) {
             rt.consecutiveCrashes = (rt.consecutiveCrashes || 0) + 1;
             rt.lastDeathMs = nowMs();
-            const ranMs = rt.lastStartMs ? (rt.lastDeathMs - rt.lastStartMs) : 0;
+            const ranMs = encoderRanMs(rt, rt.lastDeathMs);
             rt.status = 'ERROR';
             this.logger.line(`svc:${svc.id}`, `encoder died — crash #${rt.consecutiveCrashes}/${FAILOVER_CRASH_THRESHOLD}, ran ${Math.round(ranMs / 1000)}s, uri=${rt.activeUri}${rt.encLastError ? ` — ${rt.encLastError}` : ''}`, 'ERROR');
           }
@@ -2834,7 +2877,8 @@ export class AppState {
           if (lvl && rt) rt.audioLevels = lvl;
           const errLine = encoderErrorLine(text);
           if (errLine && rt) rt.encLastError = errLine;
-        }
+        },
+        onExit: () => { if (rt) rt.encExitMs = nowMs(); }
       });
 
       rt.lastStartMs = nowMs();
