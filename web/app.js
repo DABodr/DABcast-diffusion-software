@@ -2681,6 +2681,11 @@ function updatePushPanel() {
   ].join('\n');
   if ($('#btnPushSvcKey')) $('#btnPushSvcKey').disabled = !editingId;
   if (!editingId && $('#pushSvcKeyStatus')) $('#pushSvcKeyStatus').textContent = 'Save the station first, then create its key';
+  // key just created for this station: shown again when its dialog is reopened (the status line is shared)
+  if (editingId && _pushKeyShown?.scope === editingId && $('#pushSvcKeyStatus')) {
+    $('#pushSvcKeyStatus').textContent = `New key of this station (shown once, copy it now): ${_pushKeyShown.key}`;
+    $('#btnPushSvcKey').textContent = 'New key for this station';
+  }
   api(`/api/metadata/push-key${editingId ? `?service=${encodeURIComponent(editingId)}` : ''}`).then((r) => {
     if (_pushKeyShown?.scope !== '*') {
       if ($('#pushKeyStatus')) $('#pushKeyStatus').textContent = r.configured ? `Key for all stations set (${r.hint})` : 'Optional: one key accepted by every station';
