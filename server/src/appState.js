@@ -14,7 +14,7 @@ import { validateService } from './odr/validate.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
-import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText } from './utils/dlplus.js';
+import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText, stripTitleJunk } from './utils/dlplus.js';
 import { parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
@@ -1794,7 +1794,7 @@ export class AppState {
       const mtaPath = this._getMtaPath(svc);
       if (fs.existsSync(mtaPath)) {
         const line = fs.readFileSync(mtaPath, 'utf8').split('\n')[0] || '';
-        dlsValue = line.trim();
+        dlsValue = stripTitleJunk(line);   // junk codes some stations append ("… +l [7l3B]") left off the DLS
       }
       metaStatus = { ok: true, msg: dlsValue ? 'title from the stream (ICY)' : 'no title in the stream → default text' };
       if (webCover) this._streamWebCover(svc, rt, motDirAbs, slideDir, dlsValue);

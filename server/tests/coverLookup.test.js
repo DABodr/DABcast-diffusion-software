@@ -93,3 +93,32 @@ test('lookupCover: hit cached 24 h, then searched again', async () => {
   await lookupCover('A', 'Song', { fetchImpl: f, now: t0 + 25 * 3600e3 });
   assert.equal(f.calls.length, 2);
 });
+
+test('stripTitleJunk: trailing station codes removed, real title parts kept', async () => {
+  const { stripTitleJunk } = await import('../src/utils/dlplus.js');
+  assert.equal(stripTitleJunk('Barcella - Ton e-toile +l [7l3B]'), 'Barcella - Ton e-toile');
+  assert.equal(stripTitleJunk('Ton e-toile +l [7l3B]'), 'Ton e-toile');
+  assert.equal(stripTitleJunk('Artist - Song [a1b2c3]'), 'Artist - Song');
+  assert.equal(stripTitleJunk('Artist - Song +X'), 'Artist - Song');
+  for (const keep of ['Artist - Song [Live]', 'Artist - Song [Remix]', 'Artist - Song [2019]', 'Artist - Song (Radio Edit)',
+    'Artist - Song [2019 Remaster]', 'C+C Music Factory - Gonna Make You Sweat', 'Artist - Song [7l3B] (Live)', '[7l3B]', '']) {
+    assert.equal(stripTitleJunk(keep), keep);
+  }
+});
+
+test('namesMatch: title with a lost accent split by a dash ("e-toile" = "étoile")', () => {
+  assert.equal(namesMatch('Barcella', 'Ton étoile', 'Barcella', 'Ton e-toile'), true);
+  assert.equal(namesMatch('Barcella', 'Ton étoile', 'Barcella', 'Ta toile'), false);
+});
+
+test('lookupCover: junk at the end of the title is not searched for', async () => {
+  _clearCoverCache();
+  const urls = [];
+  const fetchImpl = async (url) => {
+    urls.push(url);
+    return { ok: true, json: async () => ({ results: [{ artistName: 'Barcella', trackName: 'Ton étoile', artworkUrl100: 'https://x/100x100bb.jpg' }] }) };
+  };
+  const r = await lookupCover('Barcella', 'Ton e-toile +l [7l3B]', { fetchImpl });
+  assert.equal(r.source, 'itunes');
+  assert.ok(!decodeURIComponent(urls[0]).includes('7l3B'));
+});

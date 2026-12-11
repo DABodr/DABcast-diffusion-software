@@ -4,7 +4,7 @@
 // result match the ICY title: no cover (logo on air) is better than a wrong one.
 // Pure module (fetch injectable), results cached in memory: one search per song.
 
-import { splitLooseDash } from './utils/dlplus.js';
+import { splitLooseDash, stripTitleJunk } from './utils/dlplus.js';
 
 const CACHE_MAX = 300;
 const HIT_TTL_MS = 24 * 3600 * 1000;
@@ -42,7 +42,9 @@ export function namesMatch(candArtist, candTitle, artist, title) {
   const cma = mainArtist(candArtist), ma = mainArtist(artist);
   const artistOk = Boolean(a && ca) && (ca === a || cma === ma || ca.includes(a) || a.includes(ca) || (ma.length >= 3 && ca.includes(ma)));
   const ct = normalizeName(candTitle), t = normalizeName(title);
-  const titleOk = Boolean(t && ct) && (ct === t || (t.length >= 4 && (ct.startsWith(t) || t.startsWith(ct))));
+  // spaces ignored too: "Ton e-toile" (accent lost upstream) = "Ton étoile"
+  const titleOk = Boolean(t && ct) && (ct === t || ct.replace(/ /g, '') === t.replace(/ /g, '')
+    || (t.length >= 4 && (ct.startsWith(t) || t.startsWith(ct))));
   return artistOk && titleOk;
 }
 
@@ -79,6 +81,8 @@ async function searchDeezer(fetchImpl, artist, title, timeoutMs) {
  * (not cached: retried later). Never throws.
  */
 export async function lookupCover(artist, title, { fetchImpl = fetch, timeoutMs = 4000, now = Date.now() } = {}) {
+  artist = stripTitleJunk(artist);   // "Ton e-toile +l [7l3B]" → "Ton e-toile": the junk made every search miss
+  title = stripTitleJunk(title);
   const key = `${normalizeName(artist)}|${normalizeName(title)}`;
   if (key === '|') return { url: '' };
   const c = cache.get(key);
