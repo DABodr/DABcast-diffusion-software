@@ -87,3 +87,36 @@ describe('_fetchText — Server-Sent Events feed (never-ending response)', () =>
     }
   });
 });
+
+describe('parseJsonFeed — JSON or JSONP', async () => {
+  const { parseJsonFeed } = await import('../src/utils/jsonKeys.js');
+  it('plain JSON unchanged', () => {
+    assert.deepEqual(parseJsonFeed('{"artist":"A","title":"T"}'), { artist: 'A', title: 'T' });
+    assert.deepEqual(parseJsonFeed(' [1,2] '), [1, 2]);
+  });
+  it('JSONP callback unwrapped (with or without ;, dotted names, newlines)', () => {
+    assert.deepEqual(parseJsonFeed('cb_1797({"title":"T"});'), { title: 'T' });
+    assert.deepEqual(parseJsonFeed('jQuery.player.cb(\n[{"a":1}]\n)'), [{ a: 1 }]);
+  });
+  it('neither JSON nor JSONP: throws as JSON.parse', () => {
+    assert.throws(() => parseJsonFeed('<html>'), SyntaxError);
+    assert.throws(() => parseJsonFeed('cb(<html>)'), SyntaxError);
+  });
+});
+
+describe('decodeHtmlEntities — artist / title of APIs', async () => {
+  const { decodeHtmlEntities } = await import('../src/utils/jsonKeys.js');
+  it('named, numeric and hex entities', () => {
+    assert.equal(decodeHtmlEntities('Simon &amp; Garfunkel'), 'Simon & Garfunkel');
+    assert.equal(decodeHtmlEntities('l&#39;amour'), "l'amour");
+    assert.equal(decodeHtmlEntities('&#x27;x&#x27;'), "'x'");
+    assert.equal(decodeHtmlEntities('Beyonc&eacute; &quot;Halo&quot;'), 'Beyoncé "Halo"');
+  });
+  it('escaped twice → decoded', () => {
+    assert.equal(decodeHtmlEntities('A &amp;amp; B'), 'A & B');
+  });
+  it('plain text, lone & and unknown entities unchanged', () => {
+    for (const s of ['R&B', 'Tom & Jerry', 'AC/DC', '&foo;', '&#0;', '', 'Ça c&apos;est'.slice(0, 2)]) assert.equal(decodeHtmlEntities(s), s);
+    assert.equal(decodeHtmlEntities(null), '');
+  });
+});

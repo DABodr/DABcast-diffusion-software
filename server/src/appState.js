@@ -15,6 +15,7 @@ import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
 import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText } from './utils/dlplus.js';
+import { parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
   ? __APP_VERSION__
@@ -1823,17 +1824,18 @@ export class AppState {
           metaStatus = { ok: false, msg: 'no answer from the JSON URL (or empty)' };
         } else {
           try {
-            const data = JSON.parse(text);
+            const data = parseJsonFeed(text);   // JSON, or JSONP 'callback({...})' unwrapped
             // list announcing the next item ahead (start in the future): keys moved to the item on air now
             const k = onAirItemKeys(data, { artistKey: mk.artistKey || 'artist', titleKey: mk.titleKey || 'title', slsKey: mk.slsKey || 'slide',
               dlsKey: mk.dlsKey || '', typeKey: mk.typeKey, durationKey: mk.durationKey, startKey: mk.startKey });
             const { artistKey, titleKey, slsKey } = k;
-            const artist = resolveFirst(data, artistKey);
-            const title = resolveFirst(data, titleKey);
+            // HTML entities left by some APIs ('Simon &amp; Garfunkel') decoded; cover URLs untouched
+            const artist = decodeHtmlEntities(resolveFirst(data, artistKey));
+            const title = decodeHtmlEntities(resolveFirst(data, titleKey));
             // 'DLS key' (optional): the text of the feed goes on air as it is, artist / title only place the
             // DL+ tags in it; empty key or empty text = "Artist - Title" (previous behaviour)
             const dlsKey = k.dlsKey;
-            const freeDls = dlsKey ? resolveFirst(data, dlsKey) : '';
+            const freeDls = dlsKey ? decodeHtmlEntities(resolveFirst(data, dlsKey)) : '';
             dlsValue = freeDls || [artist, title].filter(Boolean).join(' - ');
             if (freeDls) dlsTags = { artist: cleanDlsText(artist), title: cleanDlsText(title) };
             let coverUrl = resolveFirst(data, slsKey);
