@@ -1,7 +1,7 @@
 // Watchdog stream checks run together, real encoder run time, station logo retried with a growing delay
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkStreams, encoderRanMs, slsRetryDue, noteSlsFailure, SLS_RETRY_MIN_MS, SLS_RETRY_MAX_MS } from '../src/appState.js';
+import { checkStreams, encoderRanMs, slsRetryDue, noteSlsFailure, SLS_RETRY_MIN_MS, SLS_RETRY_MAX_MS, streamChecksDue, STREAM_CHECK_IDLE_MS } from '../src/appState.js';
 
 describe('checkStreams — HTTP checks of the watchdog', () => {
   it('runs the checks at the same time: one tick lasts as long as the slowest check', async () => {
@@ -64,5 +64,31 @@ describe('station logo download — retry delay', () => {
     const rt = {};
     noteSlsFailure(rt, URL, 0); noteSlsFailure(rt, URL, 0);
     assert.equal(noteSlsFailure(rt, 'https://example.org/b.png', 0), SLS_RETRY_MIN_MS);
+  });
+});
+
+describe('streamChecksDue — which streams a tick asks for', () => {
+  const M = 'https://main.example/s', B = 'https://backup.example/s';
+  const now = 1_000_000;
+  it('encoder running on main: main never checked (trusted), backup every 15 s', () => {
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: B, activeUri: M, encAlive: true, lastCheck: {}, now }), [B]);
+    const recent = { [B]: { ok: true, at: now - (STREAM_CHECK_IDLE_MS - 1000) } };
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: B, activeUri: M, encAlive: true, lastCheck: recent, now }), []);
+    const old = { [B]: { ok: true, at: now - STREAM_CHECK_IDLE_MS } };
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: B, activeUri: M, encAlive: true, lastCheck: old, now }), [B]);
+  });
+  it('encoder running on backup: backup never checked, main every 15 s (return to main)', () => {
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: B, activeUri: B, encAlive: true, now }), [M]);
+  });
+  it('encoder down: every stream, every tick (failure / switch decisions), as before', () => {
+    const recent = { [M]: { ok: true, at: now - 1000 }, [B]: { ok: true, at: now - 1000 } };
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: B, activeUri: M, encAlive: false, lastCheck: recent, now }), [M, B]);
+  });
+  it('backup equal to main, or none: one stream only, not checked while the encoder runs', () => {
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: M, activeUri: M, encAlive: true, now }), []);
+    assert.deepEqual(streamChecksDue({ mainUri: M, backupUri: null, activeUri: null, encAlive: false, now }), [M]);
+  });
+  it('15 s + one 6 s check + one 5 s tick stays under the 30 s after which the backup dot turns red', () => {
+    assert.ok(STREAM_CHECK_IDLE_MS + 6000 + 5000 < 30000);
   });
 });

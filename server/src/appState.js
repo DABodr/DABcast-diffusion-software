@@ -292,6 +292,21 @@ export async function checkStreams(urls, check = headOk) {
   return new Map(uniq.map((u, i) => [u, results[i] === true]));
 }
 
+// Which streams a watchdog tick asks for (HTTP), per service. The stream on air while its encoder runs:
+// never — the encoder is trusted then (effectiveActiveOk = activeOk || encAlive), so the check was only
+// load on the provider (a stream server banned our IP after 12-24 connections a minute). Encoder down:
+// every stream of the service, every tick, as before (failure / switch decisions use them). Encoder
+// running: a stream not in use (backup, or main while on backup) every STREAM_CHECK_IDLE_MS — the backup
+// dot turns red after 30 s without success (15 s + a 6 s check + a 5 s tick stays under it), the return
+// to main uses a result ≤ 15 s old.
+export const STREAM_CHECK_IDLE_MS = 15000;
+export function streamChecksDue({ mainUri, backupUri, activeUri, encAlive, lastCheck = {}, now }) {
+  const active = activeUri || mainUri;
+  const urls = [mainUri, backupUri && backupUri !== mainUri ? backupUri : null].filter(Boolean);
+  if (!encAlive) return urls;
+  return urls.filter((u) => u !== active && !(lastCheck?.[u] && now - lastCheck[u].at < STREAM_CHECK_IDLE_MS));
+}
+
 // Run time of an encoder that died: up to its real exit, not up to the tick that notices it
 export function encoderRanMs(rt, now) {
   if (!rt?.lastStartMs) return 0;
@@ -2516,8 +2531,12 @@ export class AppState {
         }
         const watched = this.preset.services.filter((s) => s.enabled && s.watchdog?.enabled);
         const isDirect = (s) => ['ZMQ', 'EDI'].includes((s.input?.mode || '').toUpperCase());
-        const streamOk = await checkStreams(watched.filter((s) => !isDirect(s))
-          .flatMap((s) => [s.input?.uri, s.input?.backupUri !== s.input?.uri ? s.input?.backupUri : null]));
+        const tickNow = nowMs();
+        const streamOk = await checkStreams(watched.filter((s) => !isDirect(s) && this.serviceRuntime.get(s.id)).flatMap((s) => {
+          const r = this.serviceRuntime.get(s.id);
+          return streamChecksDue({ mainUri: s.input?.uri, backupUri: s.input?.backupUri, activeUri: r.activeUri,
+            encAlive: this.pm.isRunning(`svc:${s.id}:audioenc`), lastCheck: r.streamCheck, now: tickNow });
+        }));
         for (const svc of watched) {
           const rt = this.serviceRuntime.get(svc.id);
           if (!rt) continue;
@@ -2534,8 +2553,18 @@ export class AppState {
 
           // Health check main & backup (always, for both alive/dead paths)
           const hasDistinctBackup = svc.input.backupUri && svc.input.backupUri !== svc.input.uri;
-          const okMain = streamOk.get(svc.input.uri) === true;
-          const okBackup = hasDistinctBackup ? streamOk.get(svc.input.backupUri) === true : false;
+          // checked this tick → stored; not checked (on air with its encoder alive, or not due) → last result
+          const checkOf = (url) => {
+            if (streamOk.has(url)) {
+              rt.streamCheck = { ...(rt.streamCheck || {}), [url]: { ok: streamOk.get(url), at: nowMs() } };
+              return { ok: streamOk.get(url), fresh: true };
+            }
+            return { ok: rt.streamCheck?.[url]?.ok === true, fresh: false };
+          };
+          const chkMain = checkOf(svc.input.uri);
+          const chkBackup = hasDistinctBackup ? checkOf(svc.input.backupUri) : { ok: false, fresh: false };
+          const okMain = chkMain.ok;
+          const okBackup = chkBackup.ok;
           // Stop pressed during the HTTP checks above: the encoders were stopped on purpose, not crashed
           if (!this.muxRunning) break;
 
@@ -2635,8 +2664,9 @@ export class AppState {
             }
           }
 
-          if (okMain) rt.lastOkMainMs = nowMs();
-          if (okBackup) rt.lastOkBackupMs = nowMs();
+          // only a real check moves these (the backup dot of app.js turns red after 30 s without success)
+          if (chkMain.fresh && okMain) rt.lastOkMainMs = nowMs();
+          if (chkBackup.fresh && okBackup) rt.lastOkBackupMs = nowMs();
 
           const thresholdMs = (svc.watchdog.silenceThresholdSec ?? 10) * 1000;
 
