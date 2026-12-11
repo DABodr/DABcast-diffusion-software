@@ -2,6 +2,22 @@ function isHttpStream(uri) {
   return /^https?:\/\//i.test(uri || '');
 }
 
+// HLS web stream (http(s) URL whose path ends in .m3u8). GStreamer's hlsdemux and VLC stop after ~15 s on
+// some playlists (KTO Radio: '#EXT-X-KEY:METHOD=NONE' before each segment → every playlist reload fails).
+// ffmpeg reads it and pipes raw PCM at real-time pace (-re) to odr-audioenc (-i - -f raw), in one /bin/sh:
+// a single process group (stop / crash detection unchanged), its cmdline holds 'odr-audioenc' (orphan
+// cleanup). The URL is passed as an argument ($1), never inserted into the script text.
+export function isHlsStream(uri) {
+  if (!isHttpStream(uri)) return false;
+  try { return /\.m3u8$/i.test(new URL(uri).pathname); } catch { return false; }
+}
+const HLS_SCRIPT = 'url="$1"; ch="$2"; rate="$3"; shift 3; '
+  + 'ffmpeg -nostdin -hide_banner -loglevel error -re -i "$url" -vn -ac "$ch" -ar "$rate" -f s16le - | odr-audioenc "$@"';
+const hlsCommand = (uri, args, channels, rate) => ({
+  bin: '/bin/sh',
+  args: ['-c', HLS_SCRIPT, 'odr-audioenc-hls', uri, String(channels), String(rate), '-i', '-', '-f', 'raw', ...args],
+});
+
 // odr-padenc command builder
 // dlsPath should be absolute path to DLS file (e.g., data/runtime/F124.dls)
 export function buildPadEncCommand(svc, motDirAbs, dlsPath) {
@@ -85,12 +101,13 @@ export function buildAudioEncCommand({ svc, activeUri, mtaPath }) {
   // AES67 (RTP multicast): GStreamer pipeline (no -D: GStreamer input), silence timeout as a sound card
   const isAlsa = mode === 'ALSA';
   const isAes67 = mode === 'AES67';
+  const isHls = !isAlsa && !isAes67 && isHlsStream(activeUri);   // input given by hlsCommand() (stdin)
   if (isAlsa) args.push('-d', activeUri, '-D');
   else if (isAes67) args.push(aes67Arg(activeUri));
-  else args.push(sourceFlag, activeUri);
+  else if (!isHls) args.push(sourceFlag, activeUri);
 
   // 4. VLC-specific options (resampler + buffer + drift comp) - only for VLC mode
-  if (!isAlsa && !isAes67 && sourceFlag === '-v') {
+  if (!isAlsa && !isAes67 && !isHls && sourceFlag === '-v') {
     args.push(
       '-L', '--audio-resampler=speex-resampler',
       '-L', '--speex-resampler-quality=10',
@@ -119,6 +136,7 @@ export function buildAudioEncCommand({ svc, activeUri, mtaPath }) {
   // 7. MTA + PAD
   args.push('-w', mtaPath, '-P', svc.pad.fifoName);
 
+  if (isHls) return hlsCommand(activeUri, args, svc.audio.channels ?? 2, svc.audio.sampleRateHz ?? 48000);
   return { bin: 'odr-audioenc', args };
 }
 
@@ -130,6 +148,9 @@ export function buildProbeCommand(uri, mode) {
   const sourceFlag = isGst ? '-G' : '-v';
   const isAlsa = String(mode || '').toUpperCase() === 'ALSA';   // sound card main source: is the sound back?
   const isAes67 = String(mode || '').toUpperCase() === 'AES67';
+  if (!isAlsa && !isAes67 && isHlsStream(uri)) {
+    return hlsCommand(uri, ['-c', '1', '-b', '32', '-r', '48000', '-g', '0', '-s', '15', '-o', 'tcp://localhost:9099'], 1, 48000);
+  }
   return {
     bin: 'odr-audioenc',
     args: [
