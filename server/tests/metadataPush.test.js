@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { AppState } from '../src/appState.js';
 import { DEFAULT_SETTINGS } from '../src/defaults.js';
-import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind, multipartFile } from '../src/metadataPush.js';
+import { readPushKey, createPushKey, readServicePushKey, createServicePushKey, deleteServicePushKey, renameServicePushKey, pushKeyAllows, pushKeyMatches, findPushService, normalizePushFields, imageKind, multipartFile } from '../src/metadataPush.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const demoPreset = path.resolve(__dirname, 'fixtures/preset-7-services.json');
@@ -26,6 +26,44 @@ describe('metadata push helpers', () => {
     assert.ok(!pushKeyMatches(`${key}x`, key));
     assert.ok(!pushKeyMatches('', key));
     assert.ok(!pushKeyMatches(key, ''));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('per-service keys: each pushes to its own service only; the key for all services keeps working', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-pushkey-'));
+    const file = path.join(dir, '.metadata-push.json');
+    assert.ok(!pushKeyAllows(file, 'anything', 'E0A1'), 'no file: nothing accepted');
+    const all = createPushKey(file);
+    const a = createServicePushKey(file, 'E0A1');
+    const b = createServicePushKey(file, 'F201');
+    assert.equal(readPushKey(file), all, 'service keys leave the key for all services');
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+    assert.ok(pushKeyAllows(file, all, 'E0A1') && pushKeyAllows(file, all, 'F201'));
+    assert.ok(pushKeyAllows(file, a, 'E0A1'));
+    assert.ok(!pushKeyAllows(file, a, 'F201'), 'a service key never pushes to another service');
+    assert.ok(!pushKeyAllows(file, a, undefined));
+    // renewing one service key leaves the others (and the key for all services) untouched
+    const a2 = createServicePushKey(file, 'E0A1');
+    assert.ok(!pushKeyAllows(file, a, 'E0A1') && pushKeyAllows(file, a2, 'E0A1'));
+    assert.ok(pushKeyAllows(file, b, 'F201') && pushKeyAllows(file, all, 'E0A1'));
+    // renewing the key for all services keeps the service keys
+    createPushKey(file);
+    assert.equal(readServicePushKey(file, 'F201'), b);
+    // PI renamed: the key follows; deleted: gone
+    assert.ok(renameServicePushKey(file, 'F201', 'F202'));
+    assert.ok(pushKeyAllows(file, b, 'F202') && !pushKeyAllows(file, b, 'F201'));
+    assert.ok(deleteServicePushKey(file, 'F202'));
+    assert.ok(!pushKeyAllows(file, b, 'F202'));
+    assert.ok(!deleteServicePushKey(file, 'F202'));
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('old file (one key, no services) still read', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-pushkey-'));
+    const file = path.join(dir, '.metadata-push.json');
+    fs.writeFileSync(file, JSON.stringify({ key: 'k'.repeat(32), createdAt: '2026-01-01T00:00:00Z' }));
+    assert.ok(pushKeyAllows(file, 'k'.repeat(32), 'E0A1'));
+    assert.equal(readServicePushKey(file, 'E0A1'), '');
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
@@ -121,6 +159,23 @@ describe('metadata mode PUSH', () => {
     state.pushMetadata(svc.id, normalizePushFields({ artist: 'B', title: 'Song 2' }));
     await tick();
     assert.ok(!fs.existsSync(cover), 'item without cover: logo back');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('item without cover: no logo while its cover file may still come, then the logo', async () => {
+    const { dir, state, svc, rt, tick } = setup();
+    fs.writeFileSync(path.join(state._resolveMotDir(svc), 'slide', 'logo.jpg'), JPEG);
+    svc.metadata.logoEverySec = 0;
+    state.pushMetadata(svc.id, normalizePushFields({ artist: 'A', title: 'Song 1' }));
+    await tick();
+    assert.deepEqual(rt.airSlides, [], 'logo not sent between the item and its cover');
+    state.pushCover(svc.id, JPEG);
+    await tick();
+    assert.deepEqual(rt.airSlides, ['cover.jpg']);
+    state.pushMetadata(svc.id, normalizePushFields({ artist: 'B', title: 'Song 2' }));
+    state._pushedMeta.get(svc.id).start = new Date(Date.now() - 5000).toISOString();   // no cover came
+    await tick();
+    assert.deepEqual(rt.airSlides, ['logo.jpg']);
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
