@@ -1874,7 +1874,7 @@ export class AppState {
               const itemType = classifyItemType(near(k.typeKey, 'type'));
               const durNear = k.durationKey ? null : findNearTitle(data, titleKey, 'duration', true);
               const durationMs = k.durationKey
-                ? parseDurationMs(resolveFirst(data, k.durationKey), durationUnitOf(k.durationKey))
+                ? parseDurationMs(resolveFirst(data, k.durationKey), durationUnitOf(String(k.durationKey).split('|').find((c) => resolveFirst(data, c) !== '')))
                 : parseDurationMs(durNear?.value, durationUnitOf(durNear?.key));
               const end = trackEndMs({
                 startMs: parseTimeMs(near(k.startKey, 'start')),
