@@ -119,7 +119,8 @@ export function normalizeValues(valuesJson, subToService) {
     const s = entry?.inputstat;
     if (!s) continue;
     const svc = subToService[sub];
-    const state = String(s.state || '').replace(/\s*\(\d+\)\s*$/, '');
+    let state = String(s.state || '').replace(/\s*\(\d+\)\s*$/, '');
+    if (state === 'Silent') state = 'Silence';   // odr-dabmux sends "Silent (3)"; DABcast names it Silence
     out[svc?.id || sub] = {
       sub,
       name: svc?.name || sub,
