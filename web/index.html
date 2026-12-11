@@ -809,10 +809,14 @@
 
               <div class="push-only hidden">
                 <div class="row meta-tests">
-                  <button type="button" class="btn btn-sm btn-primary" id="btnPushKey" title="Creates the API key the playout sends with each request (one key for all services; a new key replaces the previous one)">Create API key</button>
+                  <button type="button" class="btn btn-sm btn-primary" id="btnPushSvcKey" title="Creates the API key of this station: it only pushes to this station. A new key replaces only this station's previous key; the other stations keep theirs.">Create key for this station</button>
+                  <span class="json-status" id="pushSvcKeyStatus"></span>
+                </div>
+                <div class="row meta-tests">
+                  <button type="button" class="btn btn-sm" id="btnPushKey" title="Optional key accepted by every station (e.g. one playout feeding several stations). A new key replaces the previous one on every station using it; the station keys are not affected.">Create key for all stations</button>
                   <span class="json-status" id="pushKeyStatus"></span>
                 </div>
-                <p class="muted" style="margin:6px 0 2px;">Save the service with this titles source, then let your playout call (key in the <code>X-API-Key</code> header, or <code>key=</code>):</p>
+                <p class="muted" style="margin:6px 0 2px;">Save the service with this titles source, then let your playout call (key of this station, or the key for all stations, in the <code>X-API-Key</code> header, or <code>key=</code>):</p>
                 <pre class="push-examples" id="pushExamples"></pre>
               </div>
 

@@ -1,19 +1,69 @@
 // Metadata pushed by the playout software (service metadata mode 'PUSH'): helpers of the
-// /api/push/:id routes. The key lives in data/.metadata-push.json (0600, never served nor exported).
+// /api/push/:id routes. The keys live in data/.metadata-push.json (0600, never served nor exported).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { readJson, writeJson } from './fsutil.js';
 
+// File: { key, createdAt, services: { <service id>: { key, createdAt } } }. `key` = key for all services
+// (the original single key, kept for existing installations); each service may also have its own key,
+// which only pushes to that service: renewing it leaves the other stations untouched.
+const validKey = (k) => (typeof k === 'string' && k.length >= 16 ? k : '');
+
 export function readPushKey(file) {
-  const key = readJson(file, null)?.key;
-  return typeof key === 'string' && key.length >= 16 ? key : '';
+  return validKey(readJson(file, null)?.key);
 }
 
+// Key of one service ('' = none)
+export function readServicePushKey(file, id) {
+  return validKey(readJson(file, null)?.services?.[id]?.key);
+}
+
+function writePushFile(file, data) {
+  writeJson(file, data);
+  fs.chmodSync(file, 0o600);
+}
+
+// New key for all services (the per-service keys are kept)
 export function createPushKey(file) {
   const key = crypto.randomBytes(24).toString('base64url');
-  writeJson(file, { key, createdAt: new Date().toISOString() });
-  fs.chmodSync(file, 0o600);
+  const data = readJson(file, null) || {};
+  writePushFile(file, { ...data, key, createdAt: new Date().toISOString() });
   return key;
+}
+
+// New key for one service: replaces only that service's previous key
+export function createServicePushKey(file, id) {
+  const key = crypto.randomBytes(24).toString('base64url');
+  const data = readJson(file, null) || {};
+  writePushFile(file, { ...data, services: { ...(data.services || {}), [id]: { key, createdAt: new Date().toISOString() } } });
+  return key;
+}
+
+// Service key removed (service deleted, or key revoked). true if there was one.
+export function deleteServicePushKey(file, id) {
+  const data = readJson(file, null);
+  if (!data?.services?.[id]) return false;
+  const services = { ...data.services };
+  delete services[id];
+  writePushFile(file, { ...data, services });
+  return true;
+}
+
+// The service id changed (PI renamed): its key follows it
+export function renameServicePushKey(file, from, to) {
+  const data = readJson(file, null);
+  if (!data?.services?.[from] || from === to) return false;
+  const services = { ...data.services, [to]: data.services[from] };
+  delete services[from];
+  writePushFile(file, { ...data, services });
+  return true;
+}
+
+// May this key push to service `id`? The key for all services, or that service's own key.
+export function pushKeyAllows(file, given, id) {
+  const data = readJson(file, null);
+  if (pushKeyMatches(given, validKey(data?.key))) return true;
+  return Boolean(id) && pushKeyMatches(given, validKey(data?.services?.[id]?.key));
 }
 
 // Constant-time comparison (hashes of equal length)

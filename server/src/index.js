@@ -15,7 +15,7 @@ import { DEFAULT_SETTINGS, WEAK_PASSWORDS, MIN_PASSWORD_LENGTH, DAB_FREQ_TABLE, 
 import { validateService } from './odr/validate.js';
 import { getDabmodValue, setDabmodValue } from './odr/dabmodRc.js';
 import { ensureDir, readJson, writeJson } from './fsutil.js';
-import { readPushKey, createPushKey, pushKeyMatches, findPushService, normalizePushFields, imageKind, multipartFile } from './metadataPush.js';
+import { readPushKey, createPushKey, readServicePushKey, createServicePushKey, deleteServicePushKey, renameServicePushKey, pushKeyAllows, findPushService, normalizePushFields, imageKind, multipartFile } from './metadataPush.js';
 import { FileLogger } from './logger.js';
 import { TelegramLogNotifier } from './telegramNotifier.js';
 import { WebhookLogNotifier, WEBHOOK_FORMATS, combineNotifiers } from './webhookNotifier.js';
@@ -193,8 +193,9 @@ function logout(req, res) {
 app.get('/api/logout', logout);
 app.post('/api/logout', logout);
 
-// Metadata pushed by the playout software (service metadata mode 'PUSH'). No browser session: the API key
+// Metadata pushed by the playout software (service metadata mode 'PUSH'). No browser session: an API key
 // of data/.metadata-push.json (header X-API-Key, Authorization: Bearer, or key=), wrong keys rate-limited.
+// Accepted: the key for all services, or the key of the service named in the URL (that service only).
 const pushKeyPath = path.resolve(dataDir, '.metadata-push.json');
 const pushLimiter = new LoginAttemptLimiter({ maxAttempts: 20, windowMs: 15 * 60 * 1000 });
 function pushAuth(req, res, next) {
@@ -207,13 +208,13 @@ function pushAuth(req, res, next) {
   }
   const bearer = /^Bearer\s+(.+)$/i.exec(String(req.headers.authorization || ''))?.[1];
   const given = String(req.headers['x-api-key'] || bearer || req.query?.key || req.body?.key || '');
-  if (!pushKeyMatches(given, readPushKey(pushKeyPath))) {
+  const svc = findPushService(state.preset.services, req.params.id);
+  if (!pushKeyAllows(pushKeyPath, given, svc?.id)) {
     pushLimiter.recordFailure(clientKey);
     logger?.line('push', `rejected metadata push from ${clientKey} (${given ? 'wrong key' : 'no key'})`, 'WARN');
     return res.status(401).json({ error: 'Invalid or missing API key' });
   }
   pushLimiter.recordSuccess(clientKey);
-  const svc = findPushService(state.preset.services, req.params.id);
   if (!svc) return res.status(404).json({ error: `No service ${req.params.id}` });
   req.pushService = svc;
   return next();
@@ -723,15 +724,44 @@ app.post('/api/telegram/test', async (req, res) => {
   }
 });
 
-// Key of the metadata push API: shown once when created, then only its last characters
+// Keys of the metadata push API: shown once when created, then only their last characters.
+// No `service`: the key for all services. `service` (id): that service's own key (pushes to it only).
+const pushKeyHint = (key) => (key ? `…${key.slice(-4)}` : '');
+const pushKeyService = (req) => {
+  const id = String(req.query?.service || req.body?.service || '');
+  if (!id) return null;
+  const svc = state.preset.services.find((s) => s.id === id);
+  if (!svc) throw Object.assign(new Error(`No service ${id}`), { status: 404 });
+  return svc;
+};
 app.get('/api/metadata/push-key', (req, res) => {
-  const key = readPushKey(pushKeyPath);
-  res.json({ configured: Boolean(key), hint: key ? `…${key.slice(-4)}` : '' });
+  try {
+    const key = readPushKey(pushKeyPath);
+    const svc = pushKeyService(req);
+    const svcKey = svc ? readServicePushKey(pushKeyPath, svc.id) : '';
+    res.json({ configured: Boolean(key), hint: pushKeyHint(key), ...(svc ? { service: { id: svc.id, configured: Boolean(svcKey), hint: pushKeyHint(svcKey) } } : {}) });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 app.post('/api/metadata/push-key', (req, res) => {
-  const key = createPushKey(pushKeyPath);
-  logger.line('push', 'metadata push API key created (the previous key no longer works)');
-  res.json({ configured: true, key, hint: `…${key.slice(-4)}` });
+  try {
+    const svc = pushKeyService(req);
+    if (svc) {
+      const key = createServicePushKey(pushKeyPath, svc.id);
+      logger.line('push', `${svc.id}: metadata push API key of this service created (its previous key no longer works)`);
+      return res.json({ configured: true, key, hint: pushKeyHint(key), service: svc.id });
+    }
+    const key = createPushKey(pushKeyPath);
+    logger.line('push', 'metadata push API key for all services created (the previous one no longer works)');
+    res.json({ configured: true, key, hint: pushKeyHint(key) });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
+});
+app.delete('/api/metadata/push-key', (req, res) => {
+  try {
+    const svc = pushKeyService(req);
+    if (!svc) return res.status(400).json({ error: 'Name the service (?service=<id>)' });
+    if (deleteServicePushKey(pushKeyPath, svc.id)) logger.line('push', `${svc.id}: metadata push API key of this service removed`);
+    res.json({ ok: true });
+  } catch (err) { res.status(err.status || 400).json({ error: err.message }); }
 });
 
 // Webhook alerts. The address is never returned (only a hint) nor exported: it may hold a secret.
@@ -1196,6 +1226,10 @@ app.patch('/api/services/:id', (req, res) => {
         if (n) { logger.line('spi', `${from.id} → ${svc.id}: SPI logos and programme guide moved to the new PI`); refreshSpiCarousel('service renamed'); }
       } catch (e) { logger.line('spi', `${svc.id}: SPI data not moved: ${e.message}`, 'WARN'); }
     }
+    // its metadata push key follows the new id
+    if (from && svc.id !== from.id) {
+      try { if (renameServicePushKey(pushKeyPath, from.id, svc.id)) logger.line('push', `${from.id} → ${svc.id}: metadata push API key moved to the new id`); } catch (e) { logger.line('push', `${svc.id}: push key not moved: ${e.message}`, 'WARN'); }
+    }
     res.json(svc);
   } catch (e) {
     res.status(400).json({ error: String(e.message || e) });
@@ -1215,6 +1249,7 @@ app.post('/api/services/:id/restart', async (req, res) => {
 app.delete('/api/services/:id', (req, res) => {
   try {
     state.deleteService(req.params.id);
+    try { deleteServicePushKey(pushKeyPath, req.params.id); } catch { /* no key file */ }
     res.status(204).end();
   } catch (e) {
     res.status(400).json({ error: String(e.message || e) });

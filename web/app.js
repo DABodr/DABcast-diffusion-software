@@ -2664,12 +2664,14 @@ function updateMetaModeVisibility() {
   $('#dlsAllowedLabel')?.parentElement?.classList.toggle('hidden', manual);
   updateMetaSummaries();   // folded 'Titles source' shows the button just made active
 }
-// 'Push (API)': request examples for this service + API key (shown once when created)
-let _pushKeyShown = '';
+// 'Push (API)': request examples for this service + API keys (shown once when created): the key of this
+// station (pushes to it only) and the optional key for all stations
+let _pushKeyShown = null;   // { scope: <service id> | '*', key } — the key just created, shown in the examples
 function updatePushPanel() {
   const ref = editingId || String($('#f_pi')?.value || '').trim().toUpperCase().replace(/^0X/, '') || 'SERVICE';
   const base = `${location.origin}/api/push/${ref}`;
-  const key = _pushKeyShown || 'YOUR_KEY';
+  const shown = _pushKeyShown && (_pushKeyShown.scope === '*' || _pushKeyShown.scope === editingId) ? _pushKeyShown : null;
+  const key = shown?.key || 'YOUR_KEY';
   if ($('#pushExamples')) $('#pushExamples').textContent = [
     `GET  ${base}?key=${key}&artist=Artist&title=Title&type=Music&duration=246`,
     `POST ${base}   X-API-Key: ${key}`,
@@ -2677,20 +2679,46 @@ function updatePushPanel() {
     `POST ${base}/cover   X-API-Key: ${key}   body = the JPEG / PNG / WebP picture (after the item)`,
     `Optional: "dls" = text sent as it is (artist / title then only place the DL+ tags).`,
   ].join('\n');
-  if (_pushKeyShown) return;
-  api('/api/metadata/push-key').then((r) => {
-    if ($('#pushKeyStatus')) $('#pushKeyStatus').textContent = r.configured ? `API key set (${r.hint}) — create a new one if it was lost` : 'No API key yet: create one';
-    if ($('#btnPushKey')) $('#btnPushKey').textContent = r.configured ? 'New API key' : 'Create API key';
+  if ($('#btnPushSvcKey')) $('#btnPushSvcKey').disabled = !editingId;
+  if (!editingId && $('#pushSvcKeyStatus')) $('#pushSvcKeyStatus').textContent = 'Save the station first, then create its key';
+  // key just created for this station: shown again when its dialog is reopened (the status line is shared)
+  if (editingId && _pushKeyShown?.scope === editingId && $('#pushSvcKeyStatus')) {
+    $('#pushSvcKeyStatus').textContent = `New key of this station (shown once, copy it now): ${_pushKeyShown.key}`;
+    $('#btnPushSvcKey').textContent = 'New key for this station';
+  }
+  api(`/api/metadata/push-key${editingId ? `?service=${encodeURIComponent(editingId)}` : ''}`).then((r) => {
+    if (_pushKeyShown?.scope !== '*') {
+      if ($('#pushKeyStatus')) $('#pushKeyStatus').textContent = r.configured ? `Key for all stations set (${r.hint})` : 'Optional: one key accepted by every station';
+      if ($('#btnPushKey')) $('#btnPushKey').textContent = r.configured ? 'New key for all stations' : 'Create key for all stations';
+    }
+    if (r.service && _pushKeyShown?.scope !== editingId) {
+      if ($('#pushSvcKeyStatus')) $('#pushSvcKeyStatus').textContent = r.service.configured ? `Key of this station set (${r.service.hint}) — create a new one if it was lost` : 'No key for this station yet: create one';
+      if ($('#btnPushSvcKey')) $('#btnPushSvcKey').textContent = r.service.configured ? 'New key for this station' : 'Create key for this station';
+    }
   }).catch(() => {});
 }
+$('#btnPushSvcKey')?.addEventListener('click', async () => {
+  if (!editingId) return;
+  const id = editingId;
+  const q = `?service=${encodeURIComponent(id)}`;
+  const st = await api(`/api/metadata/push-key${q}`).catch(() => ({}));
+  if (st.service?.configured && !confirm('A new key replaces the key of this station: its playout will be refused until it gets the new key. The other stations are not affected. Continue?')) return;
+  try {
+    const r = await api('/api/metadata/push-key', { method: 'POST', body: JSON.stringify({ service: id }) });
+    _pushKeyShown = { scope: id, key: r.key };
+    $('#pushSvcKeyStatus').textContent = `New key of this station (shown once, copy it now): ${r.key}`;
+    $('#btnPushSvcKey').textContent = 'New key for this station';
+    updatePushPanel();
+  } catch (err) { $('#pushSvcKeyStatus').textContent = err.message || String(err); }
+});
 $('#btnPushKey')?.addEventListener('click', async () => {
   const st = await api('/api/metadata/push-key').catch(() => ({}));
-  if (st.configured && !confirm('A new key replaces the current one: playouts using it will be refused until they get the new key. Continue?')) return;
+  if (st.configured && !confirm('A new key for all stations replaces the current one: every playout using it will be refused until it gets the new key (station keys are not affected). Continue?')) return;
   try {
     const r = await api('/api/metadata/push-key', { method: 'POST' });
-    _pushKeyShown = r.key;
-    $('#pushKeyStatus').textContent = `New key (shown once, copy it now): ${r.key}`;
-    $('#btnPushKey').textContent = 'New API key';
+    _pushKeyShown = { scope: '*', key: r.key };
+    $('#pushKeyStatus').textContent = `New key for all stations (shown once, copy it now): ${r.key}`;
+    $('#btnPushKey').textContent = 'New key for all stations';
     updatePushPanel();
   } catch (err) { $('#pushKeyStatus').textContent = err.message || String(err); }
 });

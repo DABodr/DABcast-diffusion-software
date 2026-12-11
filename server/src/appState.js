@@ -312,6 +312,10 @@ export const META_JSON_TIMEOUT_MS = 8000;
 const LOGO_EVERY_DEFAULT_SEC = 40;
 // Metadata mode 'PUSH': the playout software sends the item (/api/push/:id); it goes through the JSON path
 // with these fixed keys (the JSON key settings of the service are not used)
+// Mode 'PUSH': an item pushed without a cover URL is usually followed by its cover file (/api/push/:id/cover).
+// For this long after the item nothing new goes on air instead of the logo, so the logo does not flash
+// between the item and its cover (whatever 'send the logo every' said, 0 included).
+const PUSH_COVER_WAIT_MS = 4000;
 const PUSH_META_KEYS = { artistKey: 'artist', titleKey: 'title', slsKey: 'cover', dlsKey: 'dls', typeKey: 'type', durationKey: 'duration', startKey: 'start' };
 
 export class AppState {
@@ -1594,7 +1598,13 @@ export class AppState {
   _airChoice(svc, slideDir, src) {
     // logo.jpg first, then logo_1, logo_2 … logo_10 in numeric order
     const logos = src.filter((f) => f !== 'cover.jpg').sort((a, b) => (a === 'logo.jpg' ? -1 : b === 'logo.jpg' ? 1 : a.localeCompare(b, undefined, { numeric: true })));
-    if (!src.includes('cover.jpg')) return logos;
+    if (!src.includes('cover.jpg')) {
+      // PUSH: item just received without a cover, its cover file may follow: no logo yet (≤ PUSH_COVER_WAIT_MS;
+      // the next metadata tick, 5 s later in this mode, puts the logo on air if no cover came)
+      const pushed = String(svc.metadata?.mode || '').toUpperCase() === 'PUSH' ? this._pushedMeta.get(svc.id) : null;
+      if (pushed && !pushed.cover && Date.now() - Date.parse(pushed.start) < PUSH_COVER_WAIT_MS) return [];
+      return logos;
+    }
     const rt = this.serviceRuntime.get(svc.id);
     const every = Number(svc.metadata?.logoEverySec ?? LOGO_EVERY_DEFAULT_SEC) || 0;   // explicit 0 = cover only
     if (!rt || every <= 0 || !logos.length) return ['cover.jpg'];
