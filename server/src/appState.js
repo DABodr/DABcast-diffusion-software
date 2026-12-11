@@ -77,16 +77,27 @@ export function parseTimeMs(raw, nowMs = Date.now()) {
   return ms;
 }
 // Track duration: seconds, milliseconds (values > 3600) or "mm:ss" / "hh:mm:ss". null if unusable.
-export function parseDurationMs(raw) {
+// `unit` ('s' / 'ms', from the field name: durationUnitOf) overrides the > 3600 guess: radiofg.com sends
+// "durationInSeconds":"3651" (a 1 h show), read as 3.6 s → item over after ~20 s, default DLS on air.
+export function parseDurationMs(raw, unit = null) {
   if (raw == null || raw === '') return null;
   const str = String(raw).trim();
   if (/^\d+(\.\d+)?$/.test(str)) {
     const n = Number(str);
     if (n <= 0) return null;
+    if (unit === 's') return n * 1000;
+    if (unit === 'ms') return n;
     return n > 3600 ? n : n * 1000;
   }
   const m = /^(?:(\d+):)?(\d{1,2}):(\d{2})$/.exec(str);
   return m ? ((Number(m[1] || 0) * 60 + Number(m[2])) * 60 + Number(m[3])) * 1000 : null;
+}
+// Unit told by a duration field name (last part of the key): 'ms', 's' or null (unknown → guess by value).
+export function durationUnitOf(name) {
+  const n = String(name || '').split('|')[0].split('.').pop().toLowerCase();
+  if (/(ms|millis\w*)$/.test(n)) return 'ms';
+  if (/(sec|secs|second|seconds)$/.test(n)) return 's';
+  return null;
 }
 // Item type from an API value: 'song', 'ad' (ad / jingle / promo), 'other' (show, talk, news…), null.
 export function classifyItemType(raw) {
@@ -104,7 +115,8 @@ const SIBLING_NAMES = {
 };
 // Value of a scalar field named like `kind` in the object holding the title, or the one above it
 // (e.g. playHistories.0.start next to playHistories.0.track.title). null if none.
-export function findNearTitle(data, titleKeySpec, kind) {
+// withKey: { key, value } (key = the field name found) instead of the value.
+export function findNearTitle(data, titleKeySpec, kind, withKey = false) {
   const parts = String(titleKeySpec || '').split('|')[0].split('.').filter(Boolean);
   const names = SIBLING_NAMES[kind] || [];
   for (let up = 1; up <= 2 && up <= parts.length; up++) {
@@ -115,7 +127,7 @@ export function findNearTitle(data, titleKeySpec, kind) {
     }
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) continue;
     for (const [k, v] of Object.entries(obj)) {
-      if (names.includes(k.toLowerCase()) && v != null && v !== '' && typeof v !== 'object') return v;
+      if (names.includes(k.toLowerCase()) && v != null && v !== '' && typeof v !== 'object') return withKey ? { key: k, value: v } : v;
     }
   }
   return null;
@@ -1860,7 +1872,10 @@ export class AppState {
               // configured keys first, else the usual fields next to the title (start, duration, type)
               const near = (key, kind) => (key ? resolveFirst(data, key) : findNearTitle(data, titleKey, kind));
               const itemType = classifyItemType(near(k.typeKey, 'type'));
-              const durationMs = parseDurationMs(near(k.durationKey, 'duration'));
+              const durNear = k.durationKey ? null : findNearTitle(data, titleKey, 'duration', true);
+              const durationMs = k.durationKey
+                ? parseDurationMs(resolveFirst(data, k.durationKey), durationUnitOf(String(k.durationKey).split('|').find((c) => resolveFirst(data, c) !== '')))
+                : parseDurationMs(durNear?.value, durationUnitOf(durNear?.key));
               const end = trackEndMs({
                 startMs: parseTimeMs(near(k.startKey, 'start')),
                 durationMs,

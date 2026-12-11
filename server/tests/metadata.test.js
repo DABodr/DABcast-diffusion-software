@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { encoderErrorLine, dabmuxErrorLine } from '../src/appState.js';
-import { AppState, META_JSON_TIMEOUT_MS, parseTimeMs, parseDurationMs, trackEndMs, TRACK_END_GRACE_MS, classifyItemType, findNearTitle } from '../src/appState.js';
+import { AppState, META_JSON_TIMEOUT_MS, parseTimeMs, parseDurationMs, durationUnitOf, trackEndMs, TRACK_END_GRACE_MS, classifyItemType, findNearTitle } from '../src/appState.js';
 import { DEFAULT_SETTINGS } from '../src/defaults.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -177,6 +177,24 @@ describe('end of track (no cover / title stuck on air during ads)', () => {
     assert.equal(parseDurationMs('1:02:03'), 3723000);
     assert.equal(parseDurationMs('0'), null);
     assert.equal(parseDurationMs(''), null);
+  });
+
+  it('duration unit from the field name wins over the > 3600 guess (radiofg.com durationInSeconds)', () => {
+    assert.equal(durationUnitOf('durationInSeconds'), 's');
+    assert.equal(durationUnitOf('now.duration_seconds'), 's');
+    assert.equal(durationUnitOf('duration_ms'), 'ms');
+    assert.equal(durationUnitOf('durationMs'), 'ms');
+    assert.equal(durationUnitOf('duration'), null);
+    assert.equal(durationUnitOf(undefined), null);
+    assert.equal(parseDurationMs('3651', 's'), 3651000);   // 1 h show, was read as 3.651 s
+    assert.equal(parseDurationMs('2500', 'ms'), 2500);
+    assert.equal(parseDurationMs('3651'), 3651);            // no unit: previous guess unchanged
+    const fg = { durationInSeconds: '3651', artist: 'CLUB FG SUR FG DANCE', origin: 'mds', custom: 'true', mdsId: '5219556700582842484', title: 'NIKI BELUCCI', type: 'song' };
+    const d = findNearTitle(fg, 'title', 'duration', true);
+    assert.deepEqual(d, { key: 'durationInSeconds', value: '3651' });
+    const end = trackEndMs({ firstSeenMs: now, durationMs: parseDurationMs(d.value, durationUnitOf(d.key)), itemType: 'song', maxMin: 8 });
+    assert.equal(end, now + 3651000 + TRACK_END_GRACE_MS);   // not over after ~20 s any more
+    assert.equal(findNearTitle(fg, 'title', 'duration'), '3651');   // without withKey: the value, as before
   });
 
   it('duration known → start + duration (+grace), for any item (a 2 h show keeps its logo 2 h)', () => {
