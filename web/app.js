@@ -2086,6 +2086,43 @@ function filterLogsByTab(tab) {
   return lines.join('\n');
 }
 
+// Log line in colours (display only): time dimmed, level badge, station / scope, [tags], then in the message
+// links, states (red / orange / green), IP addresses and numbers. The text is escaped before any colour.
+const LOG_MSG_RE = new RegExp([
+  /(https?:\/\/(?:(?!&quot;|&#39;)[^\s<>"'])+)/.source,
+  /\b(died|dead|fail(?:ed|ure|s)?|errors?|crash(?:ed|es)?|NoData|not found|refused|timed? ?out|unreachable|killed|disconnected|lost|missing)\b/.source,
+  /\b(switch(?:ing|ed)? to (?:the )?backup|underruns?|unstable|warning|retr(?:y|ying|ied)|restarting|silence|skipping)\b/.source,
+  /\b(back to main|RUNNING|START SEQUENCE|started|resolved|recovered|connected|ON AIR|OK)\b/.source,
+  /(\[[^\]\s][^\]]*\])/.source,
+  /\b(\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?)\b/.source,
+  /(?<![\w#.&;:])([+-]?\d+(?:\.\d+)?(?: ?(?:kbps|ms|s|min|h|dB|dBTP|LUFS|%|kB|MB|x|CU))?)(?![\w.])/.source,
+].join('|'), 'gi');
+const LOG_MSG_CLASSES = [null, null, 'lg-bad', 'lg-warnw', 'lg-good', 'lg-tag', 'lg-ip', 'lg-num'];
+function logMessageHtml(msg) {
+  return esc(msg).replace(LOG_MSG_RE, (all, ...g) => {
+    if (g[0]) { const url = g[0].replace(/[.,;)]+$/, ''); return `<a class="lg-url" href="${url}" target="_blank" rel="noopener">${url}</a>${g[0].slice(url.length)}`; }
+    const i = g.slice(0, 7).findIndex((v) => v !== undefined);
+    return i > 0 ? `<span class="${LOG_MSG_CLASSES[i + 1]}">${all}</span>` : all;
+  });
+}
+function logLineHtml(line) {
+  const m = /^(\[[^\]]+\])(\s+)(?:\[([A-Z]+)\]\s+)?(?:\[([^\]]+)\]\s?)?(.*)$/.exec(line);
+  if (!m) return `<span class="lg-line">${logMessageHtml(line)}</span>`;
+  const [, ts, , lvl, scope, msg] = m;
+  const lv = (lvl || 'INFO').toLowerCase();
+  const svc = scope && (/^svc:/.test(scope) || /^[0-9A-F]{4} /.test(scope));
+  const scopeHtml = scope ? `<span class="${svc ? 'lg-svc' : 'lg-scope'}">[${esc(scope)}]</span> ` : '';
+  const lvlHtml = lvl ? `<span class="lg-lvl lg-lvl-${esc(lv)}">${esc(lvl)}</span> ` : '';
+  return `<span class="lg-line lg-l-${esc(lv)}"><span class="lg-ts">${esc(ts)}</span> ${lvlHtml}${scopeHtml}${logMessageHtml(msg)}</span>`;
+}
+
+// Tab with no line: say so (an empty black box looked broken)
+const LOG_EMPTY_TEXT = {
+  errors: '✓ No warning or error — everything is OK.',
+  proc: '✓ No process started, stopped or exited in this log — nothing to report.',
+  watchdog: '✓ No watchdog event — no encoder stop, no switch to backup.',
+  dabmod: 'No odr-dabmod / SDR line (no local modulator in use).',
+};
 function renderLogs() {
   document.querySelectorAll('.logs-tabs .tab').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.logtab === activeLogTab);
@@ -2097,11 +2134,9 @@ function renderLogs() {
   if (q) lines = lines.filter((l) => l.toLowerCase().includes(q));
   const count = $('#logCount');
   if (count) count.textContent = q ? `${lines.filter(Boolean).length} line(s)` : '';
-  // ERROR in red, WARN in yellow (escaped text, one span per coloured line)
-  pre.innerHTML = lines.map((l) => {
-    const lvl = logLineLevel(l);
-    return lvl === 'ERROR' ? `<span class="log-err">${esc(l)}</span>` : lvl === 'WARN' ? `<span class="log-warn">${esc(l)}</span>` : esc(l);
-  }).join('\n');
+  // one block per line, coloured by part (logLineHtml); copy keeps the plain text
+  const shown = lines.filter(Boolean);
+  pre.innerHTML = shown.length ? shown.map(logLineHtml).join('') : `<span class="lg-empty">${esc(q ? `No line matches “${q}”.` : (LOG_EMPTY_TEXT[activeLogTab] || 'No line in this tab.'))}</span>`;
   if (_logFollow) pre.scrollTop = pre.scrollHeight;   // at the bottom: follow; scrolled up: stay
 }
 
