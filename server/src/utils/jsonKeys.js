@@ -130,3 +130,46 @@ export function detectJsonKeys(data) {
     alternatives: { artist: alt(artists), title: alt(titles), cover: alt(covers) },
   };
 }
+
+// Now-playing feed text → data. JSON as before; JSONP ("callback({...});", older sites) is unwrapped.
+// Throws like JSON.parse when neither (the caller reports the parse error as before).
+export function parseJsonFeed(text) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const m = /^\s*[A-Za-z_$][\w$.]*\s*\(([\s\S]*)\)\s*;?\s*$/.exec(String(text || ''));
+    if (!m) throw err;
+    return JSON.parse(m[1]);
+  }
+}
+
+// HTML entities left in artist / title by some APIs ("Simon &amp; Garfunkel", "l&#39;amour") → the
+// characters. Numeric (&#39; &#x27;) and the usual named ones; an unknown name stays as it is.
+const NAMED_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', laquo: '«', raquo: '»', hellip: '…',
+  ndash: '–', mdash: '—', lsquo: '‘', rsquo: '’', ldquo: '“', rdquo: '”', euro: '€', copy: '©', reg: '®', deg: '°',
+  agrave: 'à', aacute: 'á', acirc: 'â', auml: 'ä', atilde: 'ã', aring: 'å', aelig: 'æ', ccedil: 'ç',
+  egrave: 'è', eacute: 'é', ecirc: 'ê', euml: 'ë', igrave: 'ì', iacute: 'í', icirc: 'î', iuml: 'ï',
+  ntilde: 'ñ', ograve: 'ò', oacute: 'ó', ocirc: 'ô', ouml: 'ö', otilde: 'õ', oslash: 'ø', oelig: 'œ',
+  ugrave: 'ù', uacute: 'ú', ucirc: 'û', uuml: 'ü', yacute: 'ý', yuml: 'ÿ', szlig: 'ß',
+  Agrave: 'À', Aacute: 'Á', Acirc: 'Â', Auml: 'Ä', Ccedil: 'Ç', Egrave: 'È', Eacute: 'É', Ecirc: 'Ê', Euml: 'Ë',
+  Icirc: 'Î', Iuml: 'Ï', Ntilde: 'Ñ', Ocirc: 'Ô', Ouml: 'Ö', OElig: 'Œ', Ugrave: 'Ù', Ucirc: 'Û', Uuml: 'Ü',
+};
+export function decodeHtmlEntities(s) {
+  const str = String(s ?? '');
+  if (!str.includes('&')) return str;
+  // twice at most: "&amp;amp;" (escaped twice by some APIs) → "&"
+  let out = str;
+  for (let i = 0; i < 2; i++) {
+    const next = out.replace(/&(#\d{1,7}|#x[0-9a-f]{1,6}|[a-z]{2,8});/gi, (all, e) => {
+      if (e[0] === '#') {
+        const cp = e[1] === 'x' || e[1] === 'X' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+        return cp > 0 && cp <= 0x10FFFF && !(cp >= 0xD800 && cp <= 0xDFFF) ? String.fromCodePoint(cp) : all;
+      }
+      return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, e) ? NAMED_ENTITIES[e] : all;
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return out;
+}
