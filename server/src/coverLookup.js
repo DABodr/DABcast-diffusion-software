@@ -40,7 +40,8 @@ export function splitArtistTitle(text) {
 export function namesMatch(candArtist, candTitle, artist, title) {
   const ca = normalizeName(candArtist), a = normalizeName(artist);
   const cma = mainArtist(candArtist), ma = mainArtist(artist);
-  const artistOk = Boolean(a && ca) && (ca === a || cma === ma || ca.includes(a) || a.includes(ca) || (ma.length >= 3 && ca.includes(ma)));
+  // spaces ignored too: "Fontaines DC" = "Fontaines D.C."
+  const artistOk = Boolean(a && ca) && (ca === a || ca.replace(/ /g, '') === a.replace(/ /g, '') || cma === ma || ca.includes(a) || a.includes(ca) || (ma.length >= 3 && ca.includes(ma)));
   const ct = normalizeName(candTitle), t = normalizeName(title);
   // spaces ignored too: "Ton e-toile" (accent lost upstream) = "Ton étoile"
   const titleOk = Boolean(t && ct) && (ct === t || ct.replace(/ /g, '') === t.replace(/ /g, '')
