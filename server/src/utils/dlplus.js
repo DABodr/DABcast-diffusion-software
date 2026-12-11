@@ -315,6 +315,7 @@ export function stripTitleJunk(s) {
     const next = out
       .replace(/\s*\[(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,12}\]$/, '')
       .replace(/\s+\+[A-Za-z0-9]{1,2}$/, '')
+      .replace(/(?<=[A-Za-z0-9])\+[a-z]$/, '')   // glued to the title: "Starburster+l" (one lower-case letter only)
       .trim();
     if (next === out || !next) break;
     out = next;
