@@ -542,3 +542,42 @@ describe('dabmuxErrorLine — why odr-dabmux stops, shown in the ERROR line', ()
     assert.equal(dabmuxErrorLine(''), null);
   });
 });
+
+describe('onAirItemKeys — list announcing the next item ahead', async () => {
+  const { onAirItemKeys } = await import('../src/appState.js');
+  const now = Date.UTC(2026, 11, 11, 16, 39, 0);
+  // Fun Radio /ws/live/<id>/last-tracks: [next, current, previous], times in ms
+  const list = [
+    { artist: 'Sabrina', title: 'Boy boys boys', image: null, startDate: now + 254000, endDate: now + 415000 },
+    { artist: 'Mark Ronson', title: 'Uptown Funk', image: 'u.jpg', startDate: now - 21000, endDate: now + 245000 },
+    { artist: 'Da Hool', title: 'Meet Her', image: null, startDate: now - 305000, endDate: now - 62000 },
+  ];
+  const keys = { artistKey: '0.artist', titleKey: '0.title', slsKey: '0.image', dlsKey: '', typeKey: undefined, durationKey: undefined, startKey: '0.startDate' };
+  it('item of the key not started yet: keys moved to the item on air', () => {
+    const k = onAirItemKeys(list, keys, now);
+    assert.equal(k.artistKey, '1.artist');
+    assert.equal(k.titleKey, '1.title');
+    assert.equal(k.slsKey, '1.image');
+    assert.equal(k.startKey, '1.startDate');
+    assert.equal(k.dlsKey, '');
+  });
+  it('item of the key already on air: keys unchanged', () => {
+    assert.deepEqual(onAirItemKeys(list.slice(1), keys, now), keys);
+  });
+  it('gap between two songs: the last one started stays', () => {
+    const k = onAirItemKeys(list, keys, now + 250000);   // Uptown Funk ended, Sabrina not started
+    assert.equal(k.titleKey, '1.title');
+  });
+  it('nested list, alternatives and seconds / ISO times', () => {
+    const data = { data: { tracks: [{ title: 'N', start: String((now + 60000) / 1000) }, { title: 'C', start: new Date(now - 1000).toISOString() }] } };
+    const k = onAirItemKeys(data, { artistKey: 'data.tracks.0.artist|artist', titleKey: 'data.tracks.0.title' }, now);
+    assert.equal(k.titleKey, 'data.tracks.1.title');
+    assert.equal(k.artistKey, 'data.tracks.1.artist|artist');
+  });
+  it('no list index, no start time, nothing started: keys unchanged', () => {
+    const plain = { artistKey: 'now.artist', titleKey: 'now.title' };
+    assert.deepEqual(onAirItemKeys({ now: { title: 'x' } }, plain, now), plain);
+    assert.deepEqual(onAirItemKeys([{ title: 'a' }, { title: 'b' }], keys, now), keys);
+    assert.deepEqual(onAirItemKeys([{ title: 'a', startDate: now + 1000 }], keys, now), keys);
+  });
+});
