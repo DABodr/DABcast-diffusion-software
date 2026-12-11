@@ -119,6 +119,40 @@ export function findNearTitle(data, titleKeySpec, kind) {
   }
   return null;
 }
+// A list that announces the next item before it plays (Fun Radio /ws/live/<id>/last-tracks: [next,
+// current, previous…], each with startDate / endDate): when the item of the configured index (first list
+// index of the title key, e.g. "0" in "0.title") has a start time in the future, the keys are moved to the
+// item of the same list that started last (start ≤ now). Any other case: keys unchanged (previous behaviour).
+const ITEM_START_NAMES = [...SIBLING_NAMES.start, 'startdate', 'start_date', 'startsat', 'starts_at', 'begin'];
+function itemStartMs(item) {
+  if (!item || typeof item !== 'object' || Array.isArray(item)) return null;
+  for (const [k, v] of Object.entries(item)) {
+    if (!ITEM_START_NAMES.includes(k.toLowerCase()) || v == null || v === '' || typeof v === 'object') continue;
+    const s = String(v).trim();
+    const n = /^\d+(\.\d+)?$/.test(s) ? Number(s) : NaN;
+    const ms = Number.isFinite(n) ? (n > 1e12 ? n : n > 1e9 ? n * 1000 : null) : Date.parse(s);
+    if (Number.isFinite(ms)) return ms;
+  }
+  return null;
+}
+export function onAirItemKeys(data, keys, nowMs = Date.now()) {
+  const parts = String(keys.titleKey || '').split('|')[0].split('.').filter(Boolean);
+  const i = parts.findIndex((p) => /^\d+$/.test(p));
+  if (i < 0) return keys;
+  let list = data;
+  for (const p of parts.slice(0, i)) list = list == null ? null : list[p];
+  if (!Array.isArray(list)) return keys;
+  const cur = Number(parts[i]);
+  const curStart = itemStartMs(list[cur]);
+  if (curStart == null || curStart <= nowMs) return keys;          // configured item already on air: unchanged
+  let best = -1, bestStart = -Infinity;
+  list.forEach((item, j) => { const s = itemStartMs(item); if (s != null && s <= nowMs && s > bestStart) { best = j; bestStart = s; } });
+  if (best < 0) return keys;
+  const prefix = parts.slice(0, i).concat(String(cur)).join('.');
+  const moved = parts.slice(0, i).concat(String(best)).join('.');
+  const remap = (spec) => (spec ? String(spec).split('|').map((k) => (k === prefix || k.startsWith(`${prefix}.`) ? moved + k.slice(prefix.length) : k)).join('|') : spec);
+  return Object.fromEntries(Object.entries(keys).map(([k, v]) => [k, remap(v)]));
+}
 // When the item is over (ms epoch), or null = never.
 export function trackEndMs({ startMs = null, durationMs = null, firstSeenMs = null, maxMin = 8, itemType = null }) {
   const from = startMs ?? firstSeenMs;
@@ -1790,14 +1824,15 @@ export class AppState {
         } else {
           try {
             const data = JSON.parse(text);
-            const artistKey = mk.artistKey || 'artist';
-            const titleKey = mk.titleKey || 'title';
-            const slsKey = mk.slsKey || 'slide';
+            // list announcing the next item ahead (start in the future): keys moved to the item on air now
+            const k = onAirItemKeys(data, { artistKey: mk.artistKey || 'artist', titleKey: mk.titleKey || 'title', slsKey: mk.slsKey || 'slide',
+              dlsKey: mk.dlsKey || '', typeKey: mk.typeKey, durationKey: mk.durationKey, startKey: mk.startKey });
+            const { artistKey, titleKey, slsKey } = k;
             const artist = resolveFirst(data, artistKey);
             const title = resolveFirst(data, titleKey);
             // 'DLS key' (optional): the text of the feed goes on air as it is, artist / title only place the
             // DL+ tags in it; empty key or empty text = "Artist - Title" (previous behaviour)
-            const dlsKey = mk.dlsKey || '';
+            const dlsKey = k.dlsKey;
             const freeDls = dlsKey ? resolveFirst(data, dlsKey) : '';
             dlsValue = freeDls || [artist, title].filter(Boolean).join(' - ');
             if (freeDls) dlsTags = { artist: cleanDlsText(artist), title: cleanDlsText(title) };
@@ -1822,10 +1857,10 @@ export class AppState {
               if (rt.trackKey !== dlsValue) { rt.trackKey = dlsValue; rt.trackFirstSeenMs = Date.now(); rt.trackOverLogged = false; }
               // configured keys first, else the usual fields next to the title (start, duration, type)
               const near = (key, kind) => (key ? resolveFirst(data, key) : findNearTitle(data, titleKey, kind));
-              const itemType = classifyItemType(near(mk.typeKey, 'type'));
-              const durationMs = parseDurationMs(near(mk.durationKey, 'duration'));
+              const itemType = classifyItemType(near(k.typeKey, 'type'));
+              const durationMs = parseDurationMs(near(k.durationKey, 'duration'));
               const end = trackEndMs({
-                startMs: parseTimeMs(near(mk.startKey, 'start')),
+                startMs: parseTimeMs(near(k.startKey, 'start')),
                 durationMs,
                 firstSeenMs: rt.trackFirstSeenMs,
                 maxMin: svc.metadata?.trackMaxMin ?? 8,

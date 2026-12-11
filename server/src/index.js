@@ -2119,10 +2119,12 @@ app.post('/api/metadata/test/json', async (req, res) => {
     const text = await state._fetchText(String(url), 5000);
     if (!text) return res.json({ ok: false, error: 'Empty response' });
     const data = JSON.parse(text);
-    const { resolveFirst } = await import('./appState.js');
-    const artist = resolveFirst(data, artistKey || 'artist');
-    const title = resolveFirst(data, titleKey || 'title');
-    const coverUrl = resolveFirst(data, slsKey || 'slide');
+    const { resolveFirst, onAirItemKeys } = await import('./appState.js');
+    // same keys as the metadata loop: a list announcing the next item ahead → the item on air now
+    const k = onAirItemKeys(data, { artistKey: artistKey || 'artist', titleKey: titleKey || 'title', slsKey: slsKey || 'slide' });
+    const artist = resolveFirst(data, k.artistKey);
+    const title = resolveFirst(data, k.titleKey);
+    const coverUrl = resolveFirst(data, k.slsKey);
     res.json({ ok: true, artist, title, coverUrl });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e.message || e) });
@@ -2152,7 +2154,15 @@ app.post('/api/metadata/detect/json', async (req, res) => {
     if (!text) return res.json({ ok: false, error: 'Empty response' });
     let data;
     try { data = JSON.parse(text); } catch { return res.json({ ok: false, error: 'Not JSON (is it the API address, not the web page?)' }); }
-    res.json({ ok: true, ...detectJsonKeys(data) });
+    const found = detectJsonKeys(data);
+    // values shown = the item the metadata loop puts on air (a list announcing the next item ahead → the
+    // item on air now); the suggested keys stay as found
+    const { resolveFirst, onAirItemKeys } = await import('./appState.js');
+    const k = onAirItemKeys(data, { artistKey: found.artistKey, titleKey: found.titleKey, slsKey: found.slsKey });
+    if (found.artistKey) found.artist = resolveFirst(data, k.artistKey);
+    if (found.titleKey) found.title = resolveFirst(data, k.titleKey);
+    if (found.slsKey) found.coverUrl = resolveFirst(data, k.slsKey);
+    res.json({ ok: true, ...found });
   } catch (e) {
     res.json({ ok: false, error: String(e.message || e) });
   }
