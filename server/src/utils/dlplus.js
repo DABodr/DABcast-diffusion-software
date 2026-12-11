@@ -304,3 +304,20 @@ export function splitLooseDash(text) {
   const artist = m[1].trim(), title = m[2].trim();
   return artist && title ? { artist, title } : null;
 }
+
+// Junk some stations append to their titles ("Barcella - Ton e-toile +l [7l3B]"): removed from the end only,
+// repeatedly. A [code] = 2–12 letters / digits with no space, holding at least one digit AND one letter
+// ([7l3B], [a1b2c3]); a "+x" token = "+" and 1–2 letters / digits after a space. Kept: [Live], [Remix],
+// [2019], (Radio Edit), "[2019 Remaster]", "C+C", anything in the middle of the text.
+export function stripTitleJunk(s) {
+  let out = String(s ?? '').trim();
+  for (let i = 0; i < 5; i++) {
+    const next = out
+      .replace(/\s*\[(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{2,12}\]$/, '')
+      .replace(/\s+\+[A-Za-z0-9]{1,2}$/, '')
+      .trim();
+    if (next === out || !next) break;
+    out = next;
+  }
+  return out;
+}
