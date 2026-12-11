@@ -279,3 +279,38 @@ describe('buildProbeCommand — sound card', () => {
     assert.deepEqual(buildProbeCommand('http://a/live', 'GSTREAMER').args.slice(0, 2), ['-G', 'http://a/live']);
   });
 });
+
+describe('HLS (.m3u8) streams: ffmpeg → odr-audioenc', () => {
+  const hls = 'https://live.example.com/hls/radio/02.m3u8?tok=a;b';
+  it('runs ffmpeg piped into odr-audioenc (-i - -f raw), URL as an argument only', () => {
+    const cmd = buildAudioEncCommand({ svc: makeSvc({ input: { mode: 'GSTREAMER', uri: hls } }), activeUri: hls, mtaPath: '/rt/T.mta' });
+    assert.equal(cmd.bin, '/bin/sh');
+    assert.equal(cmd.args[0], '-c');
+    assert.ok(!cmd.args[1].includes(hls), 'URL never in the script text');
+    assert.ok(cmd.args[1].includes('ffmpeg') && cmd.args[1].includes('-re') && cmd.args[1].includes('| odr-audioenc "$@"'));
+    assert.deepEqual(cmd.args.slice(2, 6), ['odr-audioenc-hls', hls, '2', '48000']);
+    const enc = cmd.args.slice(6);
+    assert.deepEqual(enc.slice(0, 4), ['-i', '-', '-f', 'raw']);
+    assert.ok(!enc.includes('-G') && !enc.includes('-v') && !enc.includes(hls));
+    assert.ok(enc.includes('-o') && enc.includes('tcp://localhost:9001') && enc.includes('-P'));
+  });
+  it('VLC mode: no VLC options (-L / -C / -D) on the ffmpeg path', () => {
+    const cmd = buildAudioEncCommand({ svc: makeSvc({ input: { mode: 'VLC', uri: hls, driftComp: true } }), activeUri: hls, mtaPath: '/rt/T.mta' });
+    assert.equal(cmd.bin, '/bin/sh');
+    for (const f of ['-L', '-C', '-D', '-v']) assert.ok(!cmd.args.slice(6).includes(f), f);
+  });
+  it('other URLs unchanged (m3u8 only in the query, plain streams)', () => {
+    for (const uri of ['http://stream.example.com:8000/live', 'https://x.example.com/play?f=list.m3u8', 'https://x.example.com/a.mp3']) {
+      const cmd = buildAudioEncCommand({ svc: makeSvc({ input: { mode: 'GSTREAMER', uri } }), activeUri: uri, mtaPath: '/rt/T.mta' });
+      assert.equal(cmd.bin, 'odr-audioenc');
+      assert.deepEqual(cmd.args.slice(cmd.args.indexOf('-G'), cmd.args.indexOf('-G') + 2), ['-G', uri]);
+    }
+  });
+  it('the audio probe reads an HLS main stream through ffmpeg too (mono)', () => {
+    const cmd = buildProbeCommand(hls, 'GSTREAMER');
+    assert.equal(cmd.bin, '/bin/sh');
+    assert.deepEqual(cmd.args.slice(2, 6), ['odr-audioenc-hls', hls, '1', '48000']);
+    assert.ok(cmd.args.includes('tcp://localhost:9099') && cmd.args.includes('-s'));
+    assert.equal(buildProbeCommand('http://s.example.com/live', 'GSTREAMER').bin, 'odr-audioenc');
+  });
+});
