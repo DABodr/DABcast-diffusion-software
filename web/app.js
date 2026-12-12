@@ -1784,7 +1784,10 @@ function reloadIfNewVersion() {
   const v = STATE?.appVersion;
   if (!v) return false;
   if (!loadedAppVersion) { loadedAppVersion = v; return false; }
-  if (v === loadedAppVersion || document.querySelector('dialog[open]')) return false;
+  // The Multiplex panel is a <dialog> shown in the page (dlgMux.show()), often left open: it holds the
+  // reload only while one of its fields is being edited (open, it blocked the reload after an update).
+  const muxEditing = dlgMux?.open && dlgMux.contains(document.activeElement) && document.activeElement.matches('input, select, textarea');
+  if (v === loadedAppVersion || document.querySelector('dialog[open]:not(#dlgMux)') || muxEditing) return false;
   let done = null;
   try { done = sessionStorage.getItem('dabcastReloadedFor'); } catch { /* storage blocked */ }
   if (done === v) return false;   // already reloaded once for this version: never loop
