@@ -26,6 +26,7 @@ export const SYS_METRICS = {
 };
 export const RADIO_METRICS = {
   minFillMs: 'min', maxFillMs: 'max', underruns: 'sum', overruns: 'sum', state: 'max', peakDb: 'max', encCpu: 'max',
+  warm: 'min',   // 1 = input past its first 60 s (start-up prebuffering over)
 };
 // worst state wins in a bucket: 0 streaming, 1 unstable, 2 silence, 3 no data
 const STATE_CODE = { Streaming: 0, Unstable: 1, Silence: 2, Silent: 2, NoData: 3 };   // odr-dabmux says "Silent (3)"
@@ -358,7 +359,7 @@ export function createDiagCollector({ getMux, getServices, getPids, now = () => 
         const v = {
           minFillMs: fillMs(Number(inp.minFill), s.kbps), maxFillMs: fillMs(Number(inp.maxFill), s.kbps),
           underruns: du, overruns: dov, state: STATE_CODE[inp.state] ?? NaN,
-          peakDb: peaks.length ? Math.max(...peaks) : NaN, encCpu: perSvc.get(s.id),
+          peakDb: peaks.length ? Math.max(...peaks) : NaN, encCpu: perSvc.get(s.id), warm: warm ? 1 : 0,
         };
         r.fine.push(t, v); r.down.add(t, v);
       }
@@ -418,7 +419,7 @@ export function createDiagCollector({ getMux, getServices, getPids, now = () => 
             meanGapSec: gaps.length ? Math.round(gaps.reduce((a, b) => a + b, 0) / gaps.length) : null,
             encoderStops: mine.filter((e) => e.kind === 'crash').length, streamEvents: mine.filter((e) => e.kind === 'stream').length,
             minFillMs24h: stats(day.minFillMs), minFillMsLastHour: stats(fine.minFillMs),
-            noDataSecLastHour: fine.state.filter((x) => x === 3).length * 2,
+            noDataSecLastHour: fine.state.filter((x, i) => x === 3 && fine.warm[i] === 1).length * 2,   // start-up prebuffering left out
             hintsLastHour: radioHints(fine, evs.filter((e) => e.t >= h1), { svcId: id, others: evs.filter((e) => e.t >= h1) }).map((h) => h.text),
           },
           lastHour: fine, last24h: day,
