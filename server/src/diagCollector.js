@@ -177,12 +177,15 @@ export function radioHints(series, events, { svcId, others = [] } = {}) {
   if (!unders.length) {
     hints.push({ level: 'ok', text: 'No underrun in this period.' });
   } else {
-    // periodic: ≥ 4 underrun events at nearly regular intervals
-    if (unders.length >= 4) {
-      const gaps = unders.slice(1).map((e, i) => e.t - unders[i].t);
+    // periodic: ≥ 3 bursts at nearly regular intervals. Underruns less than 30 s apart are one burst (a stream
+    // gap gives several events 2 s apart: compared one by one, the gaps alternated 2 s / 15 min, never "regular")
+    const bursts = [];
+    for (const e of unders) if (!bursts.length || e.t - bursts[bursts.length - 1].last > 30000) bursts.push({ t: e.t, last: e.t }); else bursts[bursts.length - 1].last = e.t;
+    if (bursts.length >= 3) {
+      const gaps = bursts.slice(1).map((b, i) => b.t - bursts[i].t);
       const mean = gaps.reduce((a, b) => a + b, 0) / gaps.length;
       const sd = Math.sqrt(gaps.reduce((a, b) => a + (b - mean) ** 2, 0) / gaps.length);
-      if (mean > 20000 && sd / mean < 0.25) hints.push({ level: 'warn', text: `Underruns at regular intervals (about every ${fmtDur(mean)}): possible clock drift of the source, or a periodic task. Drift compensation (-D, VLC mode) or a larger ZMQ buffer may help.` });
+      if (mean > 60000 && sd / mean < 0.25) hints.push({ level: 'warn', text: `Underruns come back at regular intervals (${bursts.length} bursts, about every ${fmtDur(mean)}): possible periodic cause — the source (stream, playlist or session renewed), a periodic task, or clock drift. A larger ZMQ buffer may help; drift compensation (-D, VLC mode) if the buffer also slowly empties.` });
     }
     // simultaneous with other radios (same 10 s)
     const shared = unders.filter((u) => others.some((o) => o.kind === 'underrun' && o.svc !== svcId && Math.abs(o.t - u.t) <= 10000));
@@ -197,10 +200,15 @@ export function radioHints(series, events, { svcId, others = [] } = {}) {
     if (slope < -5) hints.push({ level: 'warn', text: `The buffer slowly empties (about ${Math.round(-slope)} ms per minute): possible clock drift (the source sends a little slower than the DAB clock).` });
     else if (slope > 5) hints.push({ level: 'info', text: `The buffer slowly fills (about ${Math.round(slope)} ms per minute): the source sends a little faster; overruns may follow.` });
   }
-  // sudden drop: min fill falls by > 60 % between two samples while it was healthy
+  // sudden drops: min fill falls by > 60 % between two samples while it was healthy — all of them counted
+  const drops = [];
   for (let i = 1; i < series.t.length; i++) {
     const a = series.minFillMs[i - 1], b = series.minFillMs[i];
-    if (a != null && b != null && a > 200 && b < a * 0.4) { hints.push({ level: 'info', text: `Sudden buffer drop at ${new Date(series.t[i]).toLocaleTimeString()}: possible stream interruption.` }); break; }
+    if (a != null && b != null && a > 200 && b < a * 0.4) drops.push(series.t[i]);
+  }
+  if (drops.length) {
+    const at = new Date(drops[drops.length - 1]).toLocaleTimeString();
+    hints.push({ level: 'info', text: drops.length === 1 ? `Sudden buffer drop at ${at}: possible stream interruption.` : `${drops.length} sudden buffer drops (last at ${at}): possible stream interruptions.` });
   }
   return hints;
 }
