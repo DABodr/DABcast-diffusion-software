@@ -98,6 +98,10 @@ describe('dabmuxStats — queryDabmux', () => {
 });
 
 describe('dabmuxStats — normalizeValues', () => {
+  it('names the odr-dabmux "Silent (3)" state Silence', () => {
+    const v = { values: { sub_1: { inputstat: { state: 'Silent (3)', num_underruns: 0 } } } };
+    assert.equal(normalizeValues(v, { sub_1: { id: 'F201', name: 'R1' } }).F201.state, 'Silence');
+  });
   it('maps sub_N to service ids and strips the state code', () => {
     const v = { values: {
       sub_1: { inputstat: { state: 'Streaming (3)', min_fill: 10, max_fill: 20, num_underruns: 1, num_overruns: 0, peak_left: -5, peak_right: -6, peak_left_slow: -1, peak_right_slow: -2 } },
