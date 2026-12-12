@@ -19,6 +19,7 @@ function fakePm({ dabmuxExit = null, stopDelayMs = 0, failSpawn = null } = {}) {
     isRunning: (key) => procs.has(key),
     spawn(key, bin, args, opts = {}) {
       if (failSpawn && key.endsWith(failSpawn)) throw new Error(`spawn ${bin} ENOENT (simulated)`);
+      if (procs.has(key)) throw new Error(`Process already running: ${key}`);   // as processManager
       procs.set(key, { bin, args, opts });
       if (key === 'mux:odr-dabmux' && dabmuxExit) setTimeout(() => exit(key, dabmuxExit.code), dabmuxExit.afterMs);
     },
@@ -56,6 +57,45 @@ describe('multiplex start / stop', () => {
     await assert.rejects(start, /cancelled/);
     assert.equal(st.muxRunning, false);
     assert.equal(st.muxStatus, 'off');
+    assert.equal(pm.procs.size, 0);
+  });
+
+  it('two Starts at once (double click, two tabs, Start during a restart): one start, ON AIR', async () => {
+    const pm = fakePm();
+    const st = makeState(pm, { encoders: 2 });
+    const first = st.startMux();
+    await sleep(100);                       // first start inside its 500 ms wait, muxRunning still false
+    const second = st.startMux();           // used to cancel the first one and roll back: off air
+    await Promise.all([first, second]);
+    assert.equal(st.muxRunning, true);
+    assert.equal(st.muxStatus, 'on');
+    assert.ok(pm.isRunning('mux:odr-dabmux'));
+    await st.stopMux();
+    assert.equal(pm.procs.size, 0);
+  });
+
+  it('second Start while the first one fails: both get the same error, nothing left running', async () => {
+    const pm = fakePm({ dabmuxExit: { afterMs: 100, code: 1 } });
+    const st = makeState(pm);
+    const first = st.startMux();
+    await sleep(20);
+    const second = st.startMux();
+    await assert.rejects(first, /odr-dabmux stopped at start-up/);
+    await assert.rejects(second, /odr-dabmux stopped at start-up/);
+    assert.equal(st.muxRunning, false);
+    assert.equal(pm.procs.size, 0);
+  });
+
+  it('Stop after two Starts: both cancelled, off', async () => {
+    const pm = fakePm();
+    const st = makeState(pm, { encoders: 1 });
+    const first = st.startMux();
+    const second = st.startMux();
+    await sleep(100);
+    await st.stopMux();
+    await assert.rejects(first, /cancelled/);
+    await assert.rejects(second, /cancelled/);
+    assert.equal(st.muxRunning, false);
     assert.equal(pm.procs.size, 0);
   });
 

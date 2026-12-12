@@ -2257,7 +2257,22 @@ export class AppState {
     }
   }
 
-  async startMux() {
+  // Tracked like the stop (_startInFlight): a second Start during a start (double click, two browser tabs,
+  // Start pressed during a restart) bumped _muxGen — cancelling the first start — and found its encoders
+  // running ('Process already running'); its rollback stopped odr-dabmux: both failed, off air.
+  // It now gets the outcome of the start in progress (ON AIR, or the same error).
+  startMux() {
+    if (this._startInFlight) {
+      this.logger.line('mux', 'start: a start is already in progress, waiting for it');
+      return this._startInFlight;
+    }
+    const run = this._startMuxNow();
+    this._startInFlight = run;
+    run.catch(() => {}).finally(() => { if (this._startInFlight === run) this._startInFlight = null; });
+    return run;
+  }
+
+  async _startMuxNow() {
     // A Stop still stopping processes (muxRunning is already false): wait for it, else the start found
     // e.g. svc:X:padenc still running ('Process already running') and rolled back.
     if (this._stopInFlight) {
