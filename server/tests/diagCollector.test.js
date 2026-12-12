@@ -122,6 +122,18 @@ test('collector: counter rises become underrun events, fill in ms, a counter goi
   assert.ok(Array.isArray(x.system.lastHour.t) && /not proven causes/.test(x.about));
 });
 
+test('collector: NoData time of the summary leaves the start-up prebuffering out', async () => {
+  let t = 1_000_000;
+  let inputs = { A: { minFill: 0, maxFill: 0, underruns: 0, overruns: 0, state: 'NoData', peakLeft: -90, peakRight: -90 } };
+  const c = createDiagCollector({ getMux: async () => ({ running: true, inputs }), getServices: () => [{ id: 'A', name: 'A', kbps: 48 }], getPids: () => [], now: () => t });
+  for (let i = 0; i < 30; i++) { await c._sample.radios(); t += 2000; }   // 0 … 58 s NoData: prebuffering
+  inputs = { A: { ...inputs.A, state: 'Streaming' } };
+  for (let i = 0; i < 5; i++) { await c._sample.radios(); t += 2000; }
+  inputs = { A: { ...inputs.A, state: 'NoData' } };                       // real gap: 2 samples = 4 s
+  for (let i = 0; i < 2; i++) { await c._sample.radios(); t += 2000; }
+  assert.equal(c.exportData().radios[0].summary.noDataSecLastHour, 4);
+});
+
 test('collector: a system sample on this machine never throws', async () => {
   const c = createDiagCollector({ getMux: async () => null, getServices: () => [], getPids: () => [{ key: 'self', pid: process.pid }] });
   await c._sample.system(); await c._sample.radios();

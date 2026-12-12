@@ -1641,7 +1641,14 @@ app.get('/api/system/diagnostic', async (req, res) => {
     };
     const stamp = body.generatedAt.slice(0, 16).replace(/[:T]/g, '-');
     res.set('Content-Disposition', `attachment; filename="dabcast-diagnostic-${stamp}.json"`);
-    res.type('application/json').send(JSON.stringify(body, null, 2));
+    // Advanced diagnostics series (thousands of numbers) written on one line each: indented, one number
+    // per line, they made the file ~4 times bigger (4 MB after 50 min)
+    const series = [];
+    const compact = (o, k) => { if (o?.[k]) { series.push(JSON.stringify(o[k])); o[k] = `__dabcast_series_${series.length - 1}__`; } };
+    const adv = body.advancedDiagnostics;
+    for (const o of [adv?.system, ...(adv?.radios || [])]) { compact(o, 'lastHour'); compact(o, 'last24h'); }
+    const text = JSON.stringify(body, null, 2).replace(/"__dabcast_series_(\d+)__"/g, (m, i) => series[Number(i)]);
+    res.type('application/json').send(text);
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
   }
