@@ -37,6 +37,7 @@ import { createLoudnessQueue, LOUDNESS_DURATIONS } from './loudness.js';
 import { createPadMonitor } from './padMonitor.js';
 import { systemReport } from './systemCheck.js';
 import { muxNetOut } from './muxNetOut.js';
+import { createDiagCollector } from './diagCollector.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
 import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
 import {
@@ -320,12 +321,15 @@ function labelAlertScope(entry) {
   const name = m ? String(alertServiceName(m[1]) || '').trim() : '';
   return name ? { ...entry, scope: `${m[1]} ${name}${m[2]}` } : entry;
 }
+// Advanced diagnostics: every log line is also offered to the collector (events only, read-only, never throws)
+let _diagLogTap = null;
 function withServiceNames(n) {
-  if (!n) return n;
+  if (!n) return { notify: (e) => { _diagLogTap?.(e); }, notifyAlways: () => {}, notifyRecovery: () => false };
   return {
-    notify: (e) => n.notify(labelAlertScope(e)),
+    notify: (e) => { _diagLogTap?.(e); return n.notify(labelAlertScope(e)); },
     notifyAlways: (e) => n.notifyAlways?.(labelAlertScope(e)),
-    notifyRecovery: (kind, e) => n.notifyRecovery?.(kind, labelAlertScope(e)) ?? false,
+    // a recovery line sent as ✅ RESOLVED does not go through notify(): offered to the collector here
+    notifyRecovery: (kind, e) => { const r = n.notifyRecovery?.(kind, labelAlertScope(e)) ?? false; if (r) _diagLogTap?.({ level: 'INFO', ...e }); return r; },
   };
 }
 
@@ -1632,6 +1636,8 @@ app.get('/api/system/diagnostic', async (req, res) => {
       preset: state.preset,
       runtime,
       logTail: tailText(path.resolve(dataDir, 'logs', 'dabweb.log')),
+      // Sys. info › Advanced diagnostics history (memory, last 24 h): underruns, buffers, system load
+      advancedDiagnostics: diag.exportData({ iso: (t) => localIsoTime(new Date(t)), timers: await diag.timers() }),
     };
     const stamp = body.generatedAt.slice(0, 16).replace(/[:T]/g, '-');
     res.set('Content-Disposition', `attachment; filename="dabcast-diagnostic-${stamp}.json"`);
@@ -1860,9 +1866,10 @@ app.get('/api/mux/outputs', async (req, res) => {
   });
 });
 
-app.get('/api/mux/stats', async (req, res) => {
+// dabmux input stats, shared by /api/mux/stats and the diagnostics collector: one query per 2 s at most
+async function fetchMuxStats() {
   // Read fields directly: getState() would consume lastError meant for /api/state.
-  if (!state.muxRunning) return res.json({ running: false });
+  if (!state.muxRunning) return { running: false };
 
   // sub_N numbering must match muxBuilder: services not explicitly disabled, sorted by ui.order ?? 0
   const sorted = [...(state.preset?.services || [])]
@@ -1874,10 +1881,10 @@ app.get('/api/mux/stats', async (req, res) => {
   });
 
   const port = Number(state.settings?.dabmux?.managementPort) || 0;
-  if (!port) return res.json({ running: true, serviceMap, error: 'Management port disabled' });
+  if (!port) return { running: true, serviceMap, error: 'Management port disabled' };
 
   if (_muxStatsCache.body && Date.now() - _muxStatsCache.at < 2000) {
-    return res.json({ running: true, serviceMap, ..._muxStatsCache.body });
+    return { running: true, serviceMap, ..._muxStatsCache.body };
   }
   if (!_muxStatsInFlight) {
     _muxStatsInFlight = queryDabmux(port, 'values', { timeoutMs: 1000 })
@@ -1887,7 +1894,28 @@ app.get('/api/mux/stats', async (req, res) => {
   }
   const body = await _muxStatsInFlight;
   if (!body.error) _muxStatsCache = { at: Date.now(), body };
-  res.json({ running: true, serviceMap, ...body });
+  return { running: true, serviceMap, ...body };
+}
+app.get('/api/mux/stats', async (req, res) => {
+  res.json(await fetchMuxStats());
+});
+
+// Sys. info › Advanced diagnostics (diagCollector.js): history in RAM, read-only. System every 1 s, radios
+// every 2 s through fetchMuxStats() (same cache as /api/mux/stats), CPU of the ODR processes by known PID.
+const diag = createDiagCollector({
+  getMux: () => (state.muxRunning ? fetchMuxStats().catch(() => null) : null),
+  getServices: () => (state.preset?.services || []).filter((s) => s.enabled !== false)
+    .map((s) => ({ id: s.id, name: s.identity?.ps8 || s.id, kbps: Number(s.dab?.bitrateKbps) || 0 })),
+  getPids: () => [...pm.procs.entries()].filter(([, c]) => c?.pid).map(([key, c]) => ({ key, pid: c.pid })),
+});
+_diagLogTap = (e) => diag.onLog(e);
+diag.start();
+app.get('/api/diag', (req, res) => {
+  const range = req.query.range === '24h' ? '24h' : '1h';
+  res.json(diag.snapshot({ range, svc: req.query.svc ? String(req.query.svc) : null, since: Number(req.query.since) || 0 }));
+});
+app.get('/api/diag/timers', async (req, res) => {
+  res.json({ timers: await diag.timers() });
 });
 
 // Web player: decodes one service of the running mux from its ETI monitoring output (the same

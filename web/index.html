@@ -1296,9 +1296,40 @@
       </div>
       <div class="modal-actions">
         <button id="btnCheckUpdate" class="btn btn-sm" type="button">Check for updates</button>
-        <a id="btnDiagnostic" class="btn btn-sm" href="/api/system/diagnostic" download title="One file with the system, components, settings (no password), services and recent logs: send it when asking for help. It contains your stream addresses.">Download diagnostic</a>
+        <button id="btnAdvDiag" class="btn btn-sm" type="button" title="System and radio history (last 24 h, in memory): find what goes with the multiplex input underruns.">Advanced diagnostics…</button>
+        <a id="btnDiagnostic" class="btn btn-sm" href="/api/system/diagnostic" download title="One file with the system, components, settings (no password), services, recent logs and the Advanced diagnostics history (24 h): send it when asking for help. It contains your stream addresses.">Download diagnostic</a>
         <div class="spacer"></div>
         <button value="cancel" class="btn">Close</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Advanced diagnostics (Sys. info): system / radio history from the server's memory, read-only -->
+  <dialog id="dlgDiag" class="modal">
+    <form method="dialog" class="modal-body modal-diag">
+      <div class="modal-head">
+        <div>
+          <div class="modal-title">Advanced diagnostics</div>
+          <div class="modal-sub diag-sub">Kept in memory since DABcast started (last hour every 1–2 s, 24 h every 30 s). Drag on a chart to zoom, double-click to zoom out.</div>
+        </div>
+        <button class="icon" value="cancel" aria-label="Close">✕</button>
+      </div>
+      <div class="diag-bar">
+        <label>Radio <select id="diagSvc"></select></label>
+        <span class="seg" id="diagRange"><button type="button" data-r="1h" class="active">1 h</button><button type="button" data-r="24h">24 h</button></span>
+        <button type="button" class="btn btn-sm" id="diagReset" disabled>Zoom out</button>
+        <label class="diag-chk"><input type="checkbox" id="diagTimers" checked> Linux timers</label>
+        <span class="diag-status" id="diagStatus"></span>
+        <a class="btn btn-sm" href="/api/system/diagnostic" download title="The Download diagnostic file of Sys. info: it now also holds this history (last 24 h: summary per radio, events, every series) for analysis (spreadsheet, Python, an AI…). It contains your stream addresses, no password.">Export</a>
+      </div>
+      <div class="diag-main">
+        <div class="diag-charts" id="diagCharts"></div>
+        <aside class="diag-side">
+          <div class="about-card-title">Hints <span class="diag-note">(correlations, not proven causes)</span></div>
+          <div id="diagHints"></div>
+          <div class="about-card-title">Events</div>
+          <div id="diagEvents" class="diag-events"></div>
+        </aside>
       </div>
     </form>
   </dialog>

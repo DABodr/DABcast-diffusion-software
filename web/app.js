@@ -6026,3 +6026,265 @@ document.addEventListener('keydown', (e) => { if (_selPop) { if (e.key === 'Esca
 document.addEventListener('scroll', (e) => { if (_selPop && !_selPop.el.contains(e.target)) closeSelPop(); }, true);
 addEventListener('resize', closeSelPop);
 document.addEventListener('close', closeSelPop, true);
+
+// ── Advanced diagnostics (Sys. info): history kept by the server (diagCollector.js), read-only ──
+// Charts share one time axis; drag = zoom, double-click = zoom out, hover = values on every chart.
+// Full load at opening / radio / range change and every 60 s, new samples only every 5 s (1 h view).
+const DIAG_CHARTS = [
+  { id: 'buf', title: 'Mux input buffer', unit: 'ms', src: 'radio', big: true, band: ['minFillMs', 'maxFillMs'],
+    series: [{ k: 'maxFillMs', label: 'max fill', color: '#5dade2' }, { k: 'minFillMs', label: 'min fill', color: '#2ecc71' }] },
+  { id: 'cpu', title: 'CPU', unit: '% of all cores', max: 100, series: [
+    { k: 'cpu', label: 'total', color: '#5dade2' }, { k: 'cpuCoreMax', label: 'busiest core', color: '#f39c12' },
+    { k: 'odrCpu', label: 'ODR tools', color: '#2ecc71' }, { k: 'encCpu', label: 'this encoder', color: '#e84393', src: 'radio' }] },
+  { id: 'psi', title: 'Waiting (pressure)', unit: '%', series: [
+    { k: 'psiCpu', label: 'CPU', color: '#5dade2' }, { k: 'psiIo', label: 'disk', color: '#f39c12' }, { k: 'psiMem', label: 'memory', color: '#e84393' }] },
+  { id: 'disk', title: 'Disk', unit: '%', max: 100, series: [
+    { k: 'diskBusyPct', label: 'busy', color: '#f39c12' }, { k: 'iowait', label: 'I/O wait', color: '#e74c3c' }] },
+  { id: 'diskio', title: 'Disk traffic', unit: 'kB/s', series: [
+    { k: 'diskReadKBs', label: 'read', color: '#5dade2' }, { k: 'diskWriteKBs', label: 'write', color: '#f39c12' }] },
+  { id: 'net', title: 'Network', unit: 'kbit/s', series: [
+    { k: 'netRxKbps', label: 'in', color: '#5dade2' }, { k: 'netTxKbps', label: 'out', color: '#2ecc71' }, { k: 'netErr', label: 'errors / drops', color: '#e74c3c' }] },
+  { id: 'mem', title: 'Memory and temperature', unit: '', max: 100, series: [
+    { k: 'memPct', label: 'memory %', color: '#5dade2' }, { k: 'tempC', label: 'temperature °C', color: '#e67e22' }] },
+];
+const DIAG_EV_COLOR = { underrun: '#e74c3c', crash: '#e74c3c', overrun: '#e67e22', stream: '#e67e22', mux: '#3498db', throttle: '#9b59b6', timer: '#5d6d8a' };
+const _dg = { range: '1h', svc: localStorage.getItem('dabcast.diagSvc') || '', data: null, timers: [], zoom: null, hover: null, drag: null, timer: null, full: 0, busy: false };
+
+function diagDomain() {
+  if (_dg.zoom) return _dg.zoom;
+  const now = _dg.data?.now || Date.now();
+  return [now - (_dg.range === '24h' ? 24 * 3600000 : 3600000), now];
+}
+function diagFmtTime(t, withSec) {
+  const d = new Date(t);
+  return d.toLocaleTimeString([], withSec ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+}
+function diagSeries(src, k) {
+  const s = src === 'radio' ? _dg.data?.radio : _dg.data?.sys;
+  return s && s[k] ? { t: s.t, v: s[k] } : null;
+}
+function diagEvents() {
+  const evs = (_dg.data?.events || []).filter((e) => !e.svc || e.svc === _dg.svc);
+  if ($('#diagTimers')?.checked) for (const x of _dg.timers) evs.push({ t: x.t, kind: 'timer', text: `Linux timer: ${x.unit}` });
+  return evs.sort((a, b) => a.t - b.t);
+}
+
+function diagBuild() {
+  const host = $('#diagCharts');
+  host.innerHTML = DIAG_CHARTS.map((c) => `<div class="diag-chart${c.big ? ' big' : ''}" data-c="${c.id}">
+    <div class="diag-chart-title"><b>${esc(c.title)}${c.unit ? ` (${esc(c.unit)})` : ''}</b>${c.series.map((s) => `<span class="diag-key"><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}${c.id === 'buf' ? '<span class="diag-key"><i style="background:#e74c3c"></i>underrun</span><span class="diag-key"><i style="background:#e67e22"></i>overrun / stream</span>' : ''}</div>
+    <canvas></canvas><canvas style="position:absolute;left:0;bottom:0;background:none;border-color:transparent"></canvas><div class="diag-tip" hidden></div></div>`).join('');
+  host.querySelectorAll('.diag-chart').forEach((el) => {
+    const ov = el.querySelectorAll('canvas')[1];
+    const tAt = (ev) => { const r = ov.getBoundingClientRect(); const [a, b] = diagDomain(); return a + (b - a) * Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); };
+    ov.addEventListener('mousemove', (ev) => {
+      _dg.hover = { t: tAt(ev), chart: el.dataset.c, x: ev.offsetX };
+      if (_dg.drag) _dg.drag.t1 = _dg.hover.t;
+      diagOverlay();
+    });
+    ov.addEventListener('mouseleave', () => { _dg.hover = null; diagOverlay(); });
+    ov.addEventListener('mousedown', (ev) => { ev.preventDefault(); _dg.drag = { t0: tAt(ev), t1: tAt(ev) }; });
+    ov.addEventListener('dblclick', () => { _dg.zoom = null; diagDraw(); });
+  });
+}
+addEventListener('mouseup', () => {
+  const d = _dg.drag; _dg.drag = null;
+  if (!d) return;
+  const [a, b] = [Math.min(d.t0, d.t1), Math.max(d.t0, d.t1)];
+  const [x0, x1] = diagDomain();
+  if (b - a > (x1 - x0) / 150 && b - a >= 10000) { _dg.zoom = [a, b]; diagDraw(); } else diagOverlay();
+});
+
+function diagCanvas(cv) {
+  const dpr = devicePixelRatio || 1, w = cv.clientWidth, h = cv.clientHeight;
+  if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+  const ctx = cv.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  return { ctx, w, h };
+}
+const DIAG_PAD = { l: 44, r: 8, t: 6, b: 16 };
+
+function diagDraw() {
+  if (!_dg.data) return;
+  $('#diagReset').disabled = !_dg.zoom;
+  const [x0, x1] = diagDomain();
+  const span = x1 - x0, evs = diagEvents();
+  const step = [10e3, 30e3, 60e3, 300e3, 600e3, 900e3, 1800e3, 3600e3, 7200e3, 10800e3].find((s) => span / s <= 8) || 21600e3;
+  for (const c of DIAG_CHARTS) {
+    const el = $(`#diagCharts .diag-chart[data-c="${c.id}"]`);
+    const cv = el.querySelector('canvas');
+    const { ctx, w, h } = diagCanvas(cv);
+    const X = (t) => DIAG_PAD.l + (t - x0) / span * (w - DIAG_PAD.l - DIAG_PAD.r);
+    const lines = c.series.map((s) => ({ ...s, d: diagSeries(s.src || c.src || 'sys', s.k) })).filter((s) => s.d);
+    let ymax = c.max || 0;
+    if (!c.max) for (const s of lines) for (let i = 0; i < s.d.t.length; i++) if (s.d.t[i] >= x0 && s.d.t[i] <= x1 && s.d.v[i] > ymax) ymax = s.d.v[i];
+    if (!c.max) { ymax = Math.max(1, ymax * 1.05); const p = 10 ** Math.floor(Math.log10(ymax)); ymax = [1, 2, 2.5, 5, 10].find((m) => m * p >= ymax) * p; }
+    const Y = (v) => h - DIAG_PAD.b - Math.min(1, v / ymax) * (h - DIAG_PAD.t - DIAG_PAD.b);
+    ctx.font = '10px sans-serif'; ctx.fillStyle = '#8892b0'; ctx.strokeStyle = '#2a3045'; ctx.lineWidth = 1;
+    for (const f of [0, 0.5, 1]) {
+      const y = Math.round(Y(ymax * f)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(DIAG_PAD.l, y); ctx.lineTo(w - DIAG_PAD.r, y); ctx.stroke();
+      ctx.textAlign = 'right'; ctx.fillText(String(Math.round(ymax * f * 10) / 10), DIAG_PAD.l - 4, y + 3);
+    }
+    ctx.textAlign = 'center';
+    for (let t = Math.ceil(x0 / step) * step; t <= x1; t += step) ctx.fillText(diagFmtTime(t, step < 60e3), X(t), h - 3);
+    ctx.save(); ctx.beginPath(); ctx.rect(DIAG_PAD.l, 0, w - DIAG_PAD.l - DIAG_PAD.r, h - DIAG_PAD.b); ctx.clip();
+    if (c.id === 'buf') {
+      const st = diagSeries('radio', 'state');
+      if (st) for (let i = 0; i < st.t.length; i++) if (st.v[i] >= 2) {   // silence / no data
+        ctx.fillStyle = st.v[i] >= 3 ? 'rgba(231,76,60,.18)' : 'rgba(136,146,176,.15)';
+        ctx.fillRect(X(st.t[i]) - 1, 0, Math.max(2, X(st.t[i] + (_dg.range === '24h' ? 30e3 : 2e3)) - X(st.t[i])), h);
+      }
+      const lo = diagSeries('radio', c.band[0]), hi = diagSeries('radio', c.band[1]);
+      if (lo && hi) {
+        ctx.fillStyle = 'rgba(93,173,226,.15)';
+        for (let i = 1; i < lo.t.length; i++) {
+          if ([lo.v[i], lo.v[i - 1], hi.v[i], hi.v[i - 1]].some((v) => v == null) || lo.t[i] < x0 - 60e3 || lo.t[i - 1] > x1 + 60e3) continue;
+          ctx.beginPath(); ctx.moveTo(X(lo.t[i - 1]), Y(hi.v[i - 1])); ctx.lineTo(X(lo.t[i]), Y(hi.v[i])); ctx.lineTo(X(lo.t[i]), Y(lo.v[i])); ctx.lineTo(X(lo.t[i - 1]), Y(lo.v[i - 1])); ctx.fill();
+        }
+      }
+    }
+    for (const e of evs) {
+      if (e.t < x0 || e.t > x1) continue;
+      if (c.id !== 'buf' && !['underrun', 'crash', 'timer', 'mux'].includes(e.kind)) continue;
+      const col = DIAG_EV_COLOR[e.kind]; if (!col) continue;
+      ctx.strokeStyle = col; ctx.globalAlpha = c.id === 'buf' || e.kind === 'underrun' ? 0.9 : 0.5; ctx.setLineDash(e.kind === 'timer' ? [3, 3] : []);
+      const x = Math.round(X(e.t)) + 0.5;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h - DIAG_PAD.b); ctx.stroke();
+    }
+    ctx.globalAlpha = 1; ctx.setLineDash([]); ctx.lineWidth = 1.3;
+    for (const s of lines) {
+      ctx.strokeStyle = s.color; ctx.beginPath();
+      let pen = false, lastT = 0;
+      const gap = _dg.range === '24h' ? 90e3 : 15e3;
+      for (let i = 0; i < s.d.t.length; i++) {
+        const t = s.d.t[i], v = s.d.v[i];
+        if (v == null || t < x0 - 60e3 || t > x1 + 60e3) { pen = false; continue; }
+        if (pen && t - lastT <= gap) ctx.lineTo(X(t), Y(v)); else ctx.moveTo(X(t), Y(v));
+        pen = true; lastT = t;
+      }
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  diagOverlay();
+}
+
+function diagNearest(d, t) {
+  if (!d || !d.t.length) return null;
+  let lo = 0, hi = d.t.length - 1;
+  while (lo < hi) { const m = (lo + hi) >> 1; if (d.t[m] < t) lo = m + 1; else hi = m; }
+  if (lo > 0 && Math.abs(d.t[lo - 1] - t) < Math.abs(d.t[lo] - t)) lo--;
+  return Math.abs(d.t[lo] - t) <= (_dg.range === '24h' ? 60e3 : 5e3) ? d.v[lo] : null;
+}
+function diagOverlay() {
+  if (!_dg.data) return;
+  const [x0, x1] = diagDomain();
+  for (const c of DIAG_CHARTS) {
+    const el = $(`#diagCharts .diag-chart[data-c="${c.id}"]`);
+    const ov = el.querySelectorAll('canvas')[1], base = el.querySelector('canvas');
+    ov.style.width = `${base.clientWidth}px`; ov.style.height = `${base.clientHeight}px`;
+    const { ctx, w, h } = diagCanvas(ov);
+    const X = (t) => DIAG_PAD.l + (t - x0) / (x1 - x0) * (w - DIAG_PAD.l - DIAG_PAD.r);
+    const tip = el.querySelector('.diag-tip');
+    tip.hidden = true;
+    if (_dg.drag) {
+      ctx.fillStyle = 'rgba(52,152,219,.2)';
+      ctx.fillRect(X(Math.min(_dg.drag.t0, _dg.drag.t1)), 0, Math.abs(X(_dg.drag.t1) - X(_dg.drag.t0)), h - DIAG_PAD.b);
+    }
+    if (!_dg.hover) continue;
+    const x = Math.round(X(_dg.hover.t)) + 0.5;
+    ctx.strokeStyle = 'rgba(216,223,240,.5)'; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h - DIAG_PAD.b); ctx.stroke();
+    if (_dg.hover.chart !== c.id) continue;
+    const vals = c.series.map((s) => { const v = diagNearest(diagSeries(s.src || c.src || 'sys', s.k), _dg.hover.t); return v == null ? null : `${esc(s.label)} ${Math.round(v * 10) / 10}`; }).filter(Boolean);
+    const near = diagEvents().filter((e) => Math.abs(X(e.t) - X(_dg.hover.t)) <= 3).slice(0, 3).map((e) => esc(diagEvText(e)));
+    tip.innerHTML = [`<b>${diagFmtTime(_dg.hover.t, true)}</b>`, ...vals, ...near].join('<br>');
+    tip.hidden = false;
+    tip.style.left = `${Math.min(_dg.hover.x + 12, w - tip.offsetWidth - 4)}px`; tip.style.top = '16px';
+  }
+}
+
+function diagEvText(e) {
+  const name = (id) => _dg.data?.radios?.find((r) => r.id === id)?.name || id;
+  if (e.kind === 'underrun') return `Underrun ×${e.n} (${name(e.svc)})`;
+  if (e.kind === 'overrun') return `Overrun ×${e.n} (${name(e.svc)})`;
+  return e.svc && !String(e.text).includes(e.svc) ? `${name(e.svc)}: ${e.text}` : String(e.text);
+}
+function diagSide() {
+  const hints = _dg.data?.hints;
+  $('#diagHints').innerHTML = !_dg.data?.radio ? '<div class="diag-hint">Choose a radio (the multiplex must be ON AIR to collect its buffer).</div>'
+    : (hints || []).map((x) => `<div class="diag-hint ${x.level}">${esc(x.text)}</div>`).join('') || '<div class="diag-hint">Not enough data yet.</div>';
+  const evs = diagEvents().reverse().slice(0, 300);
+  $('#diagEvents').innerHTML = evs.length ? evs.map((e) => `<div class="diag-ev ${e.kind}" data-t="${e.t}" title="Click: zoom on ± 2 min"><time>${diagFmtTime(e.t, true)}</time><span>${esc(diagEvText(e))}</span></div>`).join('') : '<div class="muted">No event in this period.</div>';
+}
+$('#diagEvents')?.addEventListener('click', (ev) => {
+  const t = Number(ev.target.closest('.diag-ev')?.dataset.t);
+  if (t) { _dg.zoom = [t - 120e3, t + 120e3]; diagDraw(); }
+});
+
+function diagMerge(inc) {
+  const D = _dg.data;
+  const add = (dst, src) => {
+    if (!dst || !src) return;
+    const last = dst.t[dst.t.length - 1] ?? 0, keepFrom = inc.now - 3600000;
+    for (let i = 0; i < src.t.length; i++) if (src.t[i] > last) for (const k in src) dst[k].push(src[k][i]);
+    const cut = dst.t.findIndex((t) => t >= keepFrom);
+    if (cut > 0) for (const k in dst) if (Array.isArray(dst[k])) dst[k].splice(0, cut);
+  };
+  add(D.sys, inc.sys);
+  if (D.radio && inc.radio) { const { id, name, ...r } = inc.radio; add(D.radio, r); }
+  const seen = new Set(D.events.map((e) => `${e.t}|${e.kind}|${e.svc}|${e.text}`));
+  for (const e of inc.events) if (!seen.has(`${e.t}|${e.kind}|${e.svc}|${e.text}`)) D.events.push(e);
+  D.now = inc.now; D.radios = inc.radios;
+}
+async function diagLoad(full) {
+  if (_dg.busy) return;
+  _dg.busy = true;
+  try {
+    const q = `range=${_dg.range}&svc=${encodeURIComponent(_dg.svc)}`;
+    if (full || !_dg.data || _dg.range === '24h') {
+      const d = await api(`/api/diag?${q}`);
+      if (d.radios.length && !d.radios.some((r) => r.id === _dg.svc)) { _dg.svc = d.radios[0].id; _dg.busy = false; return diagLoad(true); }
+      _dg.data = d; _dg.full = Date.now();
+      const sel = $('#diagSvc');
+      sel.innerHTML = d.radios.length ? d.radios.map((r) => `<option value="${esc(r.id)}">${esc(r.name)}</option>`).join('') : '<option value="">(no radio yet)</option>';
+      sel.value = _dg.svc;
+      diagSide();
+    } else {
+      const since = _dg.data.sys.t[_dg.data.sys.t.length - 1] || 0;
+      diagMerge(await api(`/api/diag?${q}&since=${since}`));
+      diagSide();
+    }
+    $('#diagStatus').textContent = `Updated ${diagFmtTime(Date.now(), true)}`;
+    diagDraw();
+  } catch (e) {
+    $('#diagStatus').textContent = `Error: ${e.message || e}`;
+  } finally { _dg.busy = false; }
+}
+
+$('#btnAdvDiag')?.addEventListener('click', async () => {
+  const dlg = $('#dlgDiag');
+  if (!$('#diagCharts').children.length) diagBuild();
+  _dg.zoom = null; _dg.data = null;
+  dlg.showModal();
+  api('/api/diag/timers').then((t) => { _dg.timers = Array.isArray(t?.timers) ? t.timers : []; diagDraw(); diagSide(); }).catch(() => {});
+  await diagLoad(true);
+  clearInterval(_dg.timer);
+  _dg.timer = setInterval(() => {
+    if (document.hidden) return;
+    const full = Date.now() - _dg.full >= 60e3;   // hints and 24 h view: every minute
+    if (full || _dg.range === '1h') diagLoad(full);
+  }, 5000);
+});
+$('#dlgDiag')?.addEventListener('close', () => { clearInterval(_dg.timer); _dg.timer = null; _dg.data = null; });
+$('#diagSvc')?.addEventListener('change', (e) => { _dg.svc = e.target.value; localStorage.setItem('dabcast.diagSvc', _dg.svc); diagLoad(true); });
+$('#diagRange')?.addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-r]'); if (!b) return;
+  _dg.range = b.dataset.r; _dg.zoom = null;
+  $('#diagRange').querySelectorAll('button').forEach((x) => x.classList.toggle('active', x === b));
+  diagLoad(true);
+});
+$('#diagReset')?.addEventListener('click', () => { _dg.zoom = null; diagDraw(); });
+$('#diagTimers')?.addEventListener('change', () => { diagDraw(); diagSide(); });
+addEventListener('resize', () => { if (_dg.timer) diagDraw(); });
