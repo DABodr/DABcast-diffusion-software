@@ -1438,3 +1438,6 @@ dialog.mux-inline:focus { outline: none; }
 .diag-ev.overrun span::before, .diag-ev.warn span::before, .diag-ev.stream span::before { content: '● '; color: #e67e22; }
 .diag-ev.mux span::before, .diag-ev.timer span::before, .diag-ev.throttle span::before { content: '● '; color: var(--blue); }
 @media (max-width: 900px) { .diag-main { grid-template-columns: 1fr; } .diag-side { max-height: none; } }
+/* Sys. info: tools under the title (were at the bottom, seen only after scrolling) */
+.about-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
+.about-tools a.btn { text-decoration: none; }
