@@ -61,13 +61,27 @@ test('radio hints: periodic, alone / simultaneous, slow drain, never a cause', (
   assert.deepEqual(radioHints(steady, [], { svcId: 'A' }), [{ level: 'ok', text: 'No underrun in this period.' }]);
   const periodic = [0, 1, 2, 3, 4].map((i) => ({ t: 100000 + i * 180000, kind: 'underrun', svc: 'A', n: 1 }));
   const h = radioHints(steady, periodic, { svcId: 'A', others: periodic });
-  assert.ok(h.some((x) => /regular intervals \(about every 3 min\).*possible clock drift/.test(x.text)));
+  assert.ok(h.some((x) => /regular intervals \(5 bursts, about every 3 min\).*possible periodic cause/.test(x.text)));
+  // bursts of several events 2-4 s apart, every ~15-17 min (FunAntho, HLS): one burst each, still regular
+  const bursty = [0, 904, 1853, 2868].flatMap((m) => [0, 4, 6].map((s) => ({ t: m * 1000 + s * 1000, kind: 'underrun', svc: 'A', n: 50 })));
+  assert.ok(radioHints(steady, bursty, { svcId: 'A' }).some((x) => /4 bursts, about every 16 min/.test(x.text)));
+  // 2 bursts only, or irregular ones: no periodic hint
+  assert.ok(!radioHints(steady, bursty.slice(0, 6), { svcId: 'A' }).some((x) => /regular/.test(x.text)));
+  const irregular = [0, 120, 1500, 1700].map((m) => ({ t: m * 1000, kind: 'underrun', svc: 'A', n: 1 }));
+  assert.ok(!radioHints(steady, irregular, { svcId: 'A' }).some((x) => /regular/.test(x.text)));
   assert.ok(h.some((x) => /mostly on this radio alone/.test(x.text)));
   const others = periodic.map((e) => ({ ...e, svc: 'B', t: e.t + 3000 }));
   assert.ok(radioHints(steady, periodic, { svcId: 'A', others: [...periodic, ...others] }).some((x) => /same time on other radios/.test(x.text)));
   const drain = series(600, 2000, (i) => 1400 - i * 0.5);   // −15 ms per minute over 20 min
   assert.ok(radioHints(drain, [], { svcId: 'A' }).some((x) => /slowly empties \(about 15 ms per minute\).*possible clock drift/.test(x.text)));
   for (const x of h) assert.doesNotMatch(x.text, /\bis caused\b|\bbecause\b/);
+});
+
+test('radio hints: every sudden buffer drop counted, the last one given', () => {
+  const t = [0, 2000, 4000, 6000, 8000, 10000], minFillMs = [1500, 1500, 0, 0, 1400, 100], state = t.map(() => 0);
+  const h = radioHints({ t, minFillMs, state }, [], { svcId: 'A' });
+  assert.ok(h.some((x) => new RegExp(`2 sudden buffer drops \\(last at ${new Date(10000).toLocaleTimeString().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\)`).test(x.text)));
+  assert.ok(radioHints({ t: t.slice(0, 4), minFillMs: minFillMs.slice(0, 4), state }, [], { svcId: 'A' }).some((x) => /^Sudden buffer drop at /.test(x.text)));
 });
 
 test('system hints: CPU / disk peaks within 5 s of an underrun', () => {

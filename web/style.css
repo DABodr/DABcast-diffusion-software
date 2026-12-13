@@ -1441,3 +1441,11 @@ dialog.mux-inline:focus { outline: none; }
 /* Sys. info: tools under the title (were at the bottom, seen only after scrolling) */
 .about-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 12px; }
 .about-tools a.btn { text-decoration: none; }
+/* Service dialog, Audio source: Restart on main / on backup side by side, labels on one line (phones: stacked and two lines tall) */
+#f_restart_btns { display: inline-flex; gap: 8px; }
+#btnSwap, #f_restart_btns .btn { white-space: nowrap; }
+@media (max-width: 820px) {
+  #f_swap_row { flex-wrap: wrap; row-gap: 8px; }
+  #f_restart_btns { flex: 1 1 100%; }
+  #f_restart_btns .btn { flex: 1 1 0; padding: 6px 8px; }
+}

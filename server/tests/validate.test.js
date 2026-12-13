@@ -29,6 +29,16 @@ describe('validateService', () => {
     assert.ok(errors.some((e) => e.includes('PI')));
   });
 
+  it('rejects a ZMQ buffer of 0 (silent radio); absent or ≥ 1 accepted', () => {
+    const v = (input) => validateService({ ...validSvc, input }, ALLOWED_BITRATES_KBPS).errors;
+    assert.ok(v({ zmqBuffer: 0, zmqPrebuffering: 0 }).some((e) => e.includes('ZMQ buffer')));
+    assert.ok(v({ zmqBuffer: '0' }).some((e) => e.includes('ZMQ buffer')));
+    assert.ok(v({ zmqBuffer: 'abc' }).some((e) => e.includes('ZMQ buffer')));
+    assert.equal(v({ zmqBuffer: 80, zmqPrebuffering: 40 }).length, 0);
+    assert.equal(v({ zmqBuffer: 1, zmqPrebuffering: 0 }).length, 0);
+    assert.equal(v({}).length, 0);
+  });
+
   it('rejects PS8 > 8 chars', () => {
     const { errors } = validateService({ ...validSvc, identity: { ...validSvc.identity, ps8: 'TOOLONGPS' } }, ALLOWED_BITRATES_KBPS);
     assert.ok(errors.some((e) => e.includes('PS8')));

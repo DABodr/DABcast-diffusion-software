@@ -75,6 +75,13 @@ export function validateService(service, allowedBitrates) {
     errors.push('Invalid input port (1-65535).');
   }
 
+  // zmq-buffer 0 = odr-dabmux can hold no frame: every frame dropped (overrun), input always NoData (silent radio).
+  // Absent = muxBuilder default (40), unchanged.
+  const zbuf = service.input?.zmqBuffer;
+  if (zbuf !== undefined && zbuf !== null && !(Number(zbuf) >= 1)) {
+    errors.push('ZMQ buffer must be at least 1 frame (0 = odr-dabmux keeps no audio, the radio stays silent). Suggested: 80 / 40 for a web stream, 40 / 20 for a direct input.');
+  }
+
   // Warning: VLC mode with HTTP/HTTPS streams (GStreamer recommended)
   const mode = String(service.input?.mode || '').toUpperCase();
   const uri = String(service.input?.uri || '');
