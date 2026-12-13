@@ -404,7 +404,8 @@ build_odr_audioenc() {
   # Checks: the binary, its version, the inputs DABcast uses (linked libraries)
   if [[ ! -x "$_ae" ]]; then echo -e "${RED}✗ $_ae missing after make install (log: $_AE_LOG)${NC}"; return 1; fi
   _ver=$("$_ae" --version 2>/dev/null | head -1)
-  if [[ "$_ver" != "${ODR_AUDIOENC_TAG#v}" ]]; then
+  # a build from git prints the tag (v3.6.0), a release tarball the bare version (3.6.0)
+  if [[ "${_ver#v}" != "${ODR_AUDIOENC_TAG#v}" ]]; then
     echo -e "${RED}✗ $_ae --version gives '${_ver}', expected ${ODR_AUDIOENC_TAG#v} (log: $_AE_LOG)${NC}"; return 1
   fi
   for _lib in libzmq libasound libjack libvlc libgstreamer-1.0; do
