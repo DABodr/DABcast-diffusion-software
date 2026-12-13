@@ -10,7 +10,7 @@ import { buildAudioEncCommand, buildDabMuxCommand, buildPadEncCommand, buildDabM
 import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN } from './odr/outputs.js';
 import { getDabmodValue } from './odr/dabmodRc.js';
 import { DEFAULT_FILTERTAPS } from './odr/filtertaps.js';
-import { validateService } from './odr/validate.js';
+import { validateService, normalizePi } from './odr/validate.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
@@ -22,6 +22,52 @@ const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
   : (() => { try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version; } catch { return '0.0.0'; } })();
 
 function nowMs() { return Date.now(); }
+
+// ON AIR changes of fields written into the .mux, saved with `deferMux: true` (service form, 'Apply later'):
+// kept in this._pendingMux { id: { 'dab.bitrateKbps': 96, … } }, NEVER in this.preset — the encoders restarted
+// ON AIR (crash, switch, gain) use this.preset: a new bitrate there while odr-dabmux still expects the old one
+// would break the service. Applied as soon as the multiplex is off (end of Stop, Start, load), all or nothing.
+// runtime/pending-mux.json keeps them across a DABcast restart. PI excluded (it renames the service).
+const PENDING_MUX_FIELDS = ['enabled', 'identity.ps8', 'identity.ps16', 'identity.pty', 'identity.languageHex',
+  'dab.bitrateKbps', 'dab.protectionLevel', 'dab.eepMode', 'dab.padSize', 'pad.sls.enabled',
+  'audio.sampleRateHz', 'audio.codec', 'audio.channels',
+  'input.zmqBuffer', 'input.zmqPrebuffering', 'input.ediTransport', 'network.ediOutputTcp.port',
+  'ui.order'];   // sub_1…sub_N order: set only by reorderServices ON AIR (_deferOrder), never by a service PATCH
+const getPath = (o, p) => p.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
+// value used when the field is absent (old presets; the form sends it filled in): absent = this value, not a change
+const PENDING_MUX_DEFAULTS = { enabled: true, 'identity.ps16': '', 'dab.eepMode': 'A', 'dab.padSize': 58, 'pad.sls.enabled': true,
+  'audio.sampleRateHz': 48000, 'audio.channels': 2, 'input.zmqBuffer': DEFAULT_ZMQ_BUFFER,
+  'input.zmqPrebuffering': DEFAULT_ZMQ_PREBUFFER, 'input.ediTransport': 'udp' };
+const onAirValue = (svc, p) => getPath(svc, p) ?? PENDING_MUX_DEFAULTS[p];
+function withPendingMux(svc, changes) {
+  const s = structuredClone(svc);
+  for (const [p, val] of Object.entries(changes || {})) {
+    const ks = p.split('.');
+    let cur = s;
+    for (const k of ks.slice(0, -1)) { if (!cur[k] || typeof cur[k] !== 'object') cur[k] = {}; cur = cur[k]; }
+    cur[ks[ks.length - 1]] = val;
+  }
+  return s;
+}
+// Values of a PATCH body for those fields, same type checks as setService (values checked again by validateService)
+function pendingMuxValues(patch) {
+  const ok = {
+    'identity.ps8': (v) => typeof v === 'string', 'identity.ps16': (v) => typeof v === 'string',
+    'dab.eepMode': (v) => typeof v === 'string', 'audio.codec': (v) => typeof v === 'string',
+    'pad.sls.enabled': (v) => typeof v === 'boolean', enabled: (v) => typeof v === 'boolean',
+    'input.ediTransport': (v) => v === 'udp' || v === 'tcp',
+    'identity.pty': (v) => v != null, 'identity.languageHex': (v) => v != null,
+    'network.ediOutputTcp.port': (v) => v != null
+  };
+  const out = {};
+  for (const p of PENDING_MUX_FIELDS) {
+    if (p === 'ui.order') continue;   // the order of the whole multiplex: reorderServices only
+    const v = getPath(patch, p);
+    if (v === undefined || v === null || !(ok[p] || Number.isInteger)(v)) continue;
+    out[p] = p === 'network.ediOutputTcp.port' ? Number(v) : v;
+  }
+  return out;
+}
 
 // Failover constants
 const FAILOVER_CRASH_THRESHOLD = 1;  // crashes before switching to backup
@@ -404,6 +450,15 @@ export const META_JSON_TIMEOUT_MS = 8000;
 // During a track cover, the station logo comes back every N seconds unless the service sets
 // metadata.logoEverySec (0 = cover only).
 const LOGO_EVERY_DEFAULT_SEC = 40;
+// No cover on air and several logos: metadata.logoRotateSec > 0 puts one logo at a time on air, the next one
+// after N seconds (never before it was sent once). Absent / 0 = every logo in the air dir, odr-padenc
+// sends them one after the other as fast as the PAD allows (previous behaviour).
+const logoRotateSecOf = (svc) => Math.max(0, Math.min(3600, Math.round(Number(svc.metadata?.logoRotateSec) || 0)));
+// time to send a slide once: X-PAD ≈ PAD bytes × ~24 AU/s (≈ 1.4 kB/s with PAD 58), + margin
+function slideSendMs(svc, file) {
+  const bytesPerSec = Math.max(200, (Number(svc.dab?.padSize) || 58) * 24);
+  return Math.max(6000, Math.ceil(fs.statSync(file).size / bytesPerSec * 1000) + 4000);
+}
 // Metadata mode 'PUSH': the playout software sends the item (/api/push/:id); it goes through the JSON path
 // with these fixed keys (the JSON key settings of the service are not used)
 // Mode 'PUSH': an item pushed without a cover URL is usually followed by its cover file (/api/push/:id/cover).
@@ -451,6 +506,124 @@ export class AppState {
 
     this._initRuntime();
     this._imgBinLogged = false;
+
+    // Changes saved 'for the next multiplex restart' (see PENDING_MUX_FIELDS): the mux is off here → applied now
+    this._pendingMuxPath = path.resolve(this.runtimeDir, 'pending-mux.json');
+    this._pendingMux = this._loadPendingMux();
+    this._applyPendingMux('load');
+  }
+
+  _loadPendingMux() {
+    const raw = readJson(this._pendingMuxPath, {});
+    const out = {};
+    if (!raw || typeof raw !== 'object') return out;
+    for (const [id, ch] of Object.entries(raw)) {
+      if (!this.preset.services.some((s) => s.id === id) || !ch || typeof ch !== 'object') continue;
+      const kept = Object.fromEntries(Object.entries(ch).filter(([p]) => PENDING_MUX_FIELDS.includes(p)));
+      if (Object.keys(kept).length) out[id] = kept;
+    }
+    return out;
+  }
+
+  _savePendingMux() {
+    try { writeJson(this._pendingMuxPath, this._pendingMux); } catch (e) {
+      this.logger.line('mux', `changes waiting for a restart not written to disk: ${e.message}`, 'WARN');
+    }
+  }
+
+  // Applies every change waiting for a multiplex restart, only while the mux is off; all or nothing:
+  // a change that no longer fits (capacity, port, validation) keeps the previous settings and is reported.
+  _applyPendingMux(reason) {
+    const ids = Object.keys(this._pendingMux || {});
+    if (this.muxRunning || !ids.length) return true;
+    const problems = [];
+    const done = [];
+    const services = this.preset.services.map((s) => {
+      const ch = this._pendingMux[s.id];
+      if (!ch) return s;
+      const { errors, normalized } = validateService(withPendingMux(s, ch), ALLOWED_BITRATES_KBPS);
+      if (errors.length) { problems.push(`${s.identity?.ps8 || s.id}: ${errors.join(' ')}`); return s; }
+      done.push(`${s.identity?.ps8 || s.id} (${Object.entries(ch).map(([p, v]) => `${p} ${getPath(s, p) ?? '—'} → ${v}`).join(', ')})`);
+      return normalized;
+    });
+    const ports = services.map((s) => s.network?.ediOutputTcp?.port).filter((p) => p != null);
+    if (new Set(ports).size !== ports.length) problems.push('two services would use the same input port');
+    const cu = sumCU(services) + this._spiCu();
+    if (cu > 864) problems.push(`capacity ${cu} CU (max 864)`);
+    if (problems.length) {
+      const msg = `Changes waiting for a multiplex restart NOT applied (${reason}): ${problems.join(' · ')} — previous settings kept: change or discard them`;
+      // logged (WARN, alerts) once while the reason is the same: a restart tries it at stop, load and start
+      const why = problems.join(' · ');
+      if (why !== this._pendingRefusedWhy) this.logger.line('mux', msg, 'WARN');
+      this._pendingRefusedWhy = why;
+      this.lastError = msg;
+      return false;
+    }
+    this._pendingRefusedWhy = null;
+    // new service order waiting: the services array follows it, as after reorderServices (stable sort)
+    if (ids.some((id) => 'ui.order' in this._pendingMux[id])) services.sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0));
+    this.preset.services = services;
+    this._savePreset();
+    this._pendingMux = {};
+    this._savePendingMux();
+    this.logger.line('mux', `changes waiting for a restart applied (${reason}): ${done.join(' · ')}`);
+    return true;
+  }
+
+  // Services as they will be after the multiplex restart (changes waiting applied): capacity checks of the
+  // other screens that also take effect at the next Start (SPI bit rate)
+  plannedServices() {
+    return this.preset.services.map((s) => withPendingMux(s, this._pendingMux?.[s.id]));
+  }
+
+  // 'Discard' of the waiting changes: one service, or all of them (id omitted)
+  discardPendingMux(id, field) {
+    if (field === 'ui.order') {   // the new order is one change for the whole multiplex
+      for (const [sid, ch] of Object.entries(this._pendingMux)) {
+        delete ch['ui.order'];
+        if (!Object.keys(ch).length) delete this._pendingMux[sid];
+      }
+    } else if (id && !field) {   // one service: its place in the new order stays (discarded on its own)
+      const order = this._pendingMux[id]?.['ui.order'];
+      if (order !== undefined) this._pendingMux[id] = { 'ui.order': order }; else delete this._pendingMux[id];
+    } else if (id && field && this._pendingMux[id]) {   // one change only (row ON / OFF button clicked again)
+      const rest = { ...this._pendingMux[id] };
+      delete rest[field];
+      // what is left must still fit (e.g. OFF cancelled while another service waits to use its CU)
+      const after = this.preset.services.map((s) => withPendingMux(s, s.id === id ? rest : this._pendingMux[s.id]));
+      const cu = sumCU(after) + this._spiCu();
+      if (cu > 864) throw new Error(`Cannot cancel: the other changes waiting would need ${cu} CU (max 864) — cancel those first`);
+      if (!after.some((s) => s.enabled !== false)) throw new Error('Cannot cancel: every service would be OFF');
+      delete this._pendingMux[id][field];
+      if (!Object.keys(this._pendingMux[id]).length) delete this._pendingMux[id];
+    } else if (!id) this._pendingMux = {};
+    this._savePendingMux();
+    this.logger.line('mux', `changes waiting for a restart discarded (${id || 'all services'}${field ? `: ${field}` : ''})`);
+  }
+
+  // A change saved with deferMux: merged with the ones already waiting for this service, checked as if
+  // applied now (validation, input port, capacity of the whole multiplex). Returns them ({} = none left).
+  _deferMuxChanges(existing, current, patch) {
+    const pi = patch.identity?.pi;
+    if (pi && normalizePi(pi) && normalizePi(pi) !== normalizePi(existing.identity?.pi)) {
+      throw new Error('A PI change renames the service: it needs the multiplex restarted now (Restart now).');
+    }
+    const changes = { ...(this._pendingMux[existing.id] || {}), ...pendingMuxValues(patch) };
+    for (const p of Object.keys(changes)) if (onAirValue(current, p) === changes[p]) delete changes[p];
+    const port = changes['network.ediOutputTcp.port'];
+    if (port !== undefined) {
+      this._checkInputPort(port, existing.id);
+      const other = Object.entries(this._pendingMux).find(([oid, och]) => oid !== existing.id && och['network.ediOutputTcp.port'] === port);
+      if (other) throw new Error(`Port ${port} is already waiting for another service (${other[0]})`);
+    }
+    const candidate = withPendingMux(current, changes);
+    const { errors } = validateService(candidate, ALLOWED_BITRATES_KBPS);
+    if (errors.length) throw new Error(errors.join(' '));
+    const after = this.preset.services.map((s) => (s.id === existing.id ? candidate : withPendingMux(s, this._pendingMux[s.id])));
+    if (!after.some((s) => s.enabled !== false)) throw new Error('At least one service must stay ON — use Stop instead.');
+    const cu = sumCU(after) + this._spiCu();
+    if (cu > 864) throw new Error(`Capacity exceeded with the changes waiting for a restart: ${cu} CU (max 864)`);
+    return changes;
   }
 
   _logMeta(svc, scope, msg, level) {
@@ -617,7 +790,9 @@ export class AppState {
         autoStart: this.settings.autoStart ?? false
       },
       allowedBitratesKbps: ALLOWED_BITRATES_KBPS,
-      appVersion: APP_VERSION
+      appVersion: APP_VERSION,
+      // { id: { 'dab.bitrateKbps': 96, … } } saved ON AIR 'for the next multiplex restart' (orange banner); {} = none
+      pendingMux: this._pendingMux || {}
     };
   }
 
@@ -646,6 +821,7 @@ export class AppState {
     this.preset = next;
     this._repairDuplicatePorts();
     this._savePreset();
+    if (Object.keys(this._pendingMux || {}).length) { this._pendingMux = {}; this._savePendingMux(); }   // they belonged to the previous preset
     this.serviceRuntime.clear();
     this._initRuntime();
   }
@@ -689,6 +865,7 @@ export class AppState {
     } else {
       this.preset.services.push(normalized);
     }
+    if (this._pendingMux?.[normalized.id]) { delete this._pendingMux[normalized.id]; this._savePendingMux(); }   // replaced by the import
 
     this.serviceRuntime.set(normalized.id, {
       status: 'STOPPED',
@@ -716,6 +893,8 @@ export class AppState {
   }
 
   setService(id, patch) {
+    // mux off (failed start) with changes still waiting: applied first, else they would overwrite this edit later
+    if (!this.muxRunning && this._pendingMux?.[id]) this._applyPendingMux('edit');
     const idx = this.preset.services.findIndex((s) => s.id === id);
     if (idx === -1) throw new Error(`Unknown service: ${id}`);
 
@@ -726,11 +905,13 @@ export class AppState {
     const offAir = existing.enabled === false && patch.enabled !== true
       && !this.pm.isRunning(`svc:${id}:audioenc`) && !this.pm.isRunning(`svc:${id}:padenc`);
     const locked = this.muxRunning && !offAir;
+    // ON AIR 'Apply later': the .mux fields go to this._pendingMux instead of being ignored (see PENDING_MUX_FIELDS)
+    const deferMux = locked && patch.deferMux === true;
 
     const next = structuredClone(existing);
 
-    // Always editable (even when ON AIR)
-    if (typeof patch.enabled === 'boolean') next.enabled = patch.enabled;
+    // Always editable (even when ON AIR) — ON / OFF waits with deferMux (the service stays as it is on air)
+    if (typeof patch.enabled === 'boolean' && !deferMux) next.enabled = patch.enabled;
     if (patch.input) {
       next.input.uri = patch.input.uri ?? next.input.uri;
       next.input.backupUri = patch.input.backupUri ?? next.input.backupUri;
@@ -742,12 +923,12 @@ export class AppState {
     if (patch.audio) {
       if (typeof patch.audio.gainDb === 'number') next.audio.gainDb = patch.audio.gainDb;
     }
-    // Language, PTY, Channels remain editable when ON AIR
-    if (patch.identity) {
+    // Language, PTY, Channels remain editable when ON AIR (with deferMux: they wait with the other .mux fields)
+    if (patch.identity && !deferMux) {
       if (patch.identity.pty != null) next.identity.pty = patch.identity.pty;
       if (patch.identity.languageHex != null) next.identity.languageHex = patch.identity.languageHex;
     }
-    if (patch.audio) {
+    if (patch.audio && !deferMux) {
       if (Number.isInteger(patch.audio.channels)) next.audio.channels = patch.audio.channels;
     }
     if (patch.metadata) {
@@ -853,6 +1034,7 @@ export class AppState {
     if (warnings?.length) {
       warnings.forEach(w => this.logger.line('service', `${next.id}: ${w}`, 'WARN'));
     }
+    const pendingNext = deferMux ? this._deferMuxChanges(existing, normalized, patch) : null;
 
     // CRITICAL: Check if PID changed (only allowed when mux is stopped)
     const pidChanged = existing.id !== normalized.id;
@@ -890,6 +1072,12 @@ export class AppState {
       if (rt) {
         this.serviceRuntime.delete(existing.id);
         this.serviceRuntime.set(normalized.id, rt);
+      }
+      // a service OFF waiting to be turned ON keeps its waiting changes under the new id
+      if (this._pendingMux?.[existing.id]) {
+        this._pendingMux[normalized.id] = this._pendingMux[existing.id];
+        delete this._pendingMux[existing.id];
+        this._savePendingMux();
       }
 
       this.logger.line(`svc:${id}`, `service ID changed: ${existing.id} → ${normalized.id}`);
@@ -929,6 +1117,14 @@ export class AppState {
 
     this.preset.services[idx] = normalized;
     this._savePreset();
+    if (pendingNext) {
+      if (Object.keys(pendingNext).length) this._pendingMux[normalized.id] = pendingNext;
+      else delete this._pendingMux[normalized.id];
+      this._savePendingMux();
+      this.logger.line(`svc:${id}`, Object.keys(pendingNext).length
+        ? `saved for the next multiplex restart: ${Object.entries(pendingNext).map(([p, v]) => `${p} ${v}`).join(', ')}`
+        : 'no change left waiting for a multiplex restart');
+    }
 
     // input changed by the user: a new start — crash count and last encoder error of the old input cleared
     const rtIn = needRestart && this.muxRunning ? this.serviceRuntime.get(id) : null;
@@ -1165,6 +1361,7 @@ export class AppState {
     this.preset.services.splice(idx, 1);
     this.serviceRuntime.delete(id);
     this._savePreset();
+    if (this._pendingMux?.[id]) { delete this._pendingMux[id]; this._savePendingMux(); }
   }
 
   reorderServices(orderedIds) {
@@ -1172,6 +1369,7 @@ export class AppState {
     if (!Array.isArray(orderedIds)) {
       throw new Error('Order must be an array of service IDs');
     }
+    if (this.muxRunning) return this._deferOrder(orderedIds);
 
     // Physically reorder the services array according to orderedIds
     const reordered = [];
@@ -1188,6 +1386,28 @@ export class AppState {
     this.preset.services = reordered;
     this._savePreset();
     this.logger.line('preset', `services reordered: ${orderedIds.join(', ')}`);
+  }
+
+  // ON AIR: the order sets sub_1…sub_N (player, stats, levels map services by it), so the new one waits for
+  // the multiplex restart in _pendingMux[id]['ui.order']. The on-air numbers are first made 1…N in their
+  // current order (relative order, hence sub_N, unchanged) so that the waiting ones compare with them.
+  _deferOrder(orderedIds) {
+    const onAir = [...this.preset.services].sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0));
+    if (onAir.some((s, i) => s.ui?.order !== i + 1)) {
+      onAir.forEach((s, i) => { s.ui = { ...(s.ui || {}), order: i + 1 }; });
+      this._savePreset();
+    }
+    orderedIds.forEach((id, i) => {
+      const svc = this.preset.services.find((s) => s.id === id);
+      if (!svc) return;
+      const ch = this._pendingMux[id] || {};
+      if (svc.ui.order === i + 1) delete ch['ui.order']; else ch['ui.order'] = i + 1;
+      if (Object.keys(ch).length) this._pendingMux[id] = ch; else delete this._pendingMux[id];
+    });
+    this._savePendingMux();
+    const moved = Object.values(this._pendingMux).some((ch) => 'ui.order' in ch);
+    this.logger.line('preset', moved ? `new service order saved for the next multiplex restart: ${orderedIds.join(', ')}`
+      : 'service order back to the one on air: nothing waiting');
   }
 
   // Two services on the same mux input port make odr-dabmux fail ("Could not bind").
@@ -1620,7 +1840,8 @@ export class AppState {
       const intervalMs = Math.max(1, intervalSec) * 1000;
       if (rt.lastMetaUpdateMs && now - rt.lastMetaUpdateMs < intervalMs) {
         // logo every N s during a cover: on-air dir checked each second (readdir + stat, copies only on change)
-        if (Number(svc.metadata?.logoEverySec ?? LOGO_EVERY_DEFAULT_SEC) > 0) this._syncAirSlides(svc);
+        // (and the logos taking turns with no cover, 'Time between logos')
+        if (Number(svc.metadata?.logoEverySec ?? LOGO_EVERY_DEFAULT_SEC) > 0 || logoRotateSecOf(svc) > 0) this._syncAirSlides(svc);
         continue;
       }
       rt.lastMetaUpdateMs = now;
@@ -1697,7 +1918,16 @@ export class AppState {
       // the next metadata tick, 5 s later in this mode, puts the logo on air if no cover came)
       const pushed = String(svc.metadata?.mode || '').toUpperCase() === 'PUSH' ? this._pushedMeta.get(svc.id) : null;
       if (pushed && !pushed.cover && Date.now() - Date.parse(pushed.start) < PUSH_COVER_WAIT_MS) return [];
-      return logos;
+      const rotate = logoRotateSecOf(svc);
+      const rtl = this.serviceRuntime.get(svc.id);
+      if (!rotate || logos.length < 2 || !rtl) return logos;
+      // one logo at a time: the current one stays N s (at least its send time), then the next in turn
+      const now = Date.now();
+      if (logos.includes(rtl.rotLogoName) && now < (rtl.rotLogoUntilMs || 0)) return [rtl.rotLogoName];
+      const i = logos.indexOf(rtl.rotLogoName);
+      rtl.rotLogoName = logos[(i + 1) % logos.length];
+      rtl.rotLogoUntilMs = now + Math.max(rotate * 1000, slideSendMs(svc, path.join(slideDir, rtl.rotLogoName)));
+      return [rtl.rotLogoName];
     }
     const rt = this.serviceRuntime.get(svc.id);
     const every = Number(svc.metadata?.logoEverySec ?? LOGO_EVERY_DEFAULT_SEC) || 0;   // explicit 0 = cover only
@@ -1714,11 +1944,8 @@ export class AppState {
     if (now - (rt.airLogoPhaseStartMs || 0) >= every * 1000) {
       rt.airLogoIdx = ((rt.airLogoIdx ?? -1) + 1) % logos.length;
       rt.airLogoName = logos[rt.airLogoIdx];
-      // time to send it once: X-PAD ≈ PAD bytes × ~24 AU/s (≈ 1.4 kB/s with PAD 58), + margin
-      const bytesPerSec = Math.max(200, (Number(svc.dab?.padSize) || 58) * 24);
-      const size = fs.statSync(path.join(slideDir, rt.airLogoName)).size;
       rt.airLogoPhaseStartMs = now;
-      rt.airLogoPhaseUntilMs = now + Math.max(6000, Math.ceil(size / bytesPerSec * 1000) + 4000);
+      rt.airLogoPhaseUntilMs = now + slideSendMs(svc, path.join(slideDir, rt.airLogoName));
       return [rt.airLogoName];
     }
     return ['cover.jpg'];
@@ -2284,6 +2511,7 @@ export class AppState {
     }
     this.muxStatus = 'off';
     this.lastError = null;
+    this._applyPendingMux('start');   // changes saved 'for the next restart' (refused = previous settings, reported)
 
     const totalCu = sumCU(this.preset.services);
     if (totalCu > 864) {
@@ -2422,6 +2650,7 @@ export class AppState {
         this.muxSinceMs = Date.now();
       }
       this._persistMuxState(false);
+      this._applyPendingMux('stop');
       return;
     }
 
@@ -2464,6 +2693,7 @@ export class AppState {
 
     this.muxStatus = 'off';
     this._persistMuxState(false);
+    this._applyPendingMux('stop');   // mux off: the changes waiting for a restart reach the preset (and the next Start)
   }
 
   async _startService(svc) {

@@ -464,6 +464,56 @@ describe('on-air slides: default logo interval', () => {
   });
 });
 
+describe('on-air slides: time between logos (no cover)', () => {
+  it('0 / absent: every logo on air (previous behaviour); N: one at a time, N s each (at least its send time); a cover still goes first', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-logorotate-'));
+    fs.mkdirSync(path.join(dir, 'presets'), { recursive: true });
+    fs.copyFileSync(demoPreset, path.join(dir, 'presets', 'demo.json'));
+    const state = new AppState({ settings: structuredClone(DEFAULT_SETTINGS), dataDir: dir, logger: { line() {} }, processManager: { isRunning: () => false } });
+    state._initRuntime();
+    const svc = state.preset.services[0];
+    svc.dab.padSize = 58;
+    const mot = state._resolveMotDir(svc);
+    const slideDir = path.resolve(mot, svc.pad?.slideDir || 'slide');
+    fs.mkdirSync(slideDir, { recursive: true });
+    const put = (name, bytes) => fs.writeFileSync(path.join(slideDir, name), Buffer.alloc(bytes, 3));
+    put('logo.jpg', 5000); put('logo_1.jpg', 30000); put('logo_2.jpg', 4000);
+    const rt = state.serviceRuntime.get(svc.id);
+    const air = () => fs.readdirSync(path.resolve(mot, 'air')).map((f) => f.replace(/__v[0-9a-z]+(?=\.[^.]+$)/, '')).sort();
+    const elapse = (ms) => { rt.rotLogoUntilMs -= ms; };
+    delete svc.metadata.logoRotateSec;
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo.jpg', 'logo_1.jpg', 'logo_2.jpg']);
+    svc.metadata.logoRotateSec = 20;
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo.jpg']);
+    elapse(19000);
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo.jpg'], '19 s: same logo');
+    elapse(2000);
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo_1.jpg']);
+    const stay = rt.rotLogoUntilMs - Date.now();
+    assert.ok(stay > 20000, `30 kB at PAD 58 needs more than 20 s to be sent (${stay} ms)`);
+    elapse(stay + 1);
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo_2.jpg']);
+    put('cover.jpg', 9000);
+    svc.metadata.logoEverySec = 40;
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['cover.jpg'], 'a cover goes on air at once');
+    fs.unlinkSync(path.join(slideDir, 'cover.jpg'));
+    elapse(600000);
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo.jpg'], 'no cover any more: the turn goes on');
+    fs.unlinkSync(path.join(slideDir, 'logo_1.jpg')); fs.unlinkSync(path.join(slideDir, 'logo_2.jpg'));
+    elapse(600000);
+    state._syncAirSlides(svc);
+    assert.deepEqual(air(), ['logo.jpg'], 'one logo left: on air, nothing to turn');
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+});
+
 describe('JSON: repaired DLS text (cleanDlsText) and cover downloads', () => {
   it('a title repaired on air is not taken for a new track at every tick', async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-dlsclean-'));

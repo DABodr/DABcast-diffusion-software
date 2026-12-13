@@ -81,6 +81,7 @@
         <span class="mux-sum-title">Multiplex &amp; modulator</span>
         <span class="mux-sum-ens" id="muxSumEns"></span>
         <span class="mux-sum-tx" id="muxSumTx"></span>
+        <button type="button" class="mux-pending hidden" id="muxPendingBtn" title="Changes saved while ON AIR, applied at the next multiplex restart — click for the list"></button>
       </div>
     <dialog id="dlgMux" class="mux-inline" tabindex="-1">
       <form method="dialog" class="mux-form" id="muxForm">
@@ -307,6 +308,7 @@
           <button type="button" class="seg-btn" data-view="full" title="Full view: all details, long texts wrap">Full</button>
           <button type="button" class="seg-btn" data-view="compact" title="Compact view: one line per service, long texts truncated">Compact</button>
         </div>
+        <label class="svc-arrows" title="Ticked: the ↑ / ↓ keys move the selected service (ON AIR: the new order waits for the multiplex restart). Unticked: they scroll the page."><input type="checkbox" id="svcArrowMove" /> ↑↓ move</label>
         <span class="muted svc-toolbar-hint" id="svcViewHint"></span>
       </div>
 
@@ -356,6 +358,39 @@
     <button type="button" class="btn btn-sm" data-bar-act="del">Del</button>
   </div>
   <!-- phones: details of the selected row (columns hidden on a small screen), opened by "?" in the bar -->
+  <!-- ON AIR: changes of .mux fields saved 'for the next multiplex restart' (appState._pendingMux) -->
+  <dialog id="dlgPendingMux" class="modal">
+    <form method="dialog" class="modal-body">
+      <div class="modal-head">
+        <div><div class="modal-title">Changes waiting for a multiplex restart</div>
+          <div class="modal-sub">Saved while ON AIR. They are applied at the next restart of the multiplex (Stop / Start included). Until then the services keep their current settings.</div></div>
+        <button class="icon" value="cancel" aria-label="Close">✕</button>
+      </div>
+      <div id="pendingMuxList"></div>
+      <div class="modal-actions">
+        <button type="button" class="btn" id="btnPendingDiscard">Discard all</button>
+        <span class="spacer"></span>
+        <button class="btn" value="cancel">Later</button>
+        <button type="button" class="btn btn-danger" id="btnPendingApply">Restart the multiplex now</button>
+      </div>
+    </form>
+  </dialog>
+  <!-- Service form, ON AIR, .mux fields changed: restart now or apply later -->
+  <dialog id="dlgDeferChoice" class="modal">
+    <form method="dialog" class="modal-body">
+      <div class="modal-head">
+        <div><div class="modal-title">These changes need a multiplex restart</div>
+          <div class="modal-sub">These changes need a multiplex restart. Restart now: ALL services go off air for a few seconds. Apply later: saved now, applied at the next multiplex restart (orange banner on the Multiplex line) — handy to change several services with a single restart.</div></div>
+        <button class="icon" value="cancel" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-actions">
+        <button class="btn" value="cancel">Cancel</button>
+        <span class="spacer"></span>
+        <button class="btn btn-primary" value="later">Apply later</button>
+        <button class="btn btn-danger" value="now">Restart now</button>
+      </div>
+    </form>
+  </dialog>
   <dialog id="dlgSvcInfo" class="modal">
     <form method="dialog" class="modal-body modal-svcinfo">
       <div class="modal-head">
@@ -935,6 +970,7 @@
                   <div class="row">
                     <button type="button" class="btn btn-sm" id="btnClearLogo">Clear</button>
                     <button type="button" class="btn btn-sm" id="btnManageLogos">📁 Manage logos</button>
+                    <span class="other-logos" id="slsOtherLogos"></span>
                   </div>
                   <div class="muted" id="slsHint"></div>
                 </div>
@@ -943,6 +979,11 @@
                 <span>During a cover, send the logo every</span>
                 <input id="f_json_logoevery" type="number" min="0" max="3600" step="5" value="40" />
                 <span class="muted">s (default 40, 0 = cover only)</span>
+              </label>
+              <label class="meta-inline" title="With no cover on air and 2 logos or more (Manage logos): one logo at a time, the next one after N seconds (never before it was sent once — about 10 s for a 12 kB logo with PAD 58). 0 = every logo in turn, as fast as the PAD allows. Applied on air at the next turn, no restart.">
+                <span>Time between logos</span>
+                <input id="f_logo_rotate" type="number" min="0" max="3600" step="5" value="0" />
+                <span class="muted">s (0 = as fast as the PAD allows)</span>
               </label>
             </div>
           </div>
