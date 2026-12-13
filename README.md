@@ -26,7 +26,7 @@ EDI transmitter or a local SDR (HackRF, LimeSDR) — on a Linux PC or a **Raspbe
 |---|---|
 | Debian 12 (bookworm) / Debian 13 (trixie), amd64 | ✅ in production |
 | Raspberry Pi OS 64-bit (arm64), Raspberry Pi 5 | ✅ |
-| Ubuntu 24.04 LTS, amd64 | ⚠️ odr-audioenc not packaged: built from its sources by install-tools.sh — script test in progress |
+| Ubuntu 24.04 LTS, amd64 | ✅ install-tools.sh (odr-audioenc not packaged: built from its sources, v3.6.0) |
 | Ubuntu 26.04 LTS | ⚠️ not tested yet (ODR packages in universe / multiverse) |
 | EasyDAB V2 (ZMQ output) | ✅ |
 | HackRF One (SDR output, SoapySDR) | ✅ on air |
