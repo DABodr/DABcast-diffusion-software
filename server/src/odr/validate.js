@@ -1,4 +1,5 @@
 import { parseAes67Uri } from './commandBuilder.js';
+import { DAB_FREQ_TABLE } from '../defaults.js';
 
 const PI_REGEX = /^(?:0x)?[0-9a-fA-F]{4}$/;
 
@@ -109,5 +110,55 @@ export function validateService(service, allowedBitrates) {
     }
   }
 
+  // Service linking (optional, absent = nothing in the .mux): FIG 0/6 linkage set + FIG 0/21 frequencies,
+  // FIG 0/24 for a DAB link. Normalised here (PI / SId / EId '0xABCD', FM in MHz with one decimal).
+  const link = normalizeLinking(service.linking, errors);
+  if (link) normalized.linking = link; else delete normalized.linking;
+
   return { errors, warnings, normalized };
+}
+
+// FM frequencies coded by FIG 0/21: 87.6–107.9 MHz in 0.1 MHz steps
+const FM_MIN = 87.6, FM_MAX = 107.9;
+export const LINK_MAX_ENTRIES = 8;
+export function normalizeLinking(linking, errors = []) {
+  if (linking === undefined || linking === null) return null;
+  if (typeof linking !== 'object') { errors.push('Linking: invalid value.'); return null; }
+  const fm = Array.isArray(linking.fm) ? linking.fm : [];
+  const dab = Array.isArray(linking.dab) ? linking.dab : [];
+  const enabled = linking.enabled === true;
+  if (!enabled && !fm.length && !dab.length) return null;   // nothing declared = no linking (old presets)
+  const out = { enabled, hard: linking.hard === true, lsn: null, fm: [], dab: [] };
+  const lsn = typeof linking.lsn === 'string' ? parseInt(linking.lsn, /^0x/i.test(linking.lsn) ? 16 : 10) : Number(linking.lsn);
+  if (Number.isInteger(lsn) && lsn >= 1 && lsn <= 0xFFF) out.lsn = lsn;
+  else if (enabled || linking.lsn != null && linking.lsn !== '') errors.push('Linking: the linkage set number (LSN) must be 1-4095.');
+  if (fm.length > LINK_MAX_ENTRIES || dab.length > LINK_MAX_ENTRIES) errors.push(`Linking: at most ${LINK_MAX_ENTRIES} FM and ${LINK_MAX_ENTRIES} DAB links.`);
+  for (const [i, f] of fm.slice(0, LINK_MAX_ENTRIES).entries()) {
+    const pi = normalizePi(f?.pi);
+    if (!pi || pi === '0x0000') { errors.push(`Linking: FM link ${i + 1}: PI must be 4 hexadecimal digits (e.g. F201).`); continue; }
+    // '98.5, 101.2' or '98.5 101.2'; French decimal comma accepted ('98,5 101,2'): a comma between two digits, the second alone, is a decimal point
+    const txt = String(f.freqs ?? '');
+    const raw = Array.isArray(f.freqs) ? f.freqs
+      : txt.replace(/(\d),(\d)(?!\d)/g, '$1.$2').split(/[\s,;]+/).filter(Boolean);
+    const freqs = [];
+    for (const v of raw) {
+      const mhz = Math.round(Number(String(v).replace(',', '.')) * 10) / 10;
+      if (!(mhz >= FM_MIN && mhz <= FM_MAX)) { errors.push(`Linking: FM link ${pi.slice(2)}: ${v} is not an FM frequency (${FM_MIN}-${FM_MAX} MHz).`); continue; }
+      if (!freqs.includes(mhz)) freqs.push(mhz);
+    }
+    if (freqs.length > LINK_MAX_ENTRIES) errors.push(`Linking: FM link ${pi.slice(2)}: at most ${LINK_MAX_ENTRIES} frequencies.`);
+    if (out.fm.some((x) => x.pi === pi)) errors.push(`Linking: FM PI ${pi.slice(2)} given twice.`);
+    out.fm.push({ pi, freqs: freqs.slice(0, LINK_MAX_ENTRIES) });
+  }
+  for (const [i, d] of dab.slice(0, LINK_MAX_ENTRIES).entries()) {
+    const sid = normalizePi(d?.sid), eid = normalizePi(d?.eid);
+    if (!sid || sid === '0x0000') { errors.push(`Linking: DAB link ${i + 1}: service ID (SId) must be 4 hexadecimal digits.`); continue; }
+    if (!eid || eid === '0x0000') { errors.push(`Linking: DAB link ${i + 1}: ensemble ID (EId) must be 4 hexadecimal digits.`); continue; }
+    const channel = String(d.channel || '').toUpperCase();
+    if (channel && !DAB_FREQ_TABLE[channel]) errors.push(`Linking: DAB link ${sid.slice(2)}: unknown channel ${channel}.`);
+    if (out.dab.some((x) => x.sid === sid && x.eid === eid)) errors.push(`Linking: DAB link ${sid.slice(2)} on ${eid.slice(2)} given twice.`);
+    out.dab.push({ sid, eid, channel: DAB_FREQ_TABLE[channel] ? channel : '' });
+  }
+  if (enabled && !out.fm.length && !out.dab.length) errors.push('Linking: add at least one FM or DAB link, or turn linking off.');
+  return out;
 }

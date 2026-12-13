@@ -417,6 +417,7 @@
         <button type="button" class="tab active" data-tab="general">General</button>
         <button type="button" class="tab" data-tab="audio">Audio source</button>
         <button type="button" class="tab" data-tab="metadata">Metadata</button>
+        <button type="button" class="tab" data-tab="linking">Linking</button>
       </div>
 
       <section class="tabpanel" data-panel="general">
@@ -998,6 +999,40 @@
             <div class="meta-live-dlplus" id="metaLiveDlplus"></div>
             <div class="meta-live-status" id="metaLiveStatus"></div>
           </aside>
+        </div>
+      </section>
+
+      <section class="tabpanel hidden" data-panel="linking">
+        <div class="meta-card" id="linkCard">
+          <div class="meta-card-title">Service following (linking)</div>
+          <p class="muted small link-intro">Tells receivers — mostly car radios — where else this programme can be heard: the same station on FM, or on another DAB multiplex. They may switch there when this multiplex fades.
+            Off = nothing is sent (receivers can still follow an FM station whose PI equals this service's PI).</p>
+          <div class="grid3">
+            <label class="chk-row"><input type="checkbox" id="f_link_on" /> <span>Send service linking</span></label>
+            <label>
+              <span>Link type</span>
+              <select id="f_link_hard">
+                <option value="soft">Soft — related programme (recommended)</option>
+                <option value="hard">Hard — exactly the same programme</option>
+              </select>
+            </label>
+            <label>
+              <span class="lbl-row" title="Linkage set number (LSN), 1-4095: groups the links of this service. Keep the suggested value — it only has to be unique in this multiplex (filled in from the PI when you tick 'Send service linking').">Link group number<span class="dls-count" title="Linkage set number (LSN), 1-4095: groups the links of this service. Keep the suggested value — it only has to be unique in this multiplex (filled in from the PI when you tick 'Send service linking').">LSN</span></span>
+              <input id="f_link_lsn" type="number" min="1" max="4095" step="1" title="Linkage set number (LSN), 1-4095: groups the links of this service. Keep the suggested value — it only has to be unique in this multiplex (filled in from the PI when you tick 'Send service linking')." />
+            </label>
+          </div>
+          <div class="link-block">
+            <div class="link-head">FM <span class="muted small">PI of the FM station and its frequencies (MHz, e.g. 98.5 101.2)</span></div>
+            <div id="linkFmRows"></div>
+            <button type="button" class="btn btn-sm" id="btnLinkFmAdd">+ FM link</button>
+          </div>
+          <div class="link-block">
+            <div class="link-head">DAB <span class="muted small">the same programme on another multiplex: its service ID, ensemble ID, channel (optional)</span></div>
+            <div id="linkDabRows"></div>
+            <button type="button" class="btn btn-sm" id="btnLinkDabAdd">+ DAB link</button>
+          </div>
+          <div class="link-preview" id="linkPreview"></div>
+          <input type="hidden" id="f_linking_json" />
         </div>
       </section>
 

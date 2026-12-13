@@ -9,14 +9,14 @@ const fileImportAll = $('#fileImportAll');
 const fileImportService = $('#fileImportService');
 const fileUploadLogo = $('#fileUploadLogo');
 
-const TAB_ORDER = ['general','audio','metadata'];
+const TAB_ORDER = ['general','audio','metadata','linking'];
 let activeTab = 'general';
 let activeLogTab = 'all';
 
 let STATE = null;
 let editingId = null;
 // Fields the server only accepts while the mux is stopped. Editing them ON AIR = Stop → save → Start.
-const MUX_RESTART_FIELDS = ['f_pi','f_ps8','f_ps16','f_bitrate','f_prot','f_sr','f_zbuf','f_zpre','f_codec','f_lang','f_pty','f_ch','f_padsize','f_slideshow','f_direct_port','f_edi_transport'];
+const MUX_RESTART_FIELDS = ['f_pi','f_ps8','f_ps16','f_bitrate','f_prot','f_sr','f_zbuf','f_zpre','f_codec','f_lang','f_pty','f_ch','f_padsize','f_slideshow','f_direct_port','f_edi_transport','f_linking_json'];
 // .mux fields saved ON AIR 'for the next multiplex restart' (STATE.pendingMux = server appState._pendingMux,
 // { id: { 'dab.bitrateKbps': 96, … } }): form field and label. The services keep their on-air values until then.
 const PENDING_MUX_UI = {
@@ -25,7 +25,8 @@ const PENDING_MUX_UI = {
   'dab.bitrateKbps': ['f_bitrate', 'Bitrate'], 'dab.protectionLevel': ['f_prot', 'Protection'], 'dab.eepMode': [null, 'EEP'], 'dab.padSize': ['f_padsize', 'PAD size'],
   'pad.sls.enabled': ['f_slideshow', 'Slideshow'], 'audio.sampleRateHz': ['f_sr', 'Sample rate'], 'audio.codec': ['f_codec', 'Codec'], 'audio.channels': ['f_ch', 'Channels'],
   'input.zmqBuffer': ['f_zbuf', 'ZMQ buffer'], 'input.zmqPrebuffering': ['f_zpre', 'ZMQ prebuffering'], 'input.ediTransport': ['f_edi_transport', 'EDI transport'],
-  'network.ediOutputTcp.port': ['f_direct_port', 'Input port'], 'ui.order': [null, 'Position']
+  'network.ediOutputTcp.port': ['f_direct_port', 'Input port'], 'ui.order': [null, 'Position'],
+  linking: ['f_linking_json', 'Linking']
 };
 const pendingMuxOf = (id) => (id && STATE?.pendingMux?.[id]) || null;
 // service order after the restart (drag & drop ON AIR waits too: the order sets sub_1…sub_N)
@@ -1592,6 +1593,75 @@ function fillBitrates(selectEl, allowed, value) {
   }
 }
 
+// --- Service linking tab (svc.linking: FIG 0/6 + 0/21 + 0/24, checked again by the server) ---
+const hex4ui = (v) => String(v || '').replace(/^0x/i, '').toUpperCase();
+function linkSummary(l) {
+  if (!l?.enabled) return 'off';
+  const parts = [...(l.fm || []).map((f) => `FM ${hex4ui(f.pi)}${(f.freqs || []).length ? ` ${[].concat(f.freqs).join(' ')}` : ''}`),
+    ...(l.dab || []).map((d) => `DAB ${hex4ui(d.sid)} on ${hex4ui(d.eid)}${d.channel ? ` (${d.channel})` : ''}`)];
+  return `${l.hard ? 'hard' : 'soft'} · ${parts.join(' · ') || 'no link'}`;
+}
+function linkRowHtml(kind, v = {}) {
+  const ch = Object.keys(DAB_FREQ_TABLE).map((c) => `<option value="${c}"${c === v.channel ? ' selected' : ''}>${c}</option>`).join('');
+  return kind === 'fm'
+    ? `<div class="link-row" data-kind="fm"><input class="lk-pi" maxlength="6" placeholder="PI e.g. F201" value="${esc(hex4ui(v.pi))}" />
+       <input class="lk-freqs" placeholder="98.5 101.2" value="${esc([].concat(v.freqs || []).join(' '))}" />
+       <button type="button" class="icon lk-del" aria-label="Remove">✕</button></div>`
+    : `<div class="link-row" data-kind="dab"><input class="lk-sid" maxlength="6" placeholder="SId e.g. F201" value="${esc(hex4ui(v.sid))}" />
+       <input class="lk-eid" maxlength="6" placeholder="EId e.g. F001" value="${esc(hex4ui(v.eid))}" />
+       <select class="lk-ch"><option value="">channel —</option>${ch}</select>
+       <button type="button" class="icon lk-del" aria-label="Remove">✕</button></div>`;
+}
+// lowest LSN not used by another service (first guess: the 12 low bits of the PI, as a stable default)
+function suggestLsn(svc) {
+  const used = new Set((STATE?.preset?.services || []).filter((x) => x.id !== svc?.id && x.linking?.enabled).map((x) => Number(x.linking.lsn)));
+  let n = (parseInt(hex4ui(svc?.identity?.pi || $('#f_pi')?.value), 16) & 0xFFF) || 1;
+  while (used.has(n)) n = n >= 4095 ? 1 : n + 1;
+  return n;
+}
+function fillLinking(svc) {
+  const l = svc?.linking || null;
+  $('#f_link_on').checked = Boolean(l?.enabled);
+  $('#f_link_hard').value = l?.hard ? 'hard' : 'soft';
+  $('#f_link_lsn').value = l?.lsn || '';
+  $('#linkFmRows').innerHTML = (l?.fm || []).map((f) => linkRowHtml('fm', f)).join('');
+  $('#linkDabRows').innerHTML = (l?.dab || []).map((d) => linkRowHtml('dab', d)).join('');
+  syncLinking(false);
+}
+function readLinking() {
+  const fm = [...document.querySelectorAll('#linkFmRows .link-row')].map((r) => ({ pi: r.querySelector('.lk-pi').value.trim(), freqs: r.querySelector('.lk-freqs').value.trim() }))
+    .filter((f) => f.pi || f.freqs);
+  const dab = [...document.querySelectorAll('#linkDabRows .link-row')].map((r) => ({ sid: r.querySelector('.lk-sid').value.trim(), eid: r.querySelector('.lk-eid').value.trim(), channel: r.querySelector('.lk-ch').value }))
+    .filter((d) => d.sid || d.eid);
+  const enabled = $('#f_link_on').checked;
+  if (!enabled && !fm.length && !dab.length) return null;
+  const lsn = Number($('#f_link_lsn').value);
+  return { enabled, hard: $('#f_link_hard').value === 'hard', lsn: Number.isInteger(lsn) && lsn > 0 ? lsn : null, fm, dab };
+}
+// hidden JSON field: compared by the restart question / orange 'waiting' display like the other .mux fields
+function syncLinking(user = true) {
+  const l = readLinking();
+  if (user && l?.enabled && !l.lsn) { $('#f_link_lsn').value = suggestLsn(STATE?.preset?.services?.find((x) => x.id === editingId)); return syncLinking(user); }
+  $('#f_linking_json').value = l ? JSON.stringify(l) : '';
+  const name = $('#f_ps8')?.value.trim() || 'this service';
+  const fm = (l?.fm || []).filter((f) => f.pi), dab = (l?.dab || []).filter((d) => d.sid && d.eid);
+  $('#linkPreview').innerHTML = !l?.enabled
+    ? '<span class="muted">Nothing sent.</span>'
+    : `Receivers may switch from <b>${esc(name)}</b> to: ${[...fm.map((f) => `FM station PI <b>${esc(hex4ui(f.pi))}</b>${f.freqs ? ` on ${esc(f.freqs)} MHz` : ' (frequencies found by the receiver)'}`),
+      ...dab.map((d) => `DAB service <b>${esc(hex4ui(d.sid))}</b> on multiplex <b>${esc(hex4ui(d.eid))}</b>${d.channel ? ` (${esc(d.channel)})` : ''}`)].join(', ') || '<i>add a link</i>'}.`
+      + (l.hard ? '<div class="link-warn">⚠ Hard link: only if the programme is exactly the same at all times (no local ads, no regional opt-out) — receivers switch without notice.</div>'
+        : '<div class="muted small">Soft link: receivers treat it as a related programme.</div>')
+      + '<div class="muted small">A wrong PI or frequency sends car radios to another station: check them. Applied at the next multiplex start.</div>';
+  if (user) updateRestartWarn();
+}
+document.getElementById('linkCard')?.addEventListener('input', () => syncLinking());
+document.getElementById('linkCard')?.addEventListener('change', () => syncLinking());
+document.getElementById('linkCard')?.addEventListener('click', (e) => {
+  if (e.target.closest('.lk-del')) { e.target.closest('.link-row').remove(); syncLinking(); }
+});
+document.getElementById('btnLinkFmAdd')?.addEventListener('click', () => { $('#linkFmRows').insertAdjacentHTML('beforeend', linkRowHtml('fm')); $('#linkFmRows .link-row:last-child .lk-pi').focus(); });
+document.getElementById('btnLinkDabAdd')?.addEventListener('click', () => { $('#linkDabRows').insertAdjacentHTML('beforeend', linkRowHtml('dab')); $('#linkDabRows .link-row:last-child .lk-sid').focus(); });
+
 function openDialogFor(service) {
   service = withPendingMux(service);   // ON AIR: shows the changes waiting for a multiplex restart (orange fields)
   editingId = service?.id || null;
@@ -1612,6 +1682,7 @@ function openDialogFor(service) {
   $('#f_ps8').value = service?.identity?.ps8 || '';
   $('#f_ps16').value = service?.identity?.ps16 || '';
   $('#f_pty').value = service?.identity?.pty ?? 10;
+  fillLinking(service);
 
   $('#f_lang').value = service?.identity?.languageHex || '0x0F';
 
@@ -2427,7 +2498,7 @@ function renderPendingMuxList() {
   const pend = STATE?.pendingMux || {};
   const rows = Object.entries(pend).filter(([, ch]) => Object.keys(ch).some((p) => p !== 'ui.order')).map(([id, ch]) => {
     const svc = STATE.preset?.services?.find((x) => x.id === id);
-    const fmt = (p, v) => (p === 'enabled' ? (v === false ? 'OFF' : 'ON') : String(v ?? '—'));
+    const fmt = (p, v) => (p === 'enabled' ? (v === false ? 'OFF' : 'ON') : p === 'linking' ? linkSummary(v) : String(v ?? '—'));
     const items = Object.entries(ch).filter(([p]) => p !== 'ui.order').map(([p, v]) => `<li>${esc(PENDING_MUX_UI[p]?.[1] || p)}: <span class="muted">${esc(fmt(p, pathGet(svc, p)))}</span> → <b>${esc(fmt(p, v))}</b></li>`).join('');
     return `<div class="pending-svc"><div class="pending-head"><b>${esc(svc?.identity?.ps8 || id)}</b> <span class="muted">${esc(id)}</span>
       <button type="button" class="btn btn-sm" data-discard="${esc(id)}">Discard</button></div><ul>${items}</ul></div>`;
@@ -5947,6 +6018,7 @@ $('#svcForm').addEventListener('submit', async (e) => {
       padSize: Number($('#f_padsize').value || 58)
     },
     pad: { sls: { enabled: $('#f_slideshow').value !== '0' } },
+    linking: readLinking(),   // null = none (absent from the .mux)
     input: {
       mode: $('#f_src').value,
       uri: $('#f_uri').value.trim() || null,

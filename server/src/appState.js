@@ -10,7 +10,7 @@ import { buildAudioEncCommand, buildDabMuxCommand, buildPadEncCommand, buildDabM
 import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN } from './odr/outputs.js';
 import { getDabmodValue } from './odr/dabmodRc.js';
 import { DEFAULT_FILTERTAPS } from './odr/filtertaps.js';
-import { validateService, normalizePi } from './odr/validate.js';
+import { validateService, normalizePi, normalizeLinking } from './odr/validate.js';
 import { queryDabmux, normalizeValues, dabmuxRcSet } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
@@ -32,13 +32,21 @@ const PENDING_MUX_FIELDS = ['enabled', 'identity.ps8', 'identity.ps16', 'identit
   'dab.bitrateKbps', 'dab.protectionLevel', 'dab.eepMode', 'dab.padSize', 'pad.sls.enabled',
   'audio.sampleRateHz', 'audio.codec', 'audio.channels',
   'input.zmqBuffer', 'input.zmqPrebuffering', 'input.ediTransport', 'network.ediOutputTcp.port',
-  'ui.order'];   // sub_1…sub_N order: set only by reorderServices ON AIR (_deferOrder), never by a service PATCH
+  'ui.order',   // sub_1…sub_N order: set only by reorderServices ON AIR (_deferOrder), never by a service PATCH
+  'linking'];   // service linking (FIG 0/6, 0/21, 0/24): an object, compared as JSON (sameMuxValue)
 const getPath = (o, p) => p.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
 // value used when the field is absent (old presets; the form sends it filled in): absent = this value, not a change
 const PENDING_MUX_DEFAULTS = { enabled: true, 'identity.ps16': '', 'dab.eepMode': 'A', 'dab.padSize': 58, 'pad.sls.enabled': true,
   'audio.sampleRateHz': 48000, 'audio.channels': 2, 'input.zmqBuffer': DEFAULT_ZMQ_BUFFER,
   'input.zmqPrebuffering': DEFAULT_ZMQ_PREBUFFER, 'input.ediTransport': 'udp' };
 const onAirValue = (svc, p) => getPath(svc, p) ?? PENDING_MUX_DEFAULTS[p];
+// equal values: objects (linking) by their JSON, absent = null
+// a waiting value as text for the log (linking: 'FM F201 98.5 101.2 · DAB F4F4@4FFF', off when absent)
+const muxValueText = (p, v) => (p !== 'linking' ? v
+  : !v?.enabled ? 'off'
+    : [...(v.fm || []).map((f) => `FM ${String(f.pi).slice(2)} ${(f.freqs || []).join(' ')}`.trim()),
+      ...(v.dab || []).map((d) => `DAB ${String(d.sid).slice(2)}@${String(d.eid).slice(2)}${d.channel ? ` ${d.channel}` : ''}`)].join(' · '));
+const sameMuxValue = (a, b) => a === b || JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 function withPendingMux(svc, changes) {
   const s = structuredClone(svc);
   for (const [p, val] of Object.entries(changes || {})) {
@@ -57,14 +65,16 @@ function pendingMuxValues(patch) {
     'pad.sls.enabled': (v) => typeof v === 'boolean', enabled: (v) => typeof v === 'boolean',
     'input.ediTransport': (v) => v === 'udp' || v === 'tcp',
     'identity.pty': (v) => v != null, 'identity.languageHex': (v) => v != null,
-    'network.ediOutputTcp.port': (v) => v != null
+    'network.ediOutputTcp.port': (v) => v != null,
+    linking: (v) => typeof v === 'object'
   };
   const out = {};
   for (const p of PENDING_MUX_FIELDS) {
     if (p === 'ui.order') continue;   // the order of the whole multiplex: reorderServices only
     const v = getPath(patch, p);
+    if (p === 'linking' && v === null) { out.linking = null; continue; }   // linking removed
     if (v === undefined || v === null || !(ok[p] || Number.isInteger)(v)) continue;
-    out[p] = p === 'network.ediOutputTcp.port' ? Number(v) : v;
+    out[p] = p === 'network.ediOutputTcp.port' ? Number(v) : p === 'linking' ? normalizeLinking(v) : v;
   }
   return out;
 }
@@ -543,7 +553,7 @@ export class AppState {
       if (!ch) return s;
       const { errors, normalized } = validateService(withPendingMux(s, ch), ALLOWED_BITRATES_KBPS);
       if (errors.length) { problems.push(`${s.identity?.ps8 || s.id}: ${errors.join(' ')}`); return s; }
-      done.push(`${s.identity?.ps8 || s.id} (${Object.entries(ch).map(([p, v]) => `${p} ${getPath(s, p) ?? '—'} → ${v}`).join(', ')})`);
+      done.push(`${s.identity?.ps8 || s.id} (${Object.entries(ch).map(([p, v]) => `${p} ${muxValueText(p, getPath(s, p)) ?? '—'} → ${muxValueText(p, v)}`).join(', ')})`);
       return normalized;
     });
     const ports = services.map((s) => s.network?.ediOutputTcp?.port).filter((p) => p != null);
@@ -609,7 +619,7 @@ export class AppState {
       throw new Error('A PI change renames the service: it needs the multiplex restarted now (Restart now).');
     }
     const changes = { ...(this._pendingMux[existing.id] || {}), ...pendingMuxValues(patch) };
-    for (const p of Object.keys(changes)) if (onAirValue(current, p) === changes[p]) delete changes[p];
+    for (const p of Object.keys(changes)) if (sameMuxValue(onAirValue(current, p), changes[p])) delete changes[p];
     const port = changes['network.ediOutputTcp.port'];
     if (port !== undefined) {
       this._checkInputPort(port, existing.id);
@@ -620,6 +630,7 @@ export class AppState {
     const { errors } = validateService(candidate, ALLOWED_BITRATES_KBPS);
     if (errors.length) throw new Error(errors.join(' '));
     const after = this.preset.services.map((s) => (s.id === existing.id ? candidate : withPendingMux(s, this._pendingMux[s.id])));
+    this._checkLinkLsn(candidate, after);
     if (!after.some((s) => s.enabled !== false)) throw new Error('At least one service must stay ON — use Stop instead.');
     const cu = sumCU(after) + this._spiCu();
     if (cu > 864) throw new Error(`Capacity exceeded with the changes waiting for a restart: ${cu} CU (max 864)`);
@@ -692,6 +703,12 @@ export class AppState {
     const before = `${cur.identity.ps8}${cur.identity.ps16 ? ` / ${cur.identity.ps16}` : ''} PTY ${cur.identity.pty ?? 10}`;
     for (const [p, v] of Object.entries(done)) cur.identity[p.split('.')[1]] = v;
     this._savePreset();
+    // the PTY is on air now: the row's PENDING hint (rt.pendingRestart, setService) must not list it
+    const rt = this.serviceRuntime.get(id);
+    if ('identity.pty' in done && rt?.appliedConfig) {
+      rt.appliedConfig.pty = done['identity.pty'];
+      if (rt.pendingRestart) rt.pendingRestart = rt.pendingRestart.filter((k) => k !== 'pty');
+    }
     const waiting = this._pendingMux?.[id];
     if (waiting && Object.keys(done).some((p) => p in waiting)) {
       for (const p of Object.keys(done)) delete waiting[p];
@@ -701,6 +718,14 @@ export class AppState {
     out.applied = Object.keys(done);
     this.logger.line(`svc:${id}`, `changed on air without restart: ${before} → ${cur.identity.ps8}${cur.identity.ps16 ? ` / ${cur.identity.ps16}` : ''} PTY ${cur.identity.pty ?? 10}${out.error ? ` (not applied: ${out.error})` : ''}`);
     return out;
+  }
+
+  // Service linking: one linkage set number (LSN) per service of the multiplex (FIG 0/6 key)
+  _checkLinkLsn(svc, services) {
+    const lsn = svc.linking?.enabled ? svc.linking.lsn : null;
+    if (!lsn) return;
+    const other = services.find((s) => s.id !== svc.id && s.linking?.enabled && Number(s.linking.lsn) === lsn);
+    if (other) throw new Error(`Linking: LSN ${lsn} is already used by ${other.identity?.ps8 || other.id} — choose another number.`);
   }
 
   _logMeta(svc, scope, msg, level) {
@@ -932,6 +957,7 @@ export class AppState {
     const { errors, warnings, normalized } = validateService(next, ALLOWED_BITRATES_KBPS);
     if (errors.length) throw new Error(errors.join(' '));
     this._checkSoundCard(normalized);
+    this._checkLinkLsn(normalized, this.preset.services);
     if (warnings?.length) {
       warnings.forEach(w => this.logger.line('service', `${next.id}: ${w}`, 'WARN'));
     }
@@ -1098,6 +1124,9 @@ export class AppState {
         if (patch.input.ediTransport === 'udp' || patch.input.ediTransport === 'tcp') next.input.ediTransport = patch.input.ediTransport;
       }
 
+      // Service linking (.mux linking / frequency_information / other-services); null = removed
+      if (patch.linking !== undefined) next.linking = patch.linking;
+
       // Mux input port (written to the .mux; for ZMQ/EDI direct it is the port the external encoder sends to)
       if (patch.network?.ediOutputTcp?.port != null) {
         const port = this._checkInputPort(patch.network.ediOutputTcp.port, existing.id);
@@ -1108,6 +1137,7 @@ export class AppState {
     const { errors, warnings, normalized } = validateService(next, ALLOWED_BITRATES_KBPS);
     if (errors.length) throw new Error(errors.join(' '));
     this._checkSoundCard(normalized);
+    this._checkLinkLsn(normalized, this.preset.services);
     if (warnings?.length) {
       warnings.forEach(w => this.logger.line('service', `${next.id}: ${w}`, 'WARN'));
     }
@@ -1199,7 +1229,7 @@ export class AppState {
       else delete this._pendingMux[normalized.id];
       this._savePendingMux();
       this.logger.line(`svc:${id}`, Object.keys(pendingNext).length
-        ? `saved for the next multiplex restart: ${Object.entries(pendingNext).map(([p, v]) => `${p} ${v}`).join(', ')}`
+        ? `saved for the next multiplex restart: ${Object.entries(pendingNext).map(([p, v]) => `${p} ${muxValueText(p, v)}`).join(', ')}`
         : 'no change left waiting for a multiplex restart');
     }
 
@@ -1385,6 +1415,7 @@ export class AppState {
     const { errors, warnings, normalized } = validateService(newSvc, ALLOWED_BITRATES_KBPS);
     if (errors.length) throw new Error(errors.join(' '));
     this._checkSoundCard(normalized);
+    this._checkLinkLsn(normalized, this.preset.services);
     if (warnings?.length) {
       warnings.forEach(w => this.logger.line('service', `${newSvc.id}: ${w}`, 'WARN'));
     }
