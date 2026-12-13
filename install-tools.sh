@@ -225,10 +225,7 @@ if [[ "$OS" == "ubuntu" ]]; then
     echo -e "${YELLOW}⚠ add-apt-repository not available: make sure universe and multiverse are enabled${NC}"
   fi
   if odr_confirm; then install_optional "${ODR_PKGS[@]}"; fi
-  if ! command_exists odr-audioenc; then
-    echo -e "${YELLOW}⚠ odr-audioenc is not available on $PRETTY_NAME (it is in Ubuntu 26.04 LTS and newer, multiverse).${NC}"
-    echo -e "${YELLOW}  Use Ubuntu 26.04+ or Debian 12 / 13, or build ODR-AudioEnc from its sources.${NC}"
-  fi
+  # odr-audioenc missing (Ubuntu 24.04 and older): built from its sources below (build_odr_audioenc)
 
 elif [[ "$OS" == "debian" || "$OS" == "raspbian" ]]; then
   CODENAME="${VERSION_CODENAME:-}"
@@ -353,6 +350,92 @@ elif [[ "$OS" == "debian" || "$OS" == "raspbian" ]]; then
       echo "Installing ODR tools (${CODENAME}): ${ODR_PKGS[*]}"
       install_optional "${ODR_PKGS[@]}"
     fi
+  fi
+fi
+
+# ODR-AudioEnc from its sources, only when no package provides it here (Ubuntu 24.04 and older: not
+# in the archive) — never on Debian 12 / 13 / Raspberry Pi OS, which have the package. A stable release
+# (tag), built on this machine (fdk-aac is in its sources: never distribute the binary). A marker file
+# lists what was installed: running this script again builds nothing more (same release), a package
+# that appears later (e.g. Ubuntu 26.04) replaces it, uninstall-tools.sh removes it. An odr-audioenc
+# built by hand (no marker) is never touched.
+ODR_AUDIOENC_TAG="v3.6.0"
+_AE_MARK="/usr/local/share/dabcast/odr-audioenc.source"
+_AE_FILES=(/usr/local/bin/odr-audioenc /usr/local/share/man/man1/odr-audioenc.1)
+_AE_BUILD_DEPS=(git build-essential autoconf automake libtool pkg-config libzmq3-dev libasound2-dev
+  libjack-jackd2-dev libvlc-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libcurl4-openssl-dev)
+
+# One build step, output in the log; on failure: the step, the end of the log, the log kept
+_ae_step() {
+  local _name="$1"; shift
+  echo "  → $_name"
+  if ! "$@" >>"$_AE_LOG" 2>&1; then
+    echo -e "${RED}✗ ODR-AudioEnc build failed at: $_name${NC}"
+    tail -n 20 "$_AE_LOG" | sed 's/^/    /'
+    echo -e "${RED}  Full log kept: $_AE_LOG${NC}"
+    return 1
+  fi
+}
+_ae_in() { (cd "$1" && shift && "$@"); }
+
+build_odr_audioenc() {
+  local _src _jobs _mem _ver _lib _nolib=() _ae=/usr/local/bin/odr-audioenc
+  print_section "Building ODR-AudioEnc ${ODR_AUDIOENC_TAG} from its sources (no package on $PRETTY_NAME)..."
+  echo "Installing build dependencies..."
+  if ! apt-get install -y "${_AE_BUILD_DEPS[@]}"; then
+    echo -e "${YELLOW}⚠ Group installation incomplete — attempting package by package...${NC}"
+    install_optional "${_AE_BUILD_DEPS[@]}"
+  fi
+  # Parallel jobs: one per core, at most one per ~700 MB of available memory (Raspberry Pi 1-2 GB)
+  _jobs=$(nproc 2>/dev/null || echo 1)
+  _mem=$(awk '/^MemAvailable:/{print int($2 / 716800)}' /proc/meminfo 2>/dev/null || echo 1)
+  (( _mem < _jobs )) && _jobs=$_mem
+  (( _jobs < 1 )) && _jobs=1
+  _src=$(mktemp -d /tmp/odr-audioenc-build.XXXXXX)
+  _AE_LOG="$_src/build.log"
+  echo "  ${_jobs} parallel job(s): a few minutes on a PC, up to ~30 min on a Raspberry Pi. Log: $_AE_LOG"
+  _ae_step "download (${ODR_AUDIOENC_TAG})" git clone --depth 1 --branch "$ODR_AUDIOENC_TAG" \
+      https://github.com/Opendigitalradio/ODR-AudioEnc.git "$_src/ODR-AudioEnc" || return 1
+  _ae_step "bootstrap" _ae_in "$_src/ODR-AudioEnc" ./bootstrap || return 1
+  _ae_step "configure (ALSA, JACK, VLC, GStreamer)" _ae_in "$_src/ODR-AudioEnc" \
+      ./configure --enable-alsa --enable-jack --enable-vlc --enable-gst || return 1
+  _ae_step "make -j${_jobs}" _ae_in "$_src/ODR-AudioEnc" make -j"$_jobs" || return 1
+  # Marker written before installing, as unfinished: a run cut off from here (closed terminal, failed
+  # check) is built again by the next run instead of being taken for an odr-audioenc built by hand
+  mkdir -p "$(dirname "$_AE_MARK")"
+  { echo "tag=unfinished"; printf 'file=%s\n' "${_AE_FILES[@]}"; } > "$_AE_MARK"
+  _ae_step "make install (/usr/local)" _ae_in "$_src/ODR-AudioEnc" make install || return 1
+  # Checks: the binary, its version, the inputs DABcast uses (linked libraries)
+  if [[ ! -x "$_ae" ]]; then echo -e "${RED}✗ $_ae missing after make install (log: $_AE_LOG)${NC}"; return 1; fi
+  _ver=$("$_ae" --version 2>/dev/null | head -1)
+  # a build from git prints the tag (v3.6.0), a release tarball the bare version (3.6.0)
+  if [[ "${_ver#v}" != "${ODR_AUDIOENC_TAG#v}" ]]; then
+    echo -e "${RED}✗ $_ae --version gives '${_ver}', expected ${ODR_AUDIOENC_TAG#v} (log: $_AE_LOG)${NC}"; return 1
+  fi
+  for _lib in libzmq libasound libjack libvlc libgstreamer-1.0; do
+    ldd "$_ae" 2>/dev/null | grep -q "$_lib" || _nolib+=("$_lib")
+  done
+  if [[ ${#_nolib[@]} -gt 0 ]]; then
+    echo -e "${YELLOW}⚠ odr-audioenc built without: ${_nolib[*]} (log: $_AE_LOG)${NC}"
+  fi
+  { echo "tag=${ODR_AUDIOENC_TAG}"; printf 'file=%s\n' "${_AE_FILES[@]}"; } > "$_AE_MARK"
+  rm -rf "$_src"
+  echo -e "  ${GREEN}✓${NC} odr-audioenc ${_ver} built and installed in /usr/local/bin"
+}
+
+_AE_PKG=$(dpkg-query -W -f='${Status}' odr-audioenc 2>/dev/null | grep -c "install ok installed" || true)
+if [[ -f "$_AE_MARK" && "$_AE_PKG" == "1" ]]; then
+  # The package is installed now: the build of this script would hide it (/usr/local/bin comes first)
+  echo "odr-audioenc package installed: removing the copy built by this script"
+  rm -f "${_AE_FILES[@]}" "$_AE_MARK"
+elif [[ "$_AE_PKG" != "1" && -z "$(newest_version odr-audioenc)" ]]; then
+  if [[ -f "$_AE_MARK" ]] && grep -qx "tag=${ODR_AUDIOENC_TAG}" "$_AE_MARK" && [[ -x /usr/local/bin/odr-audioenc ]]; then
+    echo -e "  ${GREEN}✓${NC} odr-audioenc ${ODR_AUDIOENC_TAG#v} already built from its sources"
+  elif [[ ! -f "$_AE_MARK" ]] && command_exists odr-audioenc; then
+    echo -e "  ${BLUE}→${NC} odr-audioenc found ($(command -v odr-audioenc)), not built by this script: kept"
+  elif ! build_odr_audioenc; then
+    echo -e "${RED}odr-audioenc could not be built — DABcast cannot encode without it.${NC}"
+    echo -e "${RED}Fix the error above and run this script again (the other tools are installed).${NC}"
   fi
 fi
 

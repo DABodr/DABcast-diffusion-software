@@ -232,7 +232,7 @@
     <section class="download" id="download">
       <div class="section-inner">
         <h2>Download DABcast v1.21.0</h2>
-        <p class="download-sub">The simplest: <strong>install-tools.sh installs everything, DABcast included</strong> (Quick install below). Or choose the package for your platform. Requires Debian 12 / 13, Raspberry Pi OS 64-bit or Ubuntu 26.04+, and the ODR-mmbTools suite.</p>
+        <p class="download-sub">The simplest: <strong>install-tools.sh installs everything, DABcast included</strong> (Quick install below). Or choose the package for your platform. Requires Debian 12 / 13, Raspberry Pi OS 64-bit or Ubuntu 24.04+ (24.04: odr-audioenc built from its sources by the script), and the ODR-mmbTools suite.</p>
         <div class="download-grid">
 
           <div class="download-card">
@@ -285,7 +285,7 @@
         <div class="install-block">
           <div class="install-label">Quick install — the tools and DABcast in one command</div>
           <pre><code># Installs the ODR-mmbTools, the SDR drivers AND DABcast itself (latest release, amd64 or arm64),
-# then starts DABcast as a service. Debian 12 / 13, Raspberry Pi OS 64-bit, Ubuntu 26.04+
+# then starts DABcast as a service. Debian 12 / 13, Raspberry Pi OS 64-bit, Ubuntu 24.04+
 wget https://dabodr.github.io/DABcast-diffusion-software/download/install-tools.sh
 sudo bash install-tools.sh
 # Open http://&lt;server-ip&gt;:9090 — first login admin / dabcast, a new password is asked at once</code></pre>

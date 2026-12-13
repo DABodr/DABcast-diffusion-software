@@ -2,7 +2,7 @@
 #
 # DABcast - Uninstallation of system tools
 # Removes everything installed by install-tools.sh:
-#   odr-dabmux, odr-audioenc, odr-padenc, odr-dabmod
+#   odr-dabmux, odr-audioenc, odr-padenc, odr-dabmod (and odr-audioenc built from its sources by it)
 #   ImageMagick, dablin, socat, wmctrl, xdotool
 #   SDR support: SoapySDR drivers, HackRF / LimeSDR / BladeRF tools (if installed)
 #   ODR build dependencies
@@ -61,6 +61,17 @@ for pkg in $ODR_PKGS; do
     echo "  $pkg: not installed, skipped"
   fi
 done
+
+# odr-audioenc built from its sources by install-tools.sh (no package on this system): only the files
+# listed in its marker — an odr-audioenc built by hand is left alone
+AE_MARK="/usr/local/share/dabcast/odr-audioenc.source"
+if [ -f "$AE_MARK" ]; then
+  while IFS='=' read -r key val; do
+    [ "$key" = "file" ] && [ -n "$val" ] && rm -f "$val" && echo -e "  ${GREEN}✓${NC} $val removed"
+  done < "$AE_MARK"
+  rm -f "$AE_MARK"
+  rmdir /usr/local/share/dabcast 2>/dev/null || true
+fi
 
 # --- Source PPA / backports ODR ---
 print_section "Removing ODR package source..."
@@ -135,7 +146,8 @@ done
 print_section "Removing build dependencies..."
 BUILD_PKGS="software-properties-common build-essential automake libtool \
   libusb-1.0-0-dev libzmq3-dev libboost-system-dev libcurl4-openssl-dev \
-  libasound2-dev libasound2t64-dev libfdk-aac-dev libvlc-dev libusb-1.0-0"
+  libasound2-dev libasound2t64-dev libfdk-aac-dev libvlc-dev libusb-1.0-0 \
+  libjack-jackd2-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev"
 for pkg in $BUILD_PKGS; do
   if dpkg -l "$pkg" 2>/dev/null | grep -q "^ii"; then
     apt-get remove -y "$pkg"
