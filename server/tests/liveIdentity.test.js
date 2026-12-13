@@ -83,6 +83,19 @@ describe('name and PTY changed on air (odr-dabmux remote control)', () => {
     assert.deepEqual(st.getState().pendingMux, {});
   });
 
+  it('PTY changed on air after an earlier edit: no PENDING hint on the row (rt.pendingRestart)', async (t) => {
+    t.after(() => t.rc?.close());
+    const rc = t.rc = await fakeRc();
+    const { st, ids } = makeState(rc.port);
+    const id = ids[0];
+    st.serviceRuntime.set(id, {});
+    st.setService(id, { audio: { gainDb: 2 } });               // earlier edit ON AIR: appliedConfig remembered
+    const pty = (svcOf(st, id).identity.pty ?? 10) === 12 ? 13 : 12;
+    await st.applyLiveIdentity(id, { identity: { pty } });
+    st.setService(id, { identity: { pty } });                  // the route saves the same body afterwards
+    assert.ok(!st.serviceRuntime.get(id).pendingRestart.includes('pty'));
+  });
+
   it('refused by dabmux or a comma → not applied, the route then keeps it waiting (deferMux)', async (t) => {
     t.after(() => t.rc?.close());
     const rc = t.rc = await fakeRc(() => ['fail', 'nope']);

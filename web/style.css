@@ -1477,3 +1477,14 @@ dialog.mux-inline:focus { outline: none; }
 .pending-cap { margin: 0 0 10px; font-size: 13px; }
 .mux-pending.over { background: rgba(231, 76, 60, .15); border-color: var(--red); color: #f1948a; }
 .spi-status.spi-err { color: var(--red); font-weight: 600; }
+/* Service linking tab */
+.link-row{display:flex;gap:6px;align-items:center;margin:4px 0}
+.link-row input{flex:1;min-width:0}
+.link-row .lk-pi,.link-row .lk-sid,.link-row .lk-eid{flex:0 0 110px}
+.link-row select{flex:0 0 120px}
+.link-preview{margin-top:10px;font-size:13px;line-height:1.5}
+.link-warn{color:#e6a23c;margin-top:4px}
+.link-block{margin-top:12px}.link-head{font-weight:600;margin-bottom:4px}
+#linkCard .link-head, #linkCard .link-preview { color: var(--text); }
+#linkCard .chk-row { flex-direction: row; align-items: center; gap: 8px; align-self: end; padding-bottom: 10px; }
+#linkCard .chk-row span { font-size: 13px; color: var(--text); }

@@ -1,9 +1,81 @@
 import { buildOutputLines } from './outputs.js';
+import { DAB_FREQ_TABLE } from '../defaults.js';
 import { normalizeSpiSettings, spiDataServiceId, SPI_PACKET_ADDRESS, SPI_SUBCHANNEL_ID } from '../spi.js';
 
 function escapeLabel(value) {
   // no quote and no line break / control character: a label must never add a line to the .mux
   return String(value ?? '').replace(/"/g, "'").replace(/[\u0000-\u001f\u007f]/g, ' ');
+}
+
+const hex4 = (v) => `0x${String(v).replace(/^0x/i, '').toUpperCase().padStart(4, '0')}`;
+
+// Service linking (svc.linking, validate.js normalizeLinking): one linkage set per service ON with links
+// (FIG 0/6, keyservice srv_N), FM frequencies and DAB channels (FIG 0/21), DAB services on other
+// ensembles (FIG 0/24, other-services). Nothing declared → no line: the .mux stays byte-identical.
+// Syntax: ODR-DabMux doc/servicelinking.mux (same in 4.4.1, 5.1.0 and 5.5.1).
+export function buildLinkingLines(sortedServices, ensembleIdHex) {
+  const sets = sortedServices.map((svc, idx) => ({ svc, srv: `srv_${idx + 1}`, l: svc.linking }))
+    .filter(({ l }) => l?.enabled && l.lsn >= 1 && l.lsn <= 0xFFF && (l.fm?.length || l.dab?.length));
+  if (!sets.length) return [];
+  const ownEid = hex4(ensembleIdHex || '0');
+  const out = ['linking {'];
+  for (const { srv, l } of sets) {
+    out.push(`    set_${srv} {`, `        lsn 0x${l.lsn.toString(16).toUpperCase()}`, `        hard ${l.hard ? 'true' : 'false'}`,
+      '        active true', '        international false', `        keyservice ${srv}`, '        list {');
+    (l.fm || []).forEach((f, i) => out.push(`            fm_${i + 1} {`, '                type fm', `                id ${hex4(f.pi)}`, '            }'));
+    (l.dab || []).forEach((d, i) => out.push(`            dab_${i + 1} {`, '                type dab', `                id ${hex4(d.sid)}`, '            }'));
+    out.push('        }', '    }');
+  }
+  out.push('}', '');
+  // FIG 0/21: one entry per FM PI / DAB ensemble (database key), frequencies merged
+  const fmFreqs = new Map(), dabFreqs = new Map();
+  for (const { l } of sets) {
+    for (const f of l.fm || []) if (f.freqs?.length) {
+      const k = hex4(f.pi); const list = fmFreqs.get(k) || [];
+      for (const v of f.freqs) if (!list.includes(v) && list.length < 8) list.push(v);
+      fmFreqs.set(k, list);
+    }
+    for (const d of l.dab || []) if (d.channel && DAB_FREQ_TABLE[d.channel]) {
+      const k = hex4(d.eid); const list = dabFreqs.get(k) || [];
+      const mhz = DAB_FREQ_TABLE[d.channel] / 1e6;
+      if (!list.includes(mhz)) list.push(mhz);
+      dabFreqs.set(k, list);
+    }
+  }
+  if (fmFreqs.size || dabFreqs.size) {
+    out.push('frequency_information {');
+    for (const [eid, list] of dabFreqs) {
+      out.push(`    fi_dab_${eid.slice(2)} {`, `        oe ${eid === ownEid ? 'false' : 'true'}`, '        range_modulation dab', `        eid ${eid}`,
+        '        continuity true', '        frequencies {');
+      list.forEach((mhz, i) => out.push(`            freq_${i + 1} {`, '                signal_mode_1 true', '                adjacent false',
+        `                frequency ${mhz.toFixed(3)}`, '            }'));
+      out.push('        }', '    }');
+    }
+    for (const [pi, list] of fmFreqs) {
+      out.push(`    fi_fm_${pi.slice(2)} {`, '        range_modulation fm', `        pi_code ${pi}`, '        continuity true',
+        `        frequencies "${list.map((v) => v.toFixed(1)).join(' ')}"`, '    }');
+    }
+    out.push('}', '');
+  }
+  // FIG 0/24: services of this ensemble also on another one (OE=0, own EId added) first, then foreign ones
+  const own = new Map(), foreign = new Map();
+  for (const { svc, l } of sets) {
+    const sidOwn = hex4(svc.identity?.serviceIdHex || svc.identity?.pi || svc.id);
+    for (const d of l.dab || []) {
+      const sid = hex4(d.sid), map = sid === sidOwn ? own : foreign;
+      const list = map.get(sid) || (sid === sidOwn ? [ownEid] : []);
+      if (!list.includes(hex4(d.eid))) list.push(hex4(d.eid));
+      map.set(sid, list);
+    }
+  }
+  if (own.size || foreign.size) {
+    out.push('other-services {');
+    for (const [sid, list] of [...own, ...foreign]) {
+      out.push(`    os_${sid.slice(2)} {`, `        id ${sid}`, `        other_ensembles "${list.join(',')}"`, '    }');
+    }
+    out.push('}', '');
+  }
+  return out;
 }
 
 export function buildMuxConfig({ settings, preset }) {
@@ -158,6 +230,8 @@ export function buildMuxConfig({ settings, preset }) {
   }
   lines.push('}');
   lines.push('');
+
+  lines.push(...buildLinkingLines(sortedServices, e.idHex));
 
   lines.push('outputs {');
   if (txMode === 'NETWORK') {
