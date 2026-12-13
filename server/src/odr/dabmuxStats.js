@@ -53,7 +53,9 @@ export function parseFrames(buf, offset = 0) {
 }
 
 // Send one command to the management server and resolve with the reply text.
-export function queryDabmux(port, command = 'values', { host = '127.0.0.1', timeoutMs = 1000 } = {}) {
+// command: a string, or an array of strings sent as one multipart message (remote control 'set');
+// parts: true resolves with the reply frames (array of strings) instead of their joined text.
+export function queryDabmux(port, command = 'values', { host = '127.0.0.1', timeoutMs = 1000, parts: asParts = false } = {}) {
   return new Promise((resolve, reject) => {
     const sock = net.connect({ host, port });
     let buf = Buffer.alloc(0);
@@ -95,7 +97,8 @@ export function queryDabmux(port, command = 'values', { host = '127.0.0.1', time
           if (name === 'READY' && !ready) {
             ready = true;
             sock.write(encodeFrame(Buffer.alloc(0), { more: true }));    // REQ envelope delimiter
-            sock.write(encodeFrame(Buffer.from(command, 'utf8')));
+            const cmd = Array.isArray(command) ? command : [command];
+            cmd.forEach((c, i) => sock.write(encodeFrame(Buffer.from(String(c), 'utf8'), { more: i < cmd.length - 1 })));
           }
           continue;
         }
@@ -103,11 +106,19 @@ export function queryDabmux(port, command = 'values', { host = '127.0.0.1', time
         if (!(f.flags & 0x01)) {          // last frame of the reply
           const msg = parts.filter((p) => p.length > 0); // drop the empty delimiter
           parts = [];
-          return finish(null, Buffer.concat(msg).toString('utf8'));
+          return finish(null, asParts ? msg.map((p) => p.toString('utf8')) : Buffer.concat(msg).toString('utf8'));
         }
       }
     });
   });
+}
+
+// Remote control (remotecontrol.zmqendpoint, a ZMQ REP socket like the management port): set one parameter
+// of a running odr-dabmux, e.g. ('srv_3', 'label', 'Long label,Short') or ('srv_3', 'pty', '10').
+// Resolves when dabmux answers 'ok', rejects with its message otherwise ('fail' + reason).
+export async function dabmuxRcSet(port, module, param, value, { host = '127.0.0.1', timeoutMs = 1500 } = {}) {
+  const reply = await queryDabmux(port, ['set', module, param, value], { host, timeoutMs, parts: true });
+  if (reply[0] !== 'ok') throw new Error(reply.slice(reply[0] === 'fail' ? 1 : 0).join(' ') || 'refused by odr-dabmux');
 }
 
 // Map dabmux "values" (keyed by subchannel uid sub_N) to DABcast service ids.

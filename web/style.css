@@ -697,6 +697,7 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 }
 .toast.show { opacity: 1; }
 .toast-error { background: var(--red); color: #fff; }
+.toast-warn { background: #b9770e; color: #fff; }
 
 .show-mobile { display: none; }
 

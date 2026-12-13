@@ -1218,11 +1218,18 @@ app.post('/api/services', (req, res) => {
   }
 });
 
-app.patch('/api/services/:id', (req, res) => {
+app.patch('/api/services/:id', async (req, res) => {
   try {
     const before = state.preset?.services?.find((x) => x.id === req.params.id);
     const from = before ? { id: before.id, sid: spiSid(before) } : null;
-    const svc = state.setService(req.params.id, req.body || {});
+    // ON AIR: name / PTY sent to the running odr-dabmux first (no restart); a change it could not take
+    // waits for the next multiplex restart (deferMux), as the other .mux fields
+    let body = req.body || {};
+    const live = await state.applyLiveIdentity(req.params.id, body);
+    if (live.error && state.muxRunning && body.deferMux !== true) body = { ...body, deferMux: true };
+    const svc = state.setService(req.params.id, body);
+    // the SPI carousel carries the service names: rebuilt (odr-dabmux re-reads it at each turn)
+    if (live.applied.includes('identity.ps8')) refreshSpiCarousel('service renamed on air');
     // PI changed (the id follows it): the SPI logos and the programme guide follow the service
     if (from && (svc.id !== from.id || spiSid(svc) !== from.sid)) {
       try {
@@ -1234,7 +1241,8 @@ app.patch('/api/services/:id', (req, res) => {
     if (from && svc.id !== from.id) {
       try { if (renameServicePushKey(pushKeyPath, from.id, svc.id)) logger.line('push', `${from.id} → ${svc.id}: metadata push API key moved to the new id`); } catch (e) { logger.line('push', `${svc.id}: push key not moved: ${e.message}`, 'WARN'); }
     }
-    res.json(svc);
+    // additive: what went on air at once (liveApplied) and why the rest waits (liveError)
+    res.json(live.applied.length || live.error ? { ...svc, liveApplied: live.applied, liveError: live.error || undefined } : svc);
   } catch (e) {
     res.status(400).json({ error: String(e.message || e) });
   }

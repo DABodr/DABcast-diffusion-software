@@ -11,7 +11,7 @@ import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN }
 import { getDabmodValue } from './odr/dabmodRc.js';
 import { DEFAULT_FILTERTAPS } from './odr/filtertaps.js';
 import { validateService, normalizePi } from './odr/validate.js';
-import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
+import { queryDabmux, normalizeValues, dabmuxRcSet } from './odr/dabmuxStats.js';
 import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAULT_ZMQ_PREBUFFER, DEFAULT_DEMO_PRESET_ID, DAB_FREQ_TABLE } from './defaults.js';
 import { estimateCU, sumCU } from './cu.js';
 import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText, stripTitleJunk } from './utils/dlplus.js';
@@ -624,6 +624,83 @@ export class AppState {
     const cu = sumCU(after) + this._spiCu();
     if (cu > 864) throw new Error(`Capacity exceeded with the changes waiting for a restart: ${cu} CU (max 864)`);
     return changes;
+  }
+
+  // ON AIR: service name (PS8 / PS16) and PTY sent to the running odr-dabmux through its remote control
+  // (remotecontrol.zmqendpoint) instead of waiting for a restart — they only change FIG 1/1 and FIG 0/17.
+  // Applied → saved in the preset at once (and dropped from the changes waiting for a restart). Not
+  // applied (no remote control, refused, no answer, a comma: dabmux splits 'label,short' on it) → the
+  // field is left to the caller, which keeps it waiting for the restart as before. Only for a service ON
+  // the running .mux (srv_N = same order / filter as muxBuilder). Returns { applied: [...], error }.
+  async applyLiveIdentity(id, patch) {
+    const out = { applied: [], error: '' };
+    const idx = this.preset.services.findIndex((s) => s.id === id);
+    const svc = this.preset.services[idx];
+    if (!this.muxRunning || !svc || svc.enabled === false || !patch?.identity) return out;
+    const pi = patch.identity.pi;
+    if (pi && normalizePi(pi) && normalizePi(pi) !== normalizePi(svc.identity?.pi)) return out;   // restart anyway
+    const next = structuredClone(svc);
+    if (typeof patch.identity.ps8 === 'string') next.identity.ps8 = patch.identity.ps8;
+    if (typeof patch.identity.ps16 === 'string') next.identity.ps16 = patch.identity.ps16;
+    if (patch.identity.pty != null) next.identity.pty = patch.identity.pty;
+    const { errors, normalized } = validateService(next, ALLOWED_BITRATES_KBPS);
+    if (errors.length) return out;   // setService reports it
+    const label = (v) => String(v ?? '').replace(/"/g, "'").replace(/[\u0000-\u001f\u007f]/g, ' ');   // as the .mux
+    const nameChanged = normalized.identity.ps8 !== svc.identity.ps8 || (normalized.identity.ps16 || '') !== (svc.identity.ps16 || '');
+    const ptyChanged = (normalized.identity.pty ?? 10) !== (svc.identity.pty ?? 10);
+    if (!nameChanged && !ptyChanged) return out;
+    const m = String(this.settings?.dabmux?.zmqEndpoint || `tcp://lo:${this.settings?.dabmux?.zmqPort || 12722}`).match(/^tcp:\/\/([^:]+):(\d+)$/);
+    if (!m) { out.error = 'odr-dabmux remote control not configured'; return out; }
+    const host = /^(lo|\*|0\.0\.0\.0|localhost)$/.test(m[1]) ? '127.0.0.1' : m[1];
+    const pos = this.preset.services.filter((s) => s.enabled !== false)
+      .sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0)).findIndex((s) => s.id === id);
+    const mod = `srv_${pos + 1}`;
+    const port = Number(m[2]);
+    // a 'set' that fails or times out may still have been taken (dabmux answered late, seen just after a
+    // Start): the value on air is read back, so the preset never disagrees with what is broadcast
+    const setChecked = async (param, value) => {
+      try { await dabmuxRcSet(port, mod, param, value, { host, timeoutMs: 3000 }); } catch (e) {
+        let now = null;
+        try { now = await queryDabmux(port, ['get', mod, param], { host, timeoutMs: 3000, parts: true }); } catch { /* keep e */ }
+        if (now?.[0] !== value) throw e;
+      }
+    };
+    const done = {};
+    if (nameChanged) {
+      const long = label(normalized.identity.ps16 || normalized.identity.ps8), short = label(normalized.identity.ps8);
+      if (long.includes(',') || short.includes(',')) out.error = 'a comma in the name cannot be sent to the running multiplex';
+      else {
+        try {
+          await setChecked('label', `${long},${short}`);
+          done['identity.ps8'] = normalized.identity.ps8; done['identity.ps16'] = normalized.identity.ps16;
+        } catch (e) { out.error = `name: ${e.message}`; }
+      }
+    }
+    if (ptyChanged) {
+      try {
+        await setChecked('pty', String(normalized.identity.pty ?? 10));
+        done['identity.pty'] = normalized.identity.pty;
+      } catch (e) { out.error = [out.error, `PTY: ${e.message}`].filter(Boolean).join(', '); }
+    }
+    if (!Object.keys(done).length) {
+      this.logger.line(`svc:${id}`, `not changed on air (${out.error}): kept for the next multiplex restart`, 'WARN');
+      return out;
+    }
+    // the service may have changed during the awaits (edit, delete): saved only if still there
+    const cur = this.preset.services.find((s) => s.id === id);
+    if (!cur) return out;
+    const before = `${cur.identity.ps8}${cur.identity.ps16 ? ` / ${cur.identity.ps16}` : ''} PTY ${cur.identity.pty ?? 10}`;
+    for (const [p, v] of Object.entries(done)) cur.identity[p.split('.')[1]] = v;
+    this._savePreset();
+    const waiting = this._pendingMux?.[id];
+    if (waiting && Object.keys(done).some((p) => p in waiting)) {
+      for (const p of Object.keys(done)) delete waiting[p];
+      if (!Object.keys(waiting).length) delete this._pendingMux[id];
+      this._savePendingMux();
+    }
+    out.applied = Object.keys(done);
+    this.logger.line(`svc:${id}`, `changed on air without restart: ${before} → ${cur.identity.ps8}${cur.identity.ps16 ? ` / ${cur.identity.ps16}` : ''} PTY ${cur.identity.pty ?? 10}${out.error ? ` (not applied: ${out.error})` : ''}`);
+    return out;
   }
 
   _logMeta(svc, scope, msg, level) {

@@ -62,11 +62,14 @@ function withPendingMux(service) {
   delete s.cu;   // recomputed from the waiting bitrate / protection
   return s;
 }
+// Name and PTY: ON AIR the server sends them to the running odr-dabmux (remote control), no restart asked;
+// if it cannot, they wait for the next restart like the other fields (PATCH answer: liveApplied / liveError)
+const LIVE_MUX_FIELDS = ['f_ps8', 'f_ps16', 'f_pty'];
 let restartSnapshot = null;   // field values when the edit dialog opened ON AIR (null otherwise)
 const restartFieldValues = () => MUX_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
 const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
   && STATE.preset?.services?.find((s) => s.id === editingId)?.enabled !== false   // OFF service: not in the .mux, saved without restart
-  && restartFieldValues().some((v, i) => v !== restartSnapshot[i]));
+  && restartFieldValues().some((v, i) => v !== restartSnapshot[i] && !LIVE_MUX_FIELDS.includes(MUX_RESTART_FIELDS[i])));
 // Fields whose ON AIR change restarts only this service's encoder (setService: source / URI, gain, drift)
 const ENC_RESTART_FIELDS = ['f_src', 'f_uri', 'f_gain', 'f_drift', 'f_aes67_format', 'f_aes67_rate', 'f_aes67_ch', 'f_aes67_iface'];
 let encRestartSnapshot = null;   // same lifetime as restartSnapshot
@@ -6065,8 +6068,12 @@ $('#svcForm').addEventListener('submit', async (e) => {
         throw new Error(`Changes not saved, multiplex restarted with the previous settings: ${saveErr.message || saveErr}`);
       }
     } else if (editingId) {
-      await api(`/api/services/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload) });
-      if (payload.deferMux) showToast(`${payload.identity?.ps8 || 'Service'}: saved — applied at the next multiplex restart`, 'success');
+      const saved = await api(`/api/services/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      const who = payload.identity?.ps8 || 'Service';
+      const onAir = [(saved?.liveApplied || []).includes('identity.ps8') && 'name', (saved?.liveApplied || []).includes('identity.pty') && 'PTY'].filter(Boolean).join(' and ');
+      if (saved?.liveError) showToast(`${who}: ${onAir ? `${onAir} changed on air; ` : ''}not changed on air: ${saved.liveError} — applied at the next multiplex restart`, 'warn');
+      else if (payload.deferMux) showToast(`${who}: saved — ${onAir ? `${onAir} changed on air, the rest ` : ''}applied at the next multiplex restart`, 'success');
+      else if (onAir) showToast(`${who}: ${onAir} changed on air — no restart`, 'success');
     } else {
       const created = await api('/api/services', { method: 'POST', body: JSON.stringify(payload) });
       if (created?.enabled === false) {   // added while ON AIR
