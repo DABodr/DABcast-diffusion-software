@@ -26,6 +26,7 @@ EDI transmitter or a local SDR (HackRF, LimeSDR) — on a Linux PC or a **Raspbe
 |---|---|
 | Debian 12 (bookworm) / Debian 13 (trixie), amd64 | ✅ in production |
 | Raspberry Pi OS 64-bit (arm64), Raspberry Pi 5 | ✅ |
+| Ubuntu 24.04 LTS, amd64 | ⚠️ odr-audioenc not packaged: built from its sources by install-tools.sh — script test in progress |
 | Ubuntu 26.04 LTS | ⚠️ not tested yet (ODR packages in universe / multiverse) |
 | EasyDAB V2 (ZMQ output) | ✅ |
 | HackRF One (SDR output, SoapySDR) | ✅ on air |
@@ -85,7 +86,7 @@ EDI transmitter or a local SDR (HackRF, LimeSDR) — on a Linux PC or a **Raspbe
 ### Recommended: one command
 
 ```bash
-# Debian 12 / 13, Raspberry Pi OS 64-bit, Ubuntu 26.04+
+# Debian 12 / 13, Raspberry Pi OS 64-bit, Ubuntu 24.04+
 wget https://dabodr.github.io/DABcast-diffusion-software/download/install-tools.sh
 sudo bash install-tools.sh
 # Open http://<server-ip>:9090 — first sign-in: admin / dabcast, a new password is required
@@ -96,6 +97,11 @@ The script installs everything DABcast can use, so that adding a desktop or an S
   - **Debian 13+**: standard repository, `non-free` enabled automatically (odr-audioenc uses fdk-aac)
   - **Debian 12**: bookworm-backports
   - **Ubuntu 26.04+**: universe / multiverse
+  - **Ubuntu 24.04** (no odr-audioenc package): the other tools from universe, odr-audioenc **built from its
+    sources** (release v3.6.0, ALSA / JACK / VLC / GStreamer, a few minutes on a PC, up to ~30 min on a
+    Raspberry Pi), installed in `/usr/local/bin`. Built once: running the script again builds nothing, a
+    package available later replaces it, `uninstall-tools.sh` removes it. fdk-aac is in its sources: build it
+    on the machine that uses it, never distribute the binary.
 - ✅ ImageMagick (SLS conversion), Dablin and ffmpeg (web Player), Dablin window helpers
 - ❓ SDR support (asked, default yes): SoapySDR and every driver (HackRF, LimeSDR, BladeRF, USRP, RTL-SDR…); the user is added to `plugdev` / `audio`
 - ✅ `sudo` (one-click updates), a time synchronisation if none runs, the build tools
