@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { SPI_SIZES, normalizeSpiSettings, spiSid, spiFileName, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, parseSiXml, siServiceHasPi, importSpiLogos, exportSpiBundle, importSpiBundle, spiLogosDir, saveSpiWebUrl, loadSpiWebUrls, renameSpiService, buildSpiCarousel } from '../src/spi.js';
+import { SPI_SIZES, normalizeSpiSettings, spiSid, spiFileName, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, parseSiXml, siServiceHasPi, importSpiLogos, exportSpiBundle, importSpiBundle, spiLogosDir, saveSpiWebUrl, loadSpiWebUrls, renameSpiService, buildSpiCarousel, noteSlideshowSpiLogos, followSlideshowSpiLogos, loadSpiOrigins } from '../src/spi.js';
 import { saveEpgEntry, loadEpgConfig } from '../src/spiEpg.js';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-spi-'));
@@ -216,3 +216,49 @@ describe('capacity with the SPI data service (getState)', () => {
     assert.equal(cap.totalCu, audio + 12);
   });
 });
+
+describe('SPI logos following the slideshow logo', () => {
+  it('made again when the main logo changes, removed when none is left; logos written otherwise are left alone', () => {
+    const data = tmp();
+    const mot = path.join(data, 'mot', 'F9A3');
+    fs.mkdirSync(path.join(mot, 'slide'), { recursive: true });
+    const logo = path.join(mot, 'slide', 'logo.jpg');
+    fs.writeFileSync(logo, 'v1');
+    const calls = [];
+    const make = (src, out, sid) => {   // stand-in for ImageMagick: writes the 4 files
+      calls.push(path.basename(src));
+      fs.mkdirSync(out, { recursive: true });
+      for (const [w, h] of SPI_SIZES) fs.writeFileSync(path.join(out, spiFileName(sid, w, h)), `${fs.readFileSync(src)}-${calls.length}`);
+    };
+    const svcs = [{ sid: 'f9a3', motDir: mot }];
+    const follow = () => followSlideshowSpiLogos(data, svcs, { make });
+    // spiSourceLogo needs a readable picture: check the source choice through a real JPEG
+    execFileSync('convert', ['-size', '32x32', 'xc:blue', logo]);
+    make(logo, spiLogosDir(data), 'f9a3');
+    noteSlideshowSpiLogos(data, 'f9a3', logo);
+    assert.deepEqual(follow(), { updated: [], removed: [], failed: [] }, 'nothing changed: no work');
+    assert.equal(calls.length, 1);
+    const t = new Date(Date.now() + 5000);
+    execFileSync('convert', ['-size', '40x30', 'xc:red', logo]);
+    fs.utimesSync(logo, t, t);
+    assert.deepEqual(follow().updated, ['f9a3'], 'new main logo: made again');
+    assert.equal(calls.length, 2);
+    assert.deepEqual(follow().updated, [], 'once');
+    fs.unlinkSync(logo);
+    assert.deepEqual(follow().removed, ['f9a3'], 'no logo left: removed');
+    assert.ok(!fs.existsSync(path.join(spiLogosDir(data), spiFileName('f9a3', 320, 240))));
+    assert.deepEqual(loadSpiOrigins(data), {});
+    // logos replaced by an upload / From web… after 'From slideshow': not followed any more
+    execFileSync('convert', ['-size', '32x32', 'xc:blue', logo]);
+    make(logo, spiLogosDir(data), 'f9a3');
+    noteSlideshowSpiLogos(data, 'f9a3', logo);
+    fs.writeFileSync(path.join(spiLogosDir(data), spiFileName('f9a3', 320, 240)), 'uploaded by hand, bigger');
+    execFileSync('convert', ['-size', '50x30', 'xc:green', logo]);
+    fs.utimesSync(logo, t, t);
+    assert.deepEqual(follow(), { updated: [], removed: [], failed: [] });
+    assert.equal(fs.readFileSync(path.join(spiLogosDir(data), spiFileName('f9a3', 320, 240)), 'utf8'), 'uploaded by hand, bigger');
+    assert.deepEqual(loadSpiOrigins(data), {}, 'no longer followed');
+    fs.rmSync(data, { recursive: true, force: true });
+  });
+});
+

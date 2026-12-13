@@ -216,9 +216,47 @@ export function renameSpiService(dataDir, from, to) {
   mv(epgCacheFile(dataDir, from.sid), epgCacheFile(dataDir, to.sid));
   const epg = loadEpgConfig(dataDir);
   if (epg[from.id] && !epg[to.id]) { epg[to.id] = epg[from.id]; delete epg[from.id]; writeJson(epgConfigFile(dataDir), epg); moved++; }
+  const origins = loadSpiOrigins(dataDir);
+  if (origins[from.sid] && !origins[to.sid] && from.sid !== to.sid) { origins[to.sid] = origins[from.sid]; delete origins[from.sid]; writeJson(spiOriginsFile(dataDir), origins); }
   const urls = loadSpiWebUrls(dataDir);
   if (urls[from.id] && !urls[to.id]) { urls[to.id] = urls[from.id]; delete urls[from.id]; writeJson(spiWebFile(dataDir), urls); moved++; }
   return moved;
+}
+
+// ── SPI logos that follow the slideshow logo ('From slideshow') ──
+// data/spi/logo-origins.json { <sid>: { src: 'logo.jpg|<mtime>|<size>', out: '<320x240 mtime>|<size>' } }: written when
+// the logos are made from the slideshow. followSlideshowSpiLogos() (index.js, every 30 s) makes them again when that
+// source changes (new main logo, logo deleted…), or removes them when the slideshow has no logo left. Logos written
+// by anything else (upload, From web…, import, delete) no longer match 'out': they are left alone and not followed.
+export const spiOriginsFile = (dataDir) => path.join(dataDir, 'spi', 'logo-origins.json');
+export function loadSpiOrigins(dataDir) {
+  try { return JSON.parse(fs.readFileSync(spiOriginsFile(dataDir), 'utf8')) || {}; } catch { return {}; }
+}
+const fileStamp = (f) => { try { const st = fs.statSync(f); return `${path.basename(f)}|${Math.round(st.mtimeMs)}|${st.size}`; } catch { return null; } };
+const outStamp = (dataDir, sid) => fileStamp(path.join(spiLogosDir(dataDir), spiFileName(sid, 320, 240)));
+export function noteSlideshowSpiLogos(dataDir, sid, src) {
+  writeJson(spiOriginsFile(dataDir), { ...loadSpiOrigins(dataDir), [sid]: { src: fileStamp(src), out: outStamp(dataDir, sid) } });
+}
+// services: [{ sid, motDir }] → { updated: [sid], removed: [sid], failed: [{ sid, error }] }. Only stat() calls
+// unless a source changed (then one ImageMagick run per changed service).
+export function followSlideshowSpiLogos(dataDir, services, { make = makeSpiLogos } = {}) {
+  const origins = loadSpiOrigins(dataDir);
+  const r = { updated: [], removed: [], failed: [] };
+  let changed = false;
+  for (const { sid, motDir } of services) {
+    const o = origins[sid];
+    if (!o) continue;
+    if (outStamp(dataDir, sid) !== o.out) { delete origins[sid]; changed = true; continue; }   // written by something else
+    const src = spiSourceLogo(motDir);
+    const s = src ? fileStamp(src) : null;
+    if (s === o.src) continue;
+    changed = true;
+    if (!src) { deleteSpiLogos(spiLogosDir(dataDir), sid); delete origins[sid]; r.removed.push(sid); continue; }
+    try { make(src, spiLogosDir(dataDir), sid); r.updated.push(sid); } catch (e) { r.failed.push({ sid, error: e.message }); }
+    origins[sid] = { src: s, out: outStamp(dataDir, sid) };   // a failure is not retried every 30 s (next change only)
+  }
+  if (changed) writeJson(spiOriginsFile(dataDir), origins);
+  return r;
 }
 
 // ── Export / import of the SPI logos and the programme guide sources (configuration and service files) ──

@@ -27,7 +27,7 @@ import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder } fro
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES } from './alertReport.js';
 import { detectJsonKeys, parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
-import { SPI_SIZES, normalizeSpiSettings, spiLogosDir, spiSid, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, buildSpiCarousel, spiGeneratorStatus, SPI_ENSEMBLE, importSpiLogos, exportSpiBundle, importSpiBundle, loadSpiWebUrls, saveSpiWebUrl, renameSpiService } from './spi.js';
+import { SPI_SIZES, normalizeSpiSettings, spiLogosDir, spiSid, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, buildSpiCarousel, spiGeneratorStatus, SPI_ENSEMBLE, importSpiLogos, exportSpiBundle, importSpiBundle, loadSpiWebUrls, saveSpiWebUrl, renameSpiService, noteSlideshowSpiLogos, followSlideshowSpiLogos } from './spi.js';
 import { EPG_SOURCES, loadEpgConfig, saveEpgEntry, readEpgCache, refreshEpgCache, epgProgrammes, xmltvChannels } from './spiEpg.js';
 import { estimateCU } from './cu.js';
 import { resetPassword, resolveDataDir } from './resetPassword.js';
@@ -1286,6 +1286,16 @@ app.post('/api/mux/start', async (req, res) => {
   }
 });
 
+// Discard the changes saved ON AIR 'for the next multiplex restart' (?id= one service, &field= one change, none = all)
+app.delete('/api/mux/pending', (req, res) => {
+  try {
+    state.discardPendingMux(req.query.id ? String(req.query.id) : undefined, req.query.field ? String(req.query.field) : undefined);
+    res.json({ ok: true, pendingMux: state._pendingMux });
+  } catch (e) {
+    res.status(400).json({ error: String(e.message || e) });
+  }
+});
+
 app.post('/api/mux/stop', async (req, res) => {
   try {
     await state.stopMux();
@@ -2452,8 +2462,9 @@ const spiState = () => {
   const spi = normalizeSpiSettings(settings.spi);
   return { ...spi, cu: estimateCU(spi.bitrate, spi.protection, 'A') };
 };
-// CU of the audio services ON (the SPI sub-channel needs room in the 864 CU of the ensemble)
-const audioCu = () => (state.preset?.services || []).filter((s) => s.enabled !== false)
+// CU of the audio services ON (the SPI sub-channel needs room in the 864 CU of the ensemble). A new SPI bit rate
+// goes on air at the next Start, with the service changes waiting for it: counted as they will be then.
+const audioCu = () => (state.plannedServices?.() || state.preset?.services || []).filter((s) => s.enabled !== false)
   .reduce((a, s) => a + estimateCU(s.dab?.bitrateKbps, s.dab?.protectionLevel ?? 3, s.dab?.eepMode || 'A'), 0);
 // Carousel (data/spi/spi.dat) rebuilt from the current logos / labels when SPI is activated: at Start,
 // at activation and after a logo change. settings.spi.file = last good carousel, read by muxBuilder.
@@ -2515,7 +2526,9 @@ app.put('/api/spi/settings', (req, res) => {
     if (!gen.ok) return res.status(400).json({ error: gen.reason });
     const need = estimateCU(next.bitrate, next.protection, 'A');
     const free = 864 - audioCu();
-    if (need > free) return res.status(400).json({ error: `Not enough capacity: the SPI service needs ${need} CU, ${Math.max(free, 0)} CU free (864 CU per ensemble)` });
+    // a change that takes no more CU than before is always accepted (lowering the bit rate frees room)
+    const before = prev.enabled ? estimateCU(normalizeSpiSettings(prev).bitrate, normalizeSpiSettings(prev).protection, 'A') : 0;
+    if (need > free && need > before) return res.status(400).json({ error: `Not enough capacity: the SPI service needs ${need} CU, ${Math.max(free, 0)} CU free (864 CU per ensemble)` });
   }
   settings.spi = { ...next, file: prev.file };
   writeJson(settingsPath, settings);
@@ -2540,7 +2553,7 @@ app.post('/api/spi/generate', (req, res) => {
     if (keep && Object.values(spiLogoInfo(spiDir(), sid)).every(Boolean)) { skipped.push(svc.id); continue; }
     const src = spiSourceLogo(state._resolveMotDir(svc));
     if (!src) { skipped.push(svc.id); continue; }
-    try { makeSpiLogos(src, spiDir(), sid); done.push(svc.id); } catch (e) {
+    try { makeSpiLogos(src, spiDir(), sid); done.push(svc.id); noteSlideshowSpiLogos(dataDir, sid, src); } catch (e) {
       failed.push(svc.id);
       logger.line('spi', `${svc.id}: SPI logos failed: ${e.message}`, 'WARN');
     }
@@ -2548,6 +2561,18 @@ app.post('/api/spi/generate', (req, res) => {
   if (done.length) { logger.line('spi', `SPI logos made from the slideshow logos: ${done.join(', ')}`); refreshSpiCarousel('logos'); }
   res.json({ ok: failed.length === 0, done, skipped, failed });
 });
+// SPI logos made 'From slideshow' follow the slideshow logo: checked every 30 s (stat only), made again when the
+// main logo changed, removed when the slideshow has none left; carousel rebuilt (odr-dabmux re-reads it each turn)
+setInterval(() => {
+  try {
+    const r = followSlideshowSpiLogos(dataDir, spiServices().map((s) => ({ sid: spiSid(s), motDir: state._resolveMotDir(s) })));
+    for (const f of r.failed) logger.line('spi', `${f.sid}: SPI logos not made again from the slideshow: ${f.error}`, 'WARN');
+    if (r.updated.length || r.removed.length) {
+      logger.line('spi', `slideshow logo changed: SPI logos ${[r.updated.length ? `made again (${r.updated.join(', ')})` : '', r.removed.length ? `removed, no logo left (${r.removed.join(', ')})` : ''].filter(Boolean).join(', ')}`);
+      refreshSpiCarousel('slideshow logo changed');
+    }
+  } catch (e) { logger.line('spi', `SPI logos follow-up: ${e.message}`, 'WARN'); }
+}, 30000).unref?.();
 // Picture sent for one service, or for the multiplex (id "ensemble"), as a data: URL → its 4 sizes
 const spiTarget = (id) => (id === SPI_ENSEMBLE ? { id: 'multiplex', sid: SPI_ENSEMBLE }
   : (() => { const svc = spiServices().find((s) => s.id === id); return svc && { id: svc.id, sid: spiSid(svc) }; })());

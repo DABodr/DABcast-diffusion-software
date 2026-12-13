@@ -17,6 +17,51 @@ let STATE = null;
 let editingId = null;
 // Fields the server only accepts while the mux is stopped. Editing them ON AIR = Stop → save → Start.
 const MUX_RESTART_FIELDS = ['f_pi','f_ps8','f_ps16','f_bitrate','f_prot','f_sr','f_zbuf','f_zpre','f_codec','f_lang','f_pty','f_ch','f_padsize','f_slideshow','f_direct_port','f_edi_transport'];
+// .mux fields saved ON AIR 'for the next multiplex restart' (STATE.pendingMux = server appState._pendingMux,
+// { id: { 'dab.bitrateKbps': 96, … } }): form field and label. The services keep their on-air values until then.
+const PENDING_MUX_UI = {
+  enabled: [null, 'On air'],
+  'identity.ps8': ['f_ps8', 'PS8'], 'identity.ps16': ['f_ps16', 'PS16'], 'identity.pty': ['f_pty', 'PTY'], 'identity.languageHex': ['f_lang', 'Language'],
+  'dab.bitrateKbps': ['f_bitrate', 'Bitrate'], 'dab.protectionLevel': ['f_prot', 'Protection'], 'dab.eepMode': [null, 'EEP'], 'dab.padSize': ['f_padsize', 'PAD size'],
+  'pad.sls.enabled': ['f_slideshow', 'Slideshow'], 'audio.sampleRateHz': ['f_sr', 'Sample rate'], 'audio.codec': ['f_codec', 'Codec'], 'audio.channels': ['f_ch', 'Channels'],
+  'input.zmqBuffer': ['f_zbuf', 'ZMQ buffer'], 'input.zmqPrebuffering': ['f_zpre', 'ZMQ prebuffering'], 'input.ediTransport': ['f_edi_transport', 'EDI transport'],
+  'network.ediOutputTcp.port': ['f_direct_port', 'Input port'], 'ui.order': [null, 'Position']
+};
+const pendingMuxOf = (id) => (id && STATE?.pendingMux?.[id]) || null;
+// service order after the restart (drag & drop ON AIR waits too: the order sets sub_1…sub_N)
+const plannedOrderOf = (s) => pendingMuxOf(s.id)?.['ui.order'] ?? s.ui?.order ?? 0;
+// services whose place changes with the new order: [svc, position now, position after the restart]
+function movedServices() {
+  const all = STATE?.preset?.services || [];
+  const air = new Map([...all].sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0)).map((s, i) => [s.id, i + 1]));
+  return [...all].sort((a, b) => plannedOrderOf(a) - plannedOrderOf(b)).map((s, i) => [s, air.get(s.id), i + 1]).filter(([, a, b]) => a !== b);
+}
+const pathGet = (o, p) => p.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
+// Multiplex as it will be after the restart (waiting changes included): ON / OFF and CU of a service, total CU
+const plannedOn = (s) => { const ch = pendingMuxOf(s.id); return ch && 'enabled' in ch ? ch.enabled !== false : s.enabled !== false; };
+function plannedCuOf(s) {
+  const ch = pendingMuxOf(s.id) || {};
+  if (!('dab.bitrateKbps' in ch) && !('dab.protectionLevel' in ch)) return s.cu ?? 0;
+  return estimateCu(ch['dab.bitrateKbps'] ?? s.dab?.bitrateKbps, ch['dab.protectionLevel'] ?? s.dab?.protectionLevel, s.dab?.eepMode || 'A');
+}
+const plannedTotalCu = () => (STATE?.preset?.services || []).reduce((a, s) => a + (plannedOn(s) ? plannedCuOf(s) : 0), 0)
+  + (STATE?.preset?.capacity?.dataCu || 0);
+const hasPendingMux = () => Boolean(STATE?.muxRunning && Object.keys(STATE?.pendingMux || {}).length);
+// the service as it will be after the restart (edit form)
+function withPendingMux(service) {
+  const ch = pendingMuxOf(service?.id);
+  if (!ch) return service;
+  const s = structuredClone(service);
+  for (const [p, v] of Object.entries(ch)) {
+    if (p === 'enabled') continue;   // ON / OFF waiting: the form still edits the service as it is on air
+    const ks = p.split('.');
+    let cur = s;
+    for (const k of ks.slice(0, -1)) cur = (cur[k] = cur[k] && typeof cur[k] === 'object' ? cur[k] : {});
+    cur[ks[ks.length - 1]] = v;
+  }
+  delete s.cu;   // recomputed from the waiting bitrate / protection
+  return s;
+}
 let restartSnapshot = null;   // field values when the edit dialog opened ON AIR (null otherwise)
 const restartFieldValues = () => MUX_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
 const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
@@ -178,9 +223,11 @@ const directMeta = (svc) => (STATE?.muxRunning ? DIRECT_META?.services?.[svc.id]
 
 // v1.4 table view prefs (display only — never written to ui.order)
 // compact by default on phones (≤ 820 px, same limit as the mobile layout) until the user picks Full / Compact
-const VIEW = { q: '', sort: 'order', compact: Boolean(window.matchMedia?.('(max-width: 820px)').matches) };
+let _arrowsMuxRun = null;   // muxRunning + muxSinceMs seen at the last render (box '↑↓ move' reset on a change)
+// arrows: ↑ / ↓ move the selected service (box '↑↓ move', off by default: else they scroll the page)
+const VIEW = { q: '', sort: 'order', compact: Boolean(window.matchMedia?.('(max-width: 820px)').matches), arrows: false };
 try { Object.assign(VIEW, JSON.parse(localStorage.getItem('dabcast.view') || '{}'), { q: '' }); } catch { /* ignore */ }
-function saveView() { try { localStorage.setItem('dabcast.view', JSON.stringify({ sort: VIEW.sort, compact: VIEW.compact })); } catch { /* ignore */ } }
+function saveView() { try { localStorage.setItem('dabcast.view', JSON.stringify({ sort: VIEW.sort, compact: VIEW.compact, arrows: VIEW.arrows })); } catch { /* ignore */ } }
 function viewSort(list) {
   const key = {
     ps: (s) => (s.identity?.ps8 || '').toLowerCase(),
@@ -252,12 +299,15 @@ function updateCuImpact() {
   if (!el || !STATE?.preset) return;
   const cu = Number($('#f_cu')?.value) || 0;
   const max = STATE.preset.capacity?.maxCu ?? 864;
-  const others = STATE.preset.services.filter((s) => s.enabled !== false && s.id !== editingId).reduce((t, s) => t + (s.cu ?? 0), 0)
+  // ON AIR with changes waiting for a restart: the multiplex as it will be after it (the edited service as in the form)
+  const planned = hasPendingMux();
+  const isOn = (s) => (planned ? plannedOn(s) : s.enabled !== false);
+  const others = STATE.preset.services.filter((s) => isOn(s) && s.id !== editingId).reduce((t, s) => t + (planned ? plannedCuOf(s) : (s.cu ?? 0)), 0)
     + (STATE.preset.capacity?.dataCu ?? 0);   // the SPI data service takes room too
   const svc = editingId ? STATE.preset.services.find((s) => s.id === editingId) : null;
-  const counted = svc ? svc.enabled !== false : !STATE.muxRunning;   // a service added ON AIR arrives OFF
+  const counted = svc ? isOn(svc) : !STATE.muxRunning;   // a service added ON AIR arrives OFF
   const total = others + (counted ? cu : 0);
-  el.textContent = `mux ${total} / ${max}${counted ? '' : ' (OFF, not counted)'}${total > max ? ' — exceeded' : ''}`;
+  el.textContent = `mux ${total} / ${max}${planned ? ' after restart' : ''}${counted ? '' : ' (OFF, not counted)'}${total > max ? ' — exceeded' : ''}`;
   el.title = counted ? 'Capacity units used by the multiplex with this service' : 'This service is OFF: its CU are not counted in the multiplex';
   el.classList.toggle('over', total > max);
 }
@@ -443,7 +493,7 @@ function updateSourceVisibility() {
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
   // Metadata tab: text settings are not used for direct inputs (DLS / DL+ / slides from the remote encoder)
   $('#metaDirectNote')?.classList.toggle('hidden', !isDirect);
-  for (const id of ['f_meta_mode', 'f_cover_lookup', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery']) {
+  for (const id of ['f_meta_mode', 'f_cover_lookup', 'f_dlplus_enabled', 'f_json_default_dls', 'f_default_dls', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_logo_rotate']) {
     const el = document.getElementById(id);
     if (el) el.disabled = isDirect;
   }
@@ -897,7 +947,8 @@ function renderStats(cap) {
   const html = [
     card('Ensemble', esc(ens.label || '—'), `${esc(ens.idHex || '')} · ${muxSub}`, 'stat-val-sm'),
     card('Capacity', `${cap.totalCu}<span class="stat-of"> / ${cap.maxCu}<span class="stat-cu"> CU</span></span>`,
-      `<div class="stat-bar"><div class="stat-bar-fill ${capCls}" style="width:${Math.min(ratio * 100, 100).toFixed(0)}%"></div></div>${Math.round(ratio * 100)} %${cap.dataCu ? ` · audio ${cap.totalCu - cap.dataCu}, SPI ${cap.dataCu}` : ''}`, capCls),
+      `<div class="stat-bar"><div class="stat-bar-fill ${capCls}" style="width:${Math.min(ratio * 100, 100).toFixed(0)}%"></div></div>${Math.round(ratio * 100)} %${hasPendingMux() ? ` · <span class="stat-pending">→ ${plannedTotalCu()} after restart</span>` : cap.dataCu ? ` · audio ${cap.totalCu - cap.dataCu}, SPI ${cap.dataCu}` : ''}`, capCls,
+      hasPendingMux() ? `On air now: ${cap.totalCu} CU${cap.dataCu ? ` (audio ${cap.totalCu - cap.dataCu}, SPI ${cap.dataCu})` : ''} · after the multiplex restart (changes waiting): ${plannedTotalCu()} / ${cap.maxCu} CU` : ''),
     card('Services', `${enabled.length}`, `enabled / ${all.length}`, ''),
     card('Encoders', STATE.muxRunning ? `${running}` : '—', STATE.muxRunning ? `running / ${enabled.length}` : 'off air', STATE.muxRunning && running === enabled.length ? 'cap-ok' : ''),
     card('Mux inputs', bufInputs.length ? `${bufOk} / ${bufInputs.length}` : '—',
@@ -1059,13 +1110,24 @@ function render() {
 
   renderStats(cap);
 
-  const services = viewSort([...STATE.preset.services].sort((a,b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0)));
+  // multiplex order after the restart (= on air when nothing waits); ⇅ marks a service that will move
+  const services = viewSort([...STATE.preset.services].sort((a,b) => plannedOrderOf(a) - plannedOrderOf(b)));
+  const onAirPos = new Map([...STATE.preset.services].sort((a,b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0)).map((s, i) => [s.id, i + 1]));
+  const plannedPos = new Map([...STATE.preset.services].sort((a,b) => plannedOrderOf(a) - plannedOrderOf(b)).map((s, i) => [s.id, i + 1]));
   const viewActive = VIEW.sort !== 'order' || VIEW.q.trim() !== '';
   $('#svcTable')?.classList.toggle('compact', VIEW.compact);
   const viewHint = $('#svcViewHint');
   if (viewHint) viewHint.textContent = viewActive ? 'Drag & drop reordering disabled while sorted or filtered' : '';
+  if ($('#svcArrowMove')) $('#svcArrowMove').disabled = viewActive;
+  // multiplex started / stopped since the last refresh (new order applied): box '↑↓ move' back to unticked
+  const muxRun = `${STATE.muxRunning}:${STATE.muxSinceMs || 0}`;
+  if (_arrowsMuxRun !== null && _arrowsMuxRun !== muxRun && VIEW.arrows) {
+    VIEW.arrows = false; saveView();
+    if ($('#svcArrowMove')) $('#svcArrowMove').checked = false;
+  }
+  _arrowsMuxRun = muxRun;
   // phones (no drag & drop, no arrow keys): ▲ ▼ for the selected row, same rules as the keys
-  $('#svcMove')?.classList.toggle('hidden', !selectedServiceId || STATE.muxRunning || viewActive || !STATE.preset.services.some((s) => s.id === selectedServiceId));
+  $('#svcMove')?.classList.toggle('hidden', !selectedServiceId || viewActive || !STATE.preset.services.some((s) => s.id === selectedServiceId));
   if (!services.length) {
     svcTableBody.innerHTML = `<tr><td class="muted" colspan="20">No service found.</td></tr>`;
     updateActBar();   // no row: no bar
@@ -1089,7 +1151,7 @@ function render() {
     oldRows.delete(svc.id);
 
     tr.dataset.order = svc.ui?.order ?? 0;
-    tr.draggable = !STATE.muxRunning && !viewActive;
+    tr.draggable = !viewActive;   // ON AIR too: the new order waits for the multiplex restart
     tr.style.cursor = tr.draggable ? 'grab' : 'default';
     tr.style.display = viewMatch(svc) ? '' : 'none';
     tr.classList.toggle('selected', selectedServiceId === svc.id);
@@ -1136,8 +1198,9 @@ function render() {
       ['', badge(status) + (STATE.muxRunning ? bufTag(MUX_STATS?.inputs?.[svc.id]) + pendingTag(svc.runtime) : '')
         // why the encoder keeps stopping (last error line of odr-audioenc), while it restarts in a loop
         + (STATE.muxRunning && (status === 'ERROR' || status === 'WARNING') && svc.runtime?.encLastError
-          ? `<div class="muted" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')],
-      ['', `<div class="ps"${ps8Title ? ` title="${esc(ps8Title)}"` : ''}>${esc(ps8)}${urBadge(svc)}</div><div class="muted">${esc(ps16)}</div>`],
+          ? `<div class="muted hide-mobile" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')],
+      ['', `<div class="ps"${ps8Title ? ` title="${esc(ps8Title)}"` : ''}>${esc(ps8)}${urBadge(svc)}${STATE.muxRunning && pendingMuxOf(svc.id)?.['ui.order'] !== undefined && onAirPos.get(svc.id) !== plannedPos.get(svc.id)
+        ? `<span class="order-pending" title="Position on air now: ${onAirPos.get(svc.id)} — after the multiplex restart: ${plannedPos.get(svc.id)}">⇅ ${onAirPos.get(svc.id)}→${plannedPos.get(svc.id)}</span>` : ''}</div><div class="muted">${esc(ps16)}</div>`],
       ['col-pid hide-mobile', esc(svc.id)],
       ['col-pty hide-mobile', ptyCell(svc.identity?.pty)],
       ['col-lang hide-mobile', langCell(svc.identity?.languageHex)],
@@ -1170,7 +1233,7 @@ function render() {
           isDirectInput ? Boolean(directMeta(svc)?.artist || directMeta(svc)?.title) : Boolean(svc.runtime?.dlplusActive))],
       ['col-dlplus', (isDirectInput ? (directMeta(svc)?.artist || directMeta(svc)?.title) : svc.runtime?.dlplusActive) ? '<span class="dlplus-icon" title="DL+ active">DL+</span>' : ''],
       ['muted sls-cell', ''],  // placeholder — image handled separately
-      ['row-actions col-actions', `<button class="btn btn-mini svc-toggle ${svc.enabled === false ? 'off' : 'on'}" data-act="toggle" data-id="${svc.id}" title="${svc.enabled === false ? 'Service OFF (not in the multiplex) — click to put it back on air' : 'Service ON — click to take it off the multiplex'}">${svc.enabled === false ? 'OFF' : 'ON'}</button><button class="btn btn-mini" data-act="edit" data-id="${svc.id}">Edit</button><button class="btn btn-mini" data-act="del" data-id="${svc.id}">Del</button>`],
+      ['row-actions col-actions', `${toggleButtonHtml(svc)}<button class="btn btn-mini" data-act="edit" data-id="${svc.id}">Edit</button><button class="btn btn-mini" data-act="del" data-id="${svc.id}">Del</button>`],
     ];
 
     const SLS_COL = cells.findIndex(([cls]) => cls.includes('sls-cell'));   // index of the SLS cell (moves when a column is added)
@@ -1281,6 +1344,7 @@ function updateActBar() {
       b.textContent = src.textContent;
       b.classList.toggle('on', src.classList.contains('on'));
       b.classList.toggle('off', src.classList.contains('off'));
+      b.classList.toggle('pending', src.classList.contains('pending'));
     }
   }
 }
@@ -1488,7 +1552,8 @@ function setupDragAndDrop() {
           method: 'POST',
           body: JSON.stringify({ order: newOrder })
         });
-      } catch { /* refresh will restore */ }
+        if (STATE?.muxRunning) showToast('New order saved — applied at the next multiplex restart', 'success');
+      } catch (err) { showToast(err.message || String(err)); }
       await refresh();
     });
 
@@ -1525,6 +1590,7 @@ function fillBitrates(selectEl, allowed, value) {
 }
 
 function openDialogFor(service) {
+  service = withPendingMux(service);   // ON AIR: shows the changes waiting for a multiplex restart (orange fields)
   editingId = service?.id || null;
   const locked = STATE.muxRunning;
   showServiceError('');
@@ -1534,7 +1600,7 @@ function openDialogFor(service) {
   $('#dlgTitle').textContent = editingId ? `Edit: ${service?.identity?.ps8}` : 'Add service';
   $('#dlgLockHint').textContent = !locked ? ''
     : editingId && service?.enabled === false ? 'ON AIR: this service is OFF — changes are saved without restarting the multiplex'
-    : editingId ? 'ON AIR: changing identity, bitrate, protection or audio format restarts the whole multiplex on save · audio gain restarts only this service’s encoder (2–3 s) · encoder buffer alone applies at the next mux Start'
+    : editingId ? 'ON AIR: changing identity, bitrate, protection or audio format needs a multiplex restart — now, or later (saved, applied at the next restart) · audio gain restarts only this service’s encoder (2–3 s) · encoder buffer alone applies at the next mux Start'
     : 'ON AIR: the new service is added OFF — press its ON button to put it on air (restarts the multiplex)';
   $('#dlgLockHint').classList.remove('open');   // phones: one line, a tap shows it all
 
@@ -1631,6 +1697,7 @@ function openDialogFor(service) {
   $('#f_json_duration').value = service?.metadata?.durationKey || '';
   $('#f_json_trackmax').value = service?.metadata?.trackMaxMin ?? 8;
   $('#f_json_logoevery').value = service?.metadata?.logoEverySec ?? 40;
+  $('#f_logo_rotate').value = service ? (service.metadata?.logoRotateSec ?? 0) : 20;   // new service: 20 s; existing without it: 0 (as before)
   $('#f_cover_lookup').value = service?.metadata?.coverLookup === 'web' ? 'web' : '';
   $('#f_dlplus_enabled').value = service?.dlplus?.enabled !== false ? 'yes' : 'no';
   $('#f_json_default_dls').value = service?.metadata?.defaultDlsAllowed !== false ? 'yes' : 'no';
@@ -1656,6 +1723,7 @@ function openDialogFor(service) {
   updateCuImpact();
   ['f_uri_test', 'f_backup_test'].forEach((id) => { const el = document.getElementById(id); if (el) el.textContent = ''; });
 
+  updateOtherLogos();
   // SLS preview (logo or slsUrl)
   const img = $('#slsImg');
   const slsWrap = $('#slsImgWrap');
@@ -1699,6 +1767,17 @@ function openDialogFor(service) {
     const el = document.getElementById(id);
     if (el) el.disabled = id === 'f_ch' && $('#f_codec').value === 'HE-AAC v2 (PS)';
   });
+  const waiting = (locked && pendingMuxOf(editingId)) || {};
+  document.querySelectorAll('#dlgService .meta-card').forEach((c) => c.classList.remove('has-pending'));
+  Object.entries(PENDING_MUX_UI).forEach(([p, [fid]]) => {
+    const el = fid && document.getElementById(fid);
+    if (!el) return;
+    el.classList.toggle('pending-field', p in waiting);
+    if (p in waiting) el.closest('.meta-card')?.classList.add('has-pending');   // folded section: seen without opening it
+    if (p in waiting) el.title = 'Waiting for a multiplex restart (on air now: ' + String(pathGet(STATE.preset.services.find((x) => x.id === editingId), p) ?? '—') + ')';
+    else if (el.title?.startsWith('Waiting for a multiplex restart')) el.removeAttribute('title');
+  });
+  if (Object.keys(waiting).length) $('#dlgLockHint').textContent += ' · orange fields: saved, waiting for a multiplex restart';
   restartSnapshot = locked && editingId ? restartFieldValues() : null;
   encRestartSnapshot = locked && editingId ? encRestartFieldValues() : null;
   updateRestartWarn();
@@ -2323,7 +2402,75 @@ function muxOutState(o, running) {
   }
   return o.connected?.length ? ['ok', `${o.connected.length} connected: ${o.connected.join(', ')}`] : ['warn', 'no transmitter connected'];
 }
+// Orange banner on the Multiplex line: changes saved ON AIR, waiting for a multiplex restart
+function renderPendingMux() {
+  const btn = $('#muxPendingBtn');
+  if (!btn) return;
+  const pend = STATE?.pendingMux || {};
+  // each service that changes place counts as one change ('moved'); services = those with other changes
+  const nMoved = Object.values(pend).some((ch) => 'ui.order' in ch) ? movedServices().length : 0;
+  const nSvc = Object.values(pend).filter((ch) => Object.keys(ch).some((p) => p !== 'ui.order')).length;
+  const n = Object.values(pend).reduce((a, ch) => a + Object.keys(ch).filter((p) => p !== 'ui.order').length, 0) + nMoved;
+  btn.classList.toggle('hidden', !n);
+  const planned = plannedTotalCu(), max = STATE.preset?.capacity?.maxCu ?? 864;
+  // over capacity (e.g. SPI bit rate raised after): the restart would keep the previous settings — said here, in red
+  btn.classList.toggle('over', n > 0 && planned > max);
+  if (n) btn.textContent = planned > max
+    ? `⚠ ${n} change${n > 1 ? 's' : ''} waiting · ${planned} / ${max} CU after restart — TOO MUCH: they would not be applied, free some CU`
+    : `⚠ ${n} change${n > 1 ? 's' : ''}${nSvc ? ` (${nSvc} service${nSvc > 1 ? 's' : ''}${nMoved ? ` + ${nMoved} moved` : ''})` : nMoved ? ` (${nMoved} service${nMoved > 1 ? 's' : ''} moved)` : ''} waiting · ${planned} / ${max} CU after restart — restart the multiplex to apply`;
+  if ($('#dlgPendingMux')?.open) renderPendingMuxList();
+}
+function renderPendingMuxList() {
+  const pend = STATE?.pendingMux || {};
+  const rows = Object.entries(pend).filter(([, ch]) => Object.keys(ch).some((p) => p !== 'ui.order')).map(([id, ch]) => {
+    const svc = STATE.preset?.services?.find((x) => x.id === id);
+    const fmt = (p, v) => (p === 'enabled' ? (v === false ? 'OFF' : 'ON') : String(v ?? '—'));
+    const items = Object.entries(ch).filter(([p]) => p !== 'ui.order').map(([p, v]) => `<li>${esc(PENDING_MUX_UI[p]?.[1] || p)}: <span class="muted">${esc(fmt(p, pathGet(svc, p)))}</span> → <b>${esc(fmt(p, v))}</b></li>`).join('');
+    return `<div class="pending-svc"><div class="pending-head"><b>${esc(svc?.identity?.ps8 || id)}</b> <span class="muted">${esc(id)}</span>
+      <button type="button" class="btn btn-sm" data-discard="${esc(id)}">Discard</button></div><ul>${items}</ul></div>`;
+  });
+  // new service order (drag & drop / ▲ ▼ ON AIR): one block, positions now → after the restart
+  const moved = movedServices();
+  if (moved.length) rows.unshift(`<div class="pending-svc"><div class="pending-head"><b>Service order</b> <span class="muted">position in the list</span>
+      <button type="button" class="btn btn-sm" data-discard-order="1">Discard</button></div><ul>${moved.map(([s, a, b]) =>
+      `<li>${esc(s.identity?.ps8 || s.id)}: <span class="muted">${a}</span> → <b>${b}</b></li>`).join('')}</ul></div>`);
+  const cap = STATE.preset?.capacity || { totalCu: 0, maxCu: 864 };
+  const capLine = rows.length ? `<p class="pending-cap">Capacity: ${cap.totalCu} → <b>${plannedTotalCu()}</b> / ${cap.maxCu} CU after the restart</p>` : '';
+  $('#pendingMuxList').innerHTML = capLine + (rows.join('') || '<p class="muted">Nothing waiting.</p>');
+}
+async function askDeferChoice(title = 'These changes need a multiplex restart') {
+  const dlg = $('#dlgDeferChoice');
+  dlg.querySelector('.modal-title').textContent = title;
+  dlg.returnValue = '';
+  dlg.showModal();
+  return new Promise((resolve) => dlg.addEventListener('close', () => resolve(['now', 'later'].includes(dlg.returnValue) ? dlg.returnValue : ''), { once: true }));
+}
+$('#muxPendingBtn')?.addEventListener('click', () => { renderPendingMuxList(); $('#dlgPendingMux').showModal(); });
+$('#pendingMuxList')?.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-discard-order]')) {
+    try { await api('/api/mux/pending?field=ui.order', { method: 'DELETE' }); await refresh(); renderPendingMuxList(); } catch (err) { showToast(err.message || String(err)); }
+    return;
+  }
+  const id = e.target.closest('[data-discard]')?.dataset.discard;
+  if (!id) return;
+  try { await api(`/api/mux/pending?id=${encodeURIComponent(id)}`, { method: 'DELETE' }); await refresh(); renderPendingMuxList(); } catch (err) { showToast(err.message || String(err)); }
+});
+$('#btnPendingDiscard')?.addEventListener('click', async () => {
+  if (!confirm('Discard every change waiting for a multiplex restart?')) return;
+  try { await api('/api/mux/pending', { method: 'DELETE' }); $('#dlgPendingMux').close(); await refresh(); } catch (err) { showToast(err.message || String(err)); }
+});
+$('#btnPendingApply')?.addEventListener('click', async () => {
+  if (!confirm('Restart the multiplex now?\nALL services go off air for a few seconds.')) return;
+  $('#dlgPendingMux').close();
+  try {
+    await api('/api/mux/stop', { method: 'POST', body: '{}' });   // the waiting changes are applied when the mux is off
+    await api('/api/mux/start', { method: 'POST', body: '{}' });
+  } catch (err) { showToast(`Multiplex restart FAILED — press Start: ${err.message || err}`); }
+  await refresh();
+});
+
 function renderMuxSummary() {
+  renderPendingMux();
   const ens = STATE?.settings?.ensemble;
   const el = $('#muxSumEns');
   if (el && ens) el.textContent = `${ens.label || ''} · ${ens.idHex || ''} · ECC ${String(ens.eccHex || '').replace(/^0x/i, '')}`;
@@ -2794,7 +2941,7 @@ function updateMetaSummaries() {
   if ($('#metaSumFail')) $('#metaSumFail').textContent = $('#f_switch')?.value === '0' ? 'no automatic switch'
     : `switch to backup · ${ret > 0 ? `back to main after ${ret} s` : 'no automatic return'}`;
   if ($('#metaSumAdv')) $('#metaSumAdv').textContent = `ZMQ ${$('#f_zbuf')?.value || '—'} / ${$('#f_zpre')?.value || '—'} · encoder ${$('#f_encbuf')?.value || '—'} ms`;
-  if ($('#metaSumLogo')) $('#metaSumLogo').textContent = [size ? `logo ${size}` : 'no logo', json ? (Number(every) > 0 ? `logo every ${every} s` : 'cover only') : ''].filter(Boolean).join(' · ');
+  if ($('#metaSumLogo')) $('#metaSumLogo').textContent = [size ? `logo ${size}` : ($('#f_sls_url')?.value || '').trim() ? 'logo from Picture URL' : 'no logo', json ? (Number(every) > 0 ? `logo every ${every} s` : 'cover only') : ''].filter(Boolean).join(' · ');
 }
 function applyMetaFold() {
   const st = metaFoldState();
@@ -2816,7 +2963,7 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
   t.addEventListener('click', () => toggleMetaFold(t.parentElement));
   t.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleMetaFold(t.parentElement); } });
 });
-['f_default_dls', 'f_dlplus_enabled', 'f_json_logoevery', 'f_meta_mode'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
+['f_default_dls', 'f_dlplus_enabled', 'f_json_logoevery', 'f_meta_mode', 'f_sls_url'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 ['f_dlplus_enabled', 'f_meta_mode'].forEach((id) => document.getElementById(id)?.addEventListener('change', updateMetaSummaries));
 ['f_zbuf', 'f_zpre', 'f_encbuf'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 
@@ -3680,12 +3827,18 @@ async function loadSpi() {
         <button type="button" class="btn btn-mini" data-spi="del" data-id="${esc(svc.id)}" ${Object.values(svc.logos).some(Boolean) ? '' : 'disabled'}>Delete</button>
       </td></tr>`).join('') || '<tr><td colspan="7" class="muted">No service.</td></tr>';
 }
-async function spiAction(fn, msg) {
+// Status line of the SPI / EPG dialog: errors in red
+function setSpiStatus(text, isError = false) {
   const st = $('#spiStatus');
-  st.textContent = msg;
+  if (!st) return;
+  st.textContent = text;
+  st.classList.toggle('spi-err', isError);
+}
+async function spiAction(fn, msg) {
+  setSpiStatus(msg);
   try { const r = await fn(); await loadSpi(); return r; } catch (e) {
     await loadSpi().catch(() => {});   // the banner shows what the server really kept (e.g. not activated)
-    st.textContent = `Error: ${e.message || e}`;
+    setSpiStatus(`Error: ${e.message || e}`, true);
     return null;
   }
 }
@@ -3776,7 +3929,7 @@ async function openEpgEdit(id) {
 document.querySelectorAll('[data-spitab]').forEach((b) => b.addEventListener('click', () => setSpiTab(b.dataset.spitab)));
 $('#epgBody')?.addEventListener('click', (e) => {
   const b = e.target.closest('button[data-epg="edit"]');
-  if (b) openEpgEdit(b.dataset.id).catch((err) => { $('#spiStatus').textContent = err.message || String(err); });
+  if (b) openEpgEdit(b.dataset.id).catch((err) => { setSpiStatus(err.message || String(err), true); });
 });
 $('#epgBack')?.addEventListener('click', async () => { epgEditId = null; await loadSpi().catch(() => {}); renderEpgList(); });
 $('#epgSource')?.addEventListener('change', epgSourceUi);
@@ -3792,19 +3945,19 @@ $('#epgCopyFrom')?.addEventListener('change', async (e) => {
   try {
     const d = await api(`/api/spi/epg/${encodeURIComponent(from)}`);
     if (!readGrid().length || confirm('Replace the lines of this grid?')) $('#epgGrid').innerHTML = (d.entry.grid || []).map(gridRow).join('');
-  } catch (err) { $('#spiStatus').textContent = err.message || String(err); }
+  } catch (err) { setSpiStatus(err.message || String(err), true); }
   e.target.value = '';
 });
 $('#epgLoadCh')?.addEventListener('click', async () => {
   const url = $('#epgUrl').value.trim();
   if (!url) return;
   const cur = $('#epgChannel').value;
-  $('#spiStatus').textContent = 'Reading the XMLTV file…';
+  setSpiStatus('Reading the XMLTV file…');
   try {
     const r = await api('/api/spi/epg-channels', { method: 'POST', body: JSON.stringify({ url }) });
     $('#epgChannel').innerHTML = '<option value="">—</option>' + r.channels.map((c) => `<option value="${esc(c.id)}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)} (${esc(c.id)}) · ${c.programmes}</option>`).join('');
-    $('#spiStatus').textContent = `${r.channels.length} channels in this file`;
-  } catch (err) { $('#spiStatus').textContent = err.message || String(err); }
+    setSpiStatus(`${r.channels.length} channels in this file`);
+  } catch (err) { setSpiStatus(err.message || String(err), true); }
 });
 $('#epgSave')?.addEventListener('click', async () => {
   if (!epgEditId) return;
@@ -3812,30 +3965,30 @@ $('#epgSave')?.addEventListener('click', async () => {
   const grid = readGrid();
   if (source === 'grid') {
     const bad = grid.findIndex((r) => !r.days.length || !r.start || !r.end || !r.title);
-    if (bad >= 0) { $('#spiStatus').textContent = `Line ${bad + 1}: days, start, end and title are required`; return; }
+    if (bad >= 0) { setSpiStatus(`Line ${bad + 1}: days, start, end and title are required`, true); return; }
   }
-  if (['xmltv', 'spixml'].includes(source) && !/^https?:\/\//i.test($('#epgUrl').value.trim())) { $('#spiStatus').textContent = 'Enter the address of the guide (http:// or https://), or choose the source None to remove it'; return; }
-  if (source === 'xmltv' && !$('#epgChannel').value) { $('#spiStatus').textContent = 'Choose the channel (Load the channels)'; return; }
-  $('#spiStatus').textContent = ['xmltv', 'spixml'].includes(source) ? 'Saving and fetching the guide…' : 'Saving…';
+  if (['xmltv', 'spixml'].includes(source) && !/^https?:\/\//i.test($('#epgUrl').value.trim())) { setSpiStatus('Enter the address of the guide (http:// or https://), or choose the source None to remove it', true); return; }
+  if (source === 'xmltv' && !$('#epgChannel').value) { setSpiStatus('Choose the channel (Load the channels)', true); return; }
+  setSpiStatus(['xmltv', 'spixml'].includes(source) ? 'Saving and fetching the guide…' : 'Saving…');
   try {
     EPG = await api(`/api/spi/epg/${encodeURIComponent(epgEditId)}`, { method: 'PUT', body: JSON.stringify({ source, grid, url: $('#epgUrl').value.trim(), channel: $('#epgChannel').value }) });
     await loadSpi();
     renderEpgEdit();
-    $('#spiStatus').textContent = `Saved · ${EPG.summary.count} programmes in the next 7 days`;
-  } catch (err) { $('#spiStatus').textContent = err.message || String(err); }
+    setSpiStatus(`Saved · ${EPG.summary.count} programmes in the next 7 days`);
+  } catch (err) { setSpiStatus(err.message || String(err), true); }
 });
 $('#epgFetch')?.addEventListener('click', async () => {
   if (!epgEditId) return;
-  $('#spiStatus').textContent = 'Fetching the guide…';
+  setSpiStatus('Fetching the guide…');
   try {
     EPG = await api(`/api/spi/epg/${encodeURIComponent(epgEditId)}/fetch`, { method: 'POST' });
     await loadSpi();
     renderEpgEdit();
-    $('#spiStatus').textContent = EPG.summary.fetch?.ok ? `Fetched · ${EPG.summary.count} programmes` : `Fetch failed: ${EPG.summary.fetch?.error || ''}`;
-  } catch (err) { $('#spiStatus').textContent = err.message || String(err); }
+    setSpiStatus(EPG.summary.fetch?.ok ? `Fetched · ${EPG.summary.count} programmes` : `Fetch failed: ${EPG.summary.fetch?.error || ''}`, !EPG.summary.fetch?.ok);
+  } catch (err) { setSpiStatus(err.message || String(err), true); }
 });
 $('#btnSpi')?.addEventListener('click', async () => {
-  $('#spiStatus').textContent = '';
+  setSpiStatus('');
   try { await loadSpi(); } catch (e) { alert(e.message || String(e)); return; }
   epgEditId = null;
   setSpiTab(SPI_TAB);
@@ -3846,11 +3999,11 @@ $('#btnSpi')?.addEventListener('click', async () => {
 for (const id of ['spiBitrate', 'spiProt', 'spiEnabled']) {
   $(`#${id}`)?.addEventListener('change', () => spiAction(() => api('/api/spi/settings', { method: 'PUT',
     body: JSON.stringify({ bitrate: Number($('#spiBitrate').value), protection: Number($('#spiProt').value), enabled: $('#spiEnabled').checked }) }), 'Saving…')
-    .then((r) => { if (r) $('#spiStatus').textContent = 'Settings saved'; }));
+    .then((r) => { if (r) setSpiStatus('Settings saved'); }));
 }
 $('#spiGetAll')?.addEventListener('click', async () => {
   const r = await spiAction(() => api('/api/spi/generate', { method: 'POST', body: JSON.stringify({ keepExisting: $('#spiKeep').checked }) }), 'Making the SPI logos…');
-  if (r) $('#spiStatus').textContent = `${r.done.length} service(s) updated, ${r.skipped.length} kept or without slideshow logo${r.failed.length ? `, ${r.failed.length} failed (see Logs)` : ''}`;
+  if (r) setSpiStatus(`${r.done.length} service(s) updated, ${r.skipped.length} kept or without slideshow logo${r.failed.length ? `, ${r.failed.length} failed (see Logs)` : ''}`);
 });
 $('#spiBody')?.addEventListener('click', async (e) => {
   const b = e.target.closest('button[data-spi]');
@@ -3858,7 +4011,7 @@ $('#spiBody')?.addEventListener('click', async (e) => {
   const id = b.dataset.id;
   if (b.dataset.spi === 'gen') {
     const r = await spiAction(() => api('/api/spi/generate', { method: 'POST', body: JSON.stringify({ id }) }), 'Making the SPI logos…');
-    if (r) $('#spiStatus').textContent = r.done.length ? `${id}: SPI logos made from its slideshow logo` : `${id}: no slideshow logo`;
+    if (r) setSpiStatus(r.done.length ? `${id}: SPI logos made from its slideshow logo` : `${id}: no slideshow logo`);
   } else if (b.dataset.spi === 'web') {
     openSpiWeb(id);
   } else if (b.dataset.spi === 'up') {
@@ -3867,7 +4020,7 @@ $('#spiBody')?.addEventListener('click', async (e) => {
     $('#spiFile').click();
   } else if (b.dataset.spi === 'del' && confirm(`Delete the SPI logos of ${id}?`)) {
     const r = await spiAction(() => api(`/api/spi/${encodeURIComponent(id)}`, { method: 'DELETE' }), 'Deleting…');
-    if (r) $('#spiStatus').textContent = `${id}: SPI logos deleted`;
+    if (r) setSpiStatus(`${id}: SPI logos deleted`);
   }
 });
 // Logos from the web (picture or SI.xml), in a DABcast dialog: the address used last time for this service is
@@ -3937,7 +4090,7 @@ $('#spiFile')?.addEventListener('change', () => {
   const id = spiUploadId;
   const rd = new FileReader();
   rd.onload = () => spiAction(() => api(`/api/spi/${encodeURIComponent(id)}/upload`, { method: 'POST', body: JSON.stringify({ dataUrl: rd.result }) }), 'Making the SPI logos…')
-    .then((r) => { if (r) $('#spiStatus').textContent = `${id}: SPI logos made from ${file.name}`; });
+    .then((r) => { if (r) setSpiStatus(`${id}: SPI logos made from ${file.name}`); });
   rd.readAsDataURL(file);
 });
 $('#lvReset')?.addEventListener('click', () => { _levelSamples.clear(); renderLevels(); });
@@ -4352,6 +4505,7 @@ async function refreshLogosList() {
     return;
   }
 
+  if (logoManagingServiceId === editingId) updateOtherLogos();   // count beside Clear (upload / delete here)
   try {
     const slides = await api(`/api/mot/${logoManagingServiceId}/slides`);
     // Filter logo.jpg and logo_N.jpg files (exclude cover.jpg and other files)
@@ -5064,18 +5218,19 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Selected row moved with the ↑ / ↓ keys (one place per press), same rules as drag & drop:
-// multiplex stopped, table in multiplex order, no search
+// box '↑↓ move' ticked, table in multiplex order, no search (ON AIR: the new order waits for the restart)
 let reorderBusy = false;
 document.addEventListener('keydown', async (e) => {
   if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
   if (document.querySelector('dialog[open]') || e.target.closest?.('input, select, textarea, [contenteditable]')) return;
+  if (!VIEW.arrows) return;   // box '↑↓ move' unticked: the arrows scroll the page
   await moveSelectedService(e.key === 'ArrowUp' ? -1 : 1, e);
 });
 // also the ▲ ▼ buttons of the toolbar (phones)
 async function moveSelectedService(delta, e = null) {
-  if (!selectedServiceId || !STATE?.preset || STATE.muxRunning) return;   // ON AIR: arrows scroll the page
+  if (!selectedServiceId || !STATE?.preset) return;
   if (VIEW.sort !== 'order' || VIEW.q.trim() !== '') return;
-  const order = [...STATE.preset.services].sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0)).map((s) => s.id);
+  const order = [...STATE.preset.services].sort((a, b) => plannedOrderOf(a) - plannedOrderOf(b)).map((s) => s.id);
   const i = order.indexOf(selectedServiceId);
   if (i < 0) return;
   e?.preventDefault();   // the selected row moves instead of the page scrolling
@@ -5110,6 +5265,8 @@ function syncViewButtons() {
   });
 }
 syncViewButtons();
+if ($('#svcArrowMove')) $('#svcArrowMove').checked = Boolean(VIEW.arrows);
+$('#svcArrowMove')?.addEventListener('change', (e) => { VIEW.arrows = e.target.checked; saveView(); e.target.blur(); });   // blur: ↑ / ↓ go to the table, not the box
 document.querySelectorAll('.seg-btn[data-view]').forEach((b) => b.addEventListener('click', () => {
   VIEW.compact = b.dataset.view === 'compact';
   syncViewButtons(); saveView(); render();
@@ -5344,10 +5501,29 @@ async function uploadLogo() {
     img.style.display = 'block';
     $('#slsImgWrap')?.classList.remove('no-logo');
     if (statusEl) statusEl.textContent = '✓ Uploaded';
+    dropLogoUrl();   // the uploaded picture is the logo now: the old Picture URL would bring the old logo back
   } catch (err) {
     if (statusEl) statusEl.textContent = 'Error';
     throw err;
   }
+}
+
+// Extra logos (logo_N.jpg, 'Manage logos') beside Clear: Clear removes only the main logo, the others stay in the slideshow
+async function updateOtherLogos() {
+  const el = $('#slsOtherLogos');
+  if (!el) return;
+  const svc = editingId ? STATE?.preset?.services?.find((s) => s.id === editingId) : null;
+  if (!svc) { el.textContent = ''; return; }
+  const forId = editingId;
+  let n = 0;
+  try {
+    const key = String(svc.pad?.fifoName || svc.identity?.ps8 || svc.id);
+    const files = await api(`/api/mot/${encodeURIComponent(key)}/slides`);
+    n = (Array.isArray(files) ? files : []).filter((f) => /^logo_\d+\.jpg$/i.test(f)).length;
+  } catch { /* no slide dir yet */ }
+  if (editingId !== forId) return;   // another service opened meanwhile
+  el.textContent = n ? `+ ${n} other logo${n > 1 ? 's' : ''} in the slideshow` : '';
+  el.title = n ? 'Clear removes only the main logo: the other logos stay in the slideshow (on air). Delete them in Manage logos.' : '';
 }
 
 async function clearLogo() {
@@ -5359,6 +5535,18 @@ async function clearLogo() {
   img.removeAttribute('src');
   img.style.display = 'none';
   $('#slsImgWrap')?.classList.add('no-logo');
+  updateOtherLogos();
+  dropLogoUrl();
+}
+// Upload / Clear replace the logo file; a Picture URL left in the form was saved with OK and its old logo
+// came back (shown again in this form, downloaded again at the next Start in Stream / File / XML modes)
+function dropLogoUrl() {
+  const f = $('#f_sls_url');
+  if (!f?.value.trim()) return;
+  f.value = '';
+  const hint = $('#slsHint');
+  if (hint) hint.textContent = 'Picture URL cleared — press OK to save';
+  updateMetaSummaries();
 }
 
 
@@ -5578,18 +5766,33 @@ $('#btnTestWebCover')?.addEventListener('click', async (e) => {
 
 // ON/OFF button: OFF = service left out of the .mux (off air). ON AIR, the change needs Stop → save → Start.
 let toggleBusy = false;
+// Row ON / OFF button. ON / OFF waiting for a multiplex restart: orange, shows the state to come, a click cancels it.
+function toggleButtonHtml(svc) {
+  const wait = pendingMuxOf(svc.id)?.enabled;
+  if (wait !== undefined && STATE?.muxRunning) {
+    return `<button class="btn btn-mini svc-toggle pending ${wait ? 'on' : 'off'}" data-act="toggle" data-id="${svc.id}" title="${wait ? 'ON' : 'OFF'} at the next multiplex restart — click to cancel">${wait ? 'ON' : 'OFF'}</button>`;
+  }
+  return `<button class="btn btn-mini svc-toggle ${svc.enabled === false ? 'off' : 'on'}" data-act="toggle" data-id="${svc.id}" title="${svc.enabled === false ? 'Service OFF (not in the multiplex) — click to put it back on air' : 'Service ON — click to take it off the multiplex'}">${svc.enabled === false ? 'OFF' : 'ON'}</button>`;
+}
+
 async function toggleService(svc, btn) {
   if (!svc || toggleBusy) return;
+  if (STATE.muxRunning && pendingMuxOf(svc.id)?.enabled !== undefined) {   // orange button: cancel the waiting ON / OFF
+    try { await api(`/api/mux/pending?id=${encodeURIComponent(svc.id)}&field=enabled`, { method: 'DELETE' }); } catch (err) { showToast(err.message || String(err)); }
+    await refresh();
+    return;
+  }
   const turnOn = svc.enabled === false;
   const name = svc.identity?.ps8 || svc.id;
-  const othersOn = STATE.preset.services.filter((s) => s.id !== svc.id && s.enabled !== false).length;
+  const othersOn = STATE.preset.services.filter((s) => s.id !== svc.id && (STATE.muxRunning ? plannedOn(s) : s.enabled !== false)).length;
   if (!turnOn && STATE.muxRunning && othersOn === 0) {
     showToast('At least one service must stay ON while ON AIR — use Stop instead.');
     return;
   }
   const cap = STATE.preset.capacity || { totalCu: 0, maxCu: 864 };
-  if (turnOn && cap.totalCu + (svc.cu ?? 0) > cap.maxCu) {
-    showToast(`Not enough capacity: ${cap.totalCu + (svc.cu ?? 0)}/${cap.maxCu} CU`);
+  const baseCu = STATE.muxRunning ? plannedTotalCu() : cap.totalCu;   // ON AIR: changes waiting for the restart included
+  if (turnOn && baseCu + plannedCuOf(svc) > cap.maxCu) {
+    showToast(`Not enough capacity: ${baseCu + plannedCuOf(svc)}/${cap.maxCu} CU${baseCu !== cap.totalCu ? ' (changes waiting included)' : ''}`);
     return;
   }
   const save = () => api(`/api/services/${svc.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: turnOn }) });
@@ -5600,7 +5803,13 @@ async function toggleService(svc, btn) {
       await save();
       return;
     }
-    if (!confirm(`${turnOn ? 'Put' : 'Take'} ${name} ${turnOn ? 'on air' : 'off air'}?\n\nThe multiplex restarts: ALL services go off air for a few seconds.`)) return;
+    const choice = await askDeferChoice(`${turnOn ? 'Put' : 'Take'} ${name} ${turnOn ? 'on air' : 'off air'}?`);
+    if (!choice) return;
+    if (choice === 'later') {
+      await api(`/api/services/${svc.id}`, { method: 'PATCH', body: JSON.stringify({ enabled: turnOn, deferMux: true }) });
+      showToast(`${name}: ${turnOn ? 'ON' : 'OFF'} at the next multiplex restart`, 'success');
+      return;
+    }
     await api('/api/mux/stop', { method: 'POST', body: '{}' });
     let saveErr = null;
     try { await save(); } catch (err) { saveErr = err; }
@@ -5654,7 +5863,7 @@ svcTableBody.addEventListener('click', async (e) => {
   }
 });
 
-const META_FIELD_IDS = ['f_meta_mode', 'f_cover_lookup', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_json_default_dls', 'f_dlplus_enabled'];
+const META_FIELD_IDS = ['f_meta_mode', 'f_cover_lookup', 'f_default_dls', 'f_sls_url', 'f_json_url', 'f_json_interval', 'f_json_artist', 'f_json_title', 'f_json_dls', 'f_json_sls', 'f_json_start', 'f_json_duration', 'f_json_trackmax', 'f_json_logoevery', 'f_logo_rotate', 'f_json_default_dls', 'f_dlplus_enabled'];
 // Metadata part of the service payload (used by OK and by the Metadata 'Validate' button)
 function metaPayload() {
   return {
@@ -5674,6 +5883,7 @@ function metaPayload() {
       trackMaxMin: Math.max(0, Math.min(60, Math.round(Number($('#f_json_trackmax').value)))) || 0,
       coverLookup: $('#f_cover_lookup').value === 'web' ? 'web' : '',   // Stream (ICY): cover from iTunes / Deezer
       logoEverySec: $('#f_json_logoevery').value === '' ? 40 : Math.max(0, Math.min(3600, Math.round(Number($('#f_json_logoevery').value)))) || 0,
+      logoRotateSec: Math.max(0, Math.min(3600, Math.round(Number($('#f_logo_rotate').value)))) || 0,   // no cover: one logo at a time, N s each
       dlsIncluded: true,
       defaultDlsAllowed: $('#f_meta_mode').value !== 'OFF' && $('#f_json_default_dls').value === 'yes'
     },
@@ -5820,16 +6030,24 @@ $('#svcForm').addEventListener('submit', async (e) => {
     // Refuse before stopping anything if the new bitrate/protection would not fit (Start would fail)
     const cur = STATE.preset.services.find((s) => s.id === editingId);
     const cap = STATE.preset.capacity || { totalCu: 0, maxCu: 864 };
-    const newTotal = cap.totalCu + (cur?.enabled ? estimateCu(payload.dab.bitrateKbps, payload.dab.protectionLevel, payload.dab.eepMode) - (cur.cu ?? 0) : 0);
+    // after the restart: changes waiting for it included (a Restart now applies them too)
+    const newTotal = plannedTotalCu() + (cur && plannedOn(cur) ? estimateCu(payload.dab.bitrateKbps, payload.dab.protectionLevel, payload.dab.eepMode) - plannedCuOf(cur) : 0);
     if (newTotal > cap.maxCu) {
       showServiceError(`Capacity exceeded: ${newTotal}/${cap.maxCu} CU — the multiplex could not restart.`);
       return;
     }
-    if (!confirm('These changes require restarting the multiplex.\nALL services go off air for a few seconds.\n\nApply and restart now?')) return;
+    // PI: renames the service (MOT dir, process keys) → never waits, restart now as before
+    const piChanged = $('#f_pi').value !== restartSnapshot[MUX_RESTART_FIELDS.indexOf('f_pi')];
+    const choice = piChanged
+      ? (confirm('These changes require restarting the multiplex.\nALL services go off air for a few seconds.\n\nApply and restart now?') ? 'now' : '')
+      : await askDeferChoice();
+    if (!choice) return;
+    if (choice === 'later') payload.deferMux = true;
   }
+  const restartNow = needMuxRestart && !payload.deferMux;
 
   try {
-    if (needMuxRestart) {
+    if (restartNow) {
       await api('/api/mux/stop', { method: 'POST', body: '{}' });
       let saveErr = null;
       try {
@@ -5848,6 +6066,7 @@ $('#svcForm').addEventListener('submit', async (e) => {
       }
     } else if (editingId) {
       await api(`/api/services/${editingId}`, { method: 'PATCH', body: JSON.stringify(payload) });
+      if (payload.deferMux) showToast(`${payload.identity?.ps8 || 'Service'}: saved — applied at the next multiplex restart`, 'success');
     } else {
       const created = await api('/api/services', { method: 'POST', body: JSON.stringify(payload) });
       if (created?.enabled === false) {   // added while ON AIR
