@@ -400,6 +400,10 @@ build_odr_audioenc() {
   _ae_step "configure (ALSA, JACK, VLC, GStreamer)" _ae_in "$_src/ODR-AudioEnc" \
       ./configure --enable-alsa --enable-jack --enable-vlc --enable-gst || return 1
   _ae_step "make -j${_jobs}" _ae_in "$_src/ODR-AudioEnc" make -j"$_jobs" || return 1
+  # Marker written before installing, as unfinished: a run cut off from here (closed terminal, failed
+  # check) is built again by the next run instead of being taken for an odr-audioenc built by hand
+  mkdir -p "$(dirname "$_AE_MARK")"
+  { echo "tag=unfinished"; printf 'file=%s\n' "${_AE_FILES[@]}"; } > "$_AE_MARK"
   _ae_step "make install (/usr/local)" _ae_in "$_src/ODR-AudioEnc" make install || return 1
   # Checks: the binary, its version, the inputs DABcast uses (linked libraries)
   if [[ ! -x "$_ae" ]]; then echo -e "${RED}✗ $_ae missing after make install (log: $_AE_LOG)${NC}"; return 1; fi
@@ -414,7 +418,6 @@ build_odr_audioenc() {
   if [[ ${#_nolib[@]} -gt 0 ]]; then
     echo -e "${YELLOW}⚠ odr-audioenc built without: ${_nolib[*]} (log: $_AE_LOG)${NC}"
   fi
-  mkdir -p "$(dirname "$_AE_MARK")"
   { echo "tag=${ODR_AUDIOENC_TAG}"; printf 'file=%s\n' "${_AE_FILES[@]}"; } > "$_AE_MARK"
   rm -rf "$_src"
   echo -e "  ${GREEN}✓${NC} odr-audioenc ${_ver} built and installed in /usr/local/bin"
