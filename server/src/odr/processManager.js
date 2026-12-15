@@ -84,7 +84,8 @@ export class OdrProcessManager {
   _isOdrProcess(pid) {
     try {
       const cmdline = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8');
-      return /odr[-_]?(dabmux|audioenc|padenc|dabmod)|hackrf_transfer/i.test(cmdline);
+      // srt-live-transmit: EDI over SRT relay ('/bin/sh -c srt-live-transmit … | sed …', appState) — an orphan kept its port
+      return /odr[-_]?(dabmux|audioenc|padenc|dabmod)|hackrf_transfer|srt-live-transmit/i.test(cmdline);
     } catch {
       return false; // process gone or /proc not available
     }

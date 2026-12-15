@@ -451,9 +451,10 @@ print_section "Installing ImageMagick..."
 apt-get install -y imagemagick
 which convert && convert --version | head -1
 
-# Install monitoring tools (dablin + ffmpeg are also used by the web Player)
+# Install monitoring tools (dablin + ffmpeg are also used by the web Player; srt-tools = srt-live-transmit,
+# relay of the EDI over SRT output)
 print_section "Installing monitoring tools..."
-install_optional dablin socat wmctrl xdotool ffmpeg
+install_optional dablin socat wmctrl xdotool ffmpeg srt-tools
 
 # Stream decoders for odr-audioenc: GStreamer mode (-G) needs a decoder per codec (plugins-good only has
 # MP3 and Vorbis/Opus; AAC streams need libav or plugins-bad), VLC mode (-v) needs libvlc + its plugins.
@@ -541,6 +542,10 @@ fi
 
 if command_exists ffmpeg; then
   echo -e "${GREEN}✓${NC} ffmpeg (web Player): $(which ffmpeg)"
+fi
+
+if command_exists srt-live-transmit; then
+  echo -e "${GREEN}✓${NC} srt-live-transmit (EDI over SRT output): $(which srt-live-transmit)"
 fi
 
 _MISSING=()
