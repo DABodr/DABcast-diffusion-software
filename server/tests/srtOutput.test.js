@@ -4,7 +4,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeOutputs, validateOutputs, buildOutputLines } from '../src/odr/outputs.js';
-import { AppState, SRT_RETRY_MS } from '../src/appState.js';
+import { AppState, SRT_RETRY_MS, srtLossReport, SRT_LOSS_WARN_MS, SRT_LOSS_INFO_MS } from '../src/appState.js';
 
 const srt = (o = {}) => ({ id: 'srt1', name: 'TX SRT', type: 'edi-srt', enabled: true, port: 9000, latency: 1000, passphrase: '', localPort: 12100, ...o });
 
@@ -63,7 +63,7 @@ describe('EDI over SRT relay (appState)', () => {
     const { key, bin, args, opts } = spawned[0];
     assert.equal(key, 'mux:srt:srt1');
     assert.equal(bin, '/bin/sh');
-    assert.ok(args[1].startsWith('srt-live-transmit "udp://127.0.0.1:12100" "srt://:9000?mode=listener&latency=1000&passphrase=$SRT_PASS" 2>&1 | sed '));
+    assert.ok(args[1].startsWith('srt-live-transmit -s:1000 -pf:json "udp://127.0.0.1:12100" "srt://:9000?mode=listener&latency=1000&passphrase=$SRT_PASS" 2>&1 | sed '));
     assert.ok(!args.join(' ').includes('secret-pass-123'));   // spawn() logs its arguments
     assert.equal(opts.env.SRT_PASS, 'secret-pass-123');
     assert.deepEqual(f.srtStatus().srt1, { running: true, connected: false, sinceMs: f._srtState.srt1.sinceMs, restarts: 0, error: null, rejectMs: 0 });
@@ -120,5 +120,47 @@ describe('EDI over SRT relay (appState)', () => {
     assert.equal(spawned.length, 0);
     assert.ok(logs.some((l) => /^ERROR .*srt-live-transmit not found/.test(l)));
     assert.match(f.srtStatus().srt1.error, /srt-tools/);
+  });
+});
+
+describe('SRT link losses (relay stats)', () => {
+  const stat = (lost, resent, dropped) => JSON.stringify({ sid: 1, send: { packets: 1000, packetsLost: lost, packetsRetransmitted: resent, packetsDropped: dropped } });
+
+  it('not a stats line → null; clean link → nothing to log', () => {
+    const st = {};
+    assert.equal(srtLossReport(st, 'Accepted SRT target connection', 0), null);
+    assert.equal(srtLossReport(st, '{broken', 0), null);
+    assert.equal(srtLossReport(st, stat(0, 0, 0), 1000), '');
+  });
+
+  it('dropped packets → WARN at most every minute, counts summed meanwhile', () => {
+    const st = {};
+    const t0 = SRT_LOSS_WARN_MS;   // first report possible at once (no previous log)
+    const r1 = srtLossReport(st, stat(5, 5, 2), t0);
+    assert.equal(r1.level, 'WARN');
+    assert.match(r1.msg, /^2 packet\(s\) dropped .* 5 lost \/ 5 resent/);
+    assert.equal(srtLossReport(st, stat(1, 1, 3), t0 + 30000), '');
+    const r2 = srtLossReport(st, stat(1, 1, 0), t0 + SRT_LOSS_WARN_MS);
+    assert.match(r2.msg, /^3 packet\(s\) dropped .* 2 lost \/ 2 resent in 1 min/);
+  });
+
+  it('lost but resent only → INFO at most every 10 min', () => {
+    const st = {};
+    const t0 = SRT_LOSS_INFO_MS;
+    assert.equal(srtLossReport(st, stat(4, 4, 0), t0).level, 'INFO');
+    assert.equal(srtLossReport(st, stat(4, 4, 0), t0 + SRT_LOSS_WARN_MS), '');
+    const r = srtLossReport(st, stat(1, 1, 0), t0 + SRT_LOSS_INFO_MS);
+    assert.equal(r.level, 'INFO');
+    assert.match(r.msg, /^5 packet\(s\) lost on the way and resent in 10 min/);
+  });
+
+  it('relay: stats lines go to the loss report, never to the log as they are', () => {
+    const { f, logs, spawned } = fakeState([srt()]);
+    f._startSrtRelays();
+    spawned[0].opts.onStderr(stat(0, 0, 0));
+    assert.equal(logs.length, logs.filter((l) => !l.includes('"sid"')).length);
+    assert.equal(f.srtStatus().srt1.error, null);
+    spawned[0].opts.onStderr(stat(3, 3, 1));
+    assert.ok(logs.some((l) => /^WARN .*1 packet\(s\) dropped/.test(l)));
   });
 });

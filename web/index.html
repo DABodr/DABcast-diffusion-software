@@ -81,6 +81,7 @@
         <span class="mux-sum-title">Multiplex &amp; modulator</span>
         <span class="mux-sum-ens" id="muxSumEns"></span>
         <span class="mux-sum-tx" id="muxSumTx"></span>
+        <button type="button" class="btn btn-mini svc-toggle mux-autostart off" id="muxAutoStartBtn" title="Start the multiplex when DABcast starts (after a reboot, a power cut…) — saved at once, nothing restarted">Start mux at boot · OFF</button>
         <button type="button" class="mux-pending hidden" id="muxPendingBtn" title="Changes saved while ON AIR, applied at the next multiplex restart — click for the list"></button>
       </div>
     <dialog id="dlgMux" class="mux-inline" tabindex="-1">
@@ -240,10 +241,8 @@
               <span>Telnet port</span>
               <input id="m_telnet" type="number" min="1024" max="65535" />
             </label>
-            <label class="check-row">
-              <input type="checkbox" id="m_autostart" />
-              Start multiplex at startup
-            </label>
+            <!-- Start multiplex at startup: ON / OFF button of the summary line above (kept in step) -->
+            <input type="checkbox" id="m_autostart" hidden />
           </div>
         </div>
 

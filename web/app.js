@@ -2554,8 +2554,33 @@ $('#btnPendingApply')?.addEventListener('click', async () => {
   await refresh();
 });
 
+// 'Start mux at boot' button of the summary line: settings.autoStart, saved at once (PATCH, no restart)
+function renderAutoStartBtn() {
+  const b = $('#muxAutoStartBtn');
+  if (!b || b.disabled) return;
+  const on = !!STATE?.settings?.autoStart;
+  b.classList.toggle('on', on); b.classList.toggle('off', !on);
+  b.textContent = `Start mux at boot · ${on ? 'ON' : 'OFF'}`;
+  b.setAttribute('aria-pressed', String(on));
+}
+$('#muxAutoStartBtn')?.addEventListener('click', async (e) => {
+  const b = e.currentTarget;
+  const on = !STATE?.settings?.autoStart;
+  b.disabled = true;
+  try {
+    await api('/api/settings', { method: 'PATCH', body: JSON.stringify({ autoStart: on }) });
+    if (STATE?.settings) STATE.settings.autoStart = on;
+    $('#m_autostart').checked = on;   // the panel's Save sends it too
+  } catch (err) {
+    showToast(`Start mux at boot: ${err.message || err}`);
+  } finally {
+    b.disabled = false;
+    renderAutoStartBtn();
+  }
+});
 function renderMuxSummary() {
   renderPendingMux();
+  renderAutoStartBtn();
   const ens = STATE?.settings?.ensemble;
   const el = $('#muxSumEns');
   if (el && ens) el.textContent = `${ens.label || ''} · ${ens.idHex || ''} · ECC ${String(ens.eccHex || '').replace(/^0x/i, '')}`;
@@ -2582,6 +2607,7 @@ function updateTxModeVisibility() {
 
 // ── Multiplex dialog: transmitter outputs of the NETWORK mode (server: odr/outputs.js) ──
 let NET_OUTPUTS = [];          // outputs being edited (saved as settings.dabmux.outputs)
+const NET_OPEN = new Set();    // ids of the outputs shown unfolded (folded by default, a new output opens)
 let netStatusTimer = null;     // connection state polling while the dialog is open
 const NET_TYPE_LABEL = { 'edi-srt': 'EDI/SRT', 'edi-udp': 'EDI/UDP', 'edi-tcp': 'EDI/TCP', zmq: 'ZMQ', 'eti-tcp': 'ETI/TCP', hackrf: 'HackRF', sdr: 'SDR' };
 // SoapySDR devices of the SDR output: starting values applied when the device is chosen (same as
@@ -2643,13 +2669,14 @@ function netAdd(kind) {
     'edi-udp': () => ({ type: 'edi-udp', name: 'Modulator', destination: '', port: 12000, sourcePort: netNextPort(13000), source: '', ttl: 1 }),
     'edi-udp-mc': () => ({ type: 'edi-udp', name: 'Multicast', destination: '239.20.10.1', port: 12000, sourcePort: netNextPort(13000), source: '', ttl: 1 }),
     'edi-tcp': () => ({ type: 'edi-tcp', name: 'EDI/TCP', port: netNextPort(13000) }),
-    'edi-srt': () => ({ type: 'edi-srt', name: 'Transmitter (SRT)', port: netNextPort(9000), latency: 1000, passphrase: '', localPort: netNextPort(12100) }),
+    'edi-srt': () => ({ type: 'edi-srt', name: 'Transmitter (SRT)', port: netNextPort(9000), latency: 2000, passphrase: '', localPort: netNextPort(12100) }),
     zmq: () => ({ type: 'zmq', name: 'EasyDAB V2', ip: '0.0.0.0', port: netNextPort(18081), allowMetadata: false }),
     'eti-tcp': () => ({ type: 'eti-tcp', name: 'ETI/TCP', ip: '0.0.0.0', port: netNextPort(9902) }),
     sdr: () => ({ type: 'sdr', name: 'HackRF', port: netNextPort(13090), device: 'hackrf', deviceArgs: '', dabBlock: '11D', txGain: 61, masterClockRate: 0, txAntenna: '', bandwidth: 1750000, maxFramesQueued: 580, gainmode: 0, digitalGain: 4, rate: 2048000 }),
   };
   const o = { enabled: true, ...presets[kind]() };
   o.id = netNewId(o.type);
+  NET_OPEN.add(o.id);
   if (kind === 'edi-udp' || kind === 'edi-udp-mc') $('#m_net_pft').checked = true;                 // usual for UDP
   NET_OUTPUTS.push(o);
   renderNetOutputs();
@@ -2658,6 +2685,31 @@ function netAdd(kind) {
 function netField(o, i, key, label, attrs = '') {
   const v = o[key] ?? '';
   return `<label class="net-inline"><span>${label}</span><input data-net="${i}" data-key="${key}" value="${esc(String(v))}" ${attrs} /></label>`;
+}
+// help line of an output (also refreshed alone while its port is typed: a full redraw put the caret of the
+// number field back at the start)
+function netHelp(o) {
+  const isEdi = o.type === 'edi-udp' || o.type === 'edi-tcp';
+  const shared = isEdi
+    ? ' PFT / FEC and the TIST offset are shared by all outputs that use them (one value per multiplex in odr-dabmux).'
+    : (o.type === 'zmq' && o.allowMetadata ? ' TIST offset: buffer delay read by the EasyDAB V2 when timestamps are sent (2 s), shared by all outputs that use it.' : '');
+  return (o.type === 'edi-srt' ? `${NET_HELP[o.type]} The transmitter calls srt://${serverHost()}:${o.port} — from the Internet: this site's public IP, with UDP port ${o.port} forwarded to this server.`
+    : o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr' ? NET_HELP[o.type] : `${NET_HELP[o.type]} Address: ${serverHost()}:${o.port}`)
+    + (o.type === 'edi-srt' ? ' TIST offset: shared by all outputs that use it.' : shared);
+}
+// one line shown in the header of a folded output
+function netSummary(o) {
+  if (o.type === 'edi-udp') return `→ ${o.destination || '?'}:${o.port}`;
+  if (o.type === 'edi-srt') return `:${o.port} · ${o.latency} ms${o.passphrase ? ' · 🔒' : ''}`;
+  if (o.type === 'hackrf' || o.type === 'sdr') return `${o.dabBlock || ''} · gain ${o.txGain}`;
+  return `:${o.port}`;
+}
+function netFold(row, folded) {
+  const o = NET_OUTPUTS.find((x) => x.id === row.dataset.id);
+  if (o && folded) row.querySelector('.net-sum').textContent = netSummary(o);   // values edited while open
+  row.classList.toggle('folded', folded);
+  row.querySelector('[data-net-fold]')?.setAttribute('aria-expanded', String(!folded));
+  if (folded) NET_OPEN.delete(row.dataset.id); else NET_OPEN.add(row.dataset.id);
 }
 function renderNetOutputs() {
   const box = $('#netOutputs');
@@ -2677,7 +2729,7 @@ function renderNetOutputs() {
       fields = netField(o, i, 'port', 'Listen port', 'type="number" min="1024" max="65535"');
     } else if (o.type === 'edi-srt') {
       fields = netField(o, i, 'port', 'SRT port (UDP)', 'type="number" min="1024" max="65535"')
-        + netField(o, i, 'latency', 'Latency (ms)', 'type="number" min="20" max="8000" step="10" title="Time SRT keeps to resend lost packets: 2.5 to 4 × the round trip to the transmitter; the larger of both ends applies"')
+        + netField(o, i, 'latency', 'Latency (ms)', 'type="number" min="20" max="8000" step="10" title="Time SRT keeps to resend lost packets (the larger of both ends applies). 2000 ms is a safe start: below, a busy server or Wi-Fi can lose EDI frames — the log reports packets dropped"')
         + netField(o, i, 'passphrase', 'Passphrase (optional)', 'maxlength="79" autocomplete="off" spellcheck="false" placeholder="none = not encrypted" title="10-79 characters: letters, digits and . _ - ~ ! * + = : / @ — the same on the transmitter"')
         + netField(o, i, 'localPort', 'Internal UDP port', 'type="number" min="1024" max="65535" title="odr-dabmux → SRT relay on 127.0.0.1"');
     } else if (o.type === 'hackrf') {
@@ -2726,23 +2778,20 @@ function renderNetOutputs() {
     if (isEdi || o.type === 'edi-srt' || (o.type === 'zmq' && o.allowMetadata)) {
       fields += `<label class="net-inline"><span>TIST offset (s)</span><input type="number" min="0" max="60" step="any" data-shared="tist" value="${esc($('#m_net_tist').value)}" /></label>`;
     }
-    const shared = isEdi
-      ? ' PFT / FEC and the TIST offset are shared by all outputs that use them (one value per multiplex in odr-dabmux).'
-      : (o.type === 'zmq' && o.allowMetadata ? ' TIST offset: buffer delay read by the EasyDAB V2 when timestamps are sent (2 s), shared by all outputs that use it.' : '');
-    const help = (o.type === 'edi-srt' ? `${NET_HELP[o.type]} The transmitter calls srt://${serverHost()}:${o.port} — from the Internet: this site's public IP, with UDP port ${o.port} forwarded to this server.`
-      : o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr' ? NET_HELP[o.type] : `${NET_HELP[o.type]} Address: ${serverHost()}:${o.port}`)
-      + (o.type === 'edi-srt' ? ' TIST offset: shared by all outputs that use it.' : shared);
-    return `<div class="net-row${o.enabled ? '' : ' off'}">
+    const open = NET_OPEN.has(o.id);
+    return `<div class="net-row${o.enabled ? '' : ' off'}${open ? '' : ' folded'}" data-id="${esc(o.id)}">
       <div class="net-row-head">
+        <button type="button" class="net-fold" data-net-fold aria-expanded="${open}" title="Show / hide the settings of this output">▸</button>
         <label class="check-row" title="ON = fed by the multiplex"><input type="checkbox" data-net="${i}" data-key="enabled" ${o.enabled ? 'checked' : ''} /></label>
         <input class="net-name" data-net="${i}" data-key="name" value="${esc(o.name || '')}" maxlength="40" aria-label="Output name" />
         <span class="buf-tag">${NET_TYPE_LABEL[o.type]}</span>
+        <span class="net-sum">${esc(netSummary(o))}</span>
         <span class="net-status" id="netSt_${esc(o.id)}"></span>
         <div class="spacer"></div>
         <button type="button" class="btn btn-mini" data-net-del="${i}" title="Remove this output">✕</button>
       </div>
       <div class="net-fields">${fields}</div>
-      <div class="net-help">${esc(help)}</div>
+      <div class="net-help">${esc(netHelp(o))}</div>
     </div>`;
   }).join('');
 }
@@ -2776,7 +2825,11 @@ $('#netOutputs')?.addEventListener('input', (e) => {
     renderNetOutputs();
     return updateMuxRestartWarn();
   }
-  if (k === 'destination' || k === 'port') {   // multicast fields / help address follow
+  if (k === 'port') {   // help address follows, the field itself is not redrawn (caret kept)
+    const h = el.closest('.net-row')?.querySelector(':scope > .net-help');
+    if (h) h.textContent = netHelp(o);
+  }
+  if (k === 'destination') {   // multicast fields follow
     const pos = el.selectionStart;
     renderNetOutputs();
     const again = document.querySelector(`[data-net="${el.dataset.net}"][data-key="${k}"]`);
@@ -2794,12 +2847,16 @@ $('#netOutputs')?.addEventListener('change', (e) => {
   updateMuxRestartWarn();
 });
 $('#netOutputs')?.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-net-fold]');
+  if (f) { const row = f.closest('.net-row'); return netFold(row, !row.classList.contains('folded')); }
   const b = e.target.closest('[data-net-del]');
   if (!b) return;
   NET_OUTPUTS.splice(Number(b.dataset.netDel), 1);
   renderNetOutputs();
   updateMuxRestartWarn();
 });
+// a field the browser refuses at Save inside a folded output: unfolded, so it can be shown and focused
+$('#netOutputs')?.addEventListener('invalid', (e) => { const row = e.target.closest('.net-row.folded'); if (row) netFold(row, false); }, true);
 $('#netAdd')?.addEventListener('click', () => netAdd($('#netAddType').value));
 // 'Check HackRF': hackrf_info on the server (read-only, never transmits)
 async function checkHackrf(resultEl) {

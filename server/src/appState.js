@@ -258,6 +258,25 @@ const ENC_LOOP_CRASHES = 2;
 export const DABMOD_STOP = { signal: 'SIGINT', timeoutMs: 4000 };
 // EDI over SRT relay (srt-live-transmit) stopped while ON AIR: started again after this delay
 export const SRT_RETRY_MS = 5000;
+// SRT link losses (relay stats, srt-live-transmit -s:N -pf:json, counts per interval): packets dropped by the
+// relay (too late to resend) → WARN at most every minute; packets lost and resent only → INFO at most every 10 min.
+export const SRT_LOSS_WARN_MS = 60000;
+export const SRT_LOSS_INFO_MS = 600000;
+export function srtLossReport(st, line, now) {
+  if (line[0] !== '{') return null;
+  let s; try { s = JSON.parse(line).send; } catch { return null; }
+  if (!s) return null;
+  const p = st.loss || (st.loss = { lost: 0, resent: 0, dropped: 0, sinceMs: now, logMs: 0 });
+  p.lost += Number(s.packetsLost) || 0; p.resent += Number(s.packetsRetransmitted) || 0; p.dropped += Number(s.packetsDropped) || 0;
+  const warn = p.dropped > 0;
+  if (!(warn || p.lost > 0) || now - p.logMs < (warn ? SRT_LOSS_WARN_MS : SRT_LOSS_INFO_MS)) return '';
+  const min = Math.max(1, Math.round((now - p.sinceMs) / 60000));
+  const msg = warn
+    ? `${p.dropped} packet(s) dropped (not resent within the latency), ${p.lost} lost / ${p.resent} resent in ${min} min — the transmitter loses EDI frames: raise the latency on both ends`
+    : `${p.lost} packet(s) lost on the way and resent in ${min} min (none dropped here; the transmitter drops those that arrive after its latency)`;
+  Object.assign(p, { lost: 0, resent: 0, dropped: 0, sinceMs: now, logMs: now });
+  return { msg, level: warn ? 'WARN' : 'INFO' };
+}
 // A HackRF 'sdr' output (no extra SoapySDR args) is driven by hackrf_transfer, not SoapySDR: tested on air,
 // SoapySDR gave reception errors from digital gain 2.4 and no signal at 8, hackrf_transfer (odr-dabmod
 // clipping its own s8 samples) stays decodable. Other SDR devices keep SoapySDR.
@@ -2368,11 +2387,14 @@ export class AppState {
     try {
       // srt-live-transmit prints its addresses (passphrase included) at start-up: masked by sed before the log
       // (-q would also hide the connection messages read below); its byte counts every 5 s are dropped (log size).
-      // One process group: a stop kills both.
-      const script = `srt-live-transmit "udp://127.0.0.1:${o.localPort}" "${target}" 2>&1 | sed -u -e "/ bytes lost, /d" -e "s/passphrase=[^&' ]*/passphrase=(hidden)/g" >&2`;
+      // One process group: a stop kills both. -s:1000 -pf:json: link stats every 1000 packets (lost / resent /
+      // dropped), read by srtLossReport, never logged as they are.
+      const script = `srt-live-transmit -s:1000 -pf:json "udp://127.0.0.1:${o.localPort}" "${target}" 2>&1 | sed -u -e "/ bytes lost, /d" -e "s/passphrase=[^&' ]*/passphrase=(hidden)/g" >&2`;
       this.pm.spawn(`mux:srt:${o.id}`, '/bin/sh', ['-c', script], {
         env: { ...process.env, SRT_PASS: o.passphrase || '' },
         onStderr: (line) => {
+          const loss = srtLossReport(st, line, Date.now());
+          if (loss !== null) { if (loss) this.logger.line('mux', `${tag}: ${loss.msg}`, loss.level); return; }
           if (/Accepted SRT target connection/i.test(line)) {
             Object.assign(st, { connected: true, sinceMs: Date.now(), error: null });
             this.logger.line('mux', `${tag}: transmitter connected`);

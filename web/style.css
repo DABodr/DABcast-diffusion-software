@@ -1078,6 +1078,12 @@ input.just-filled { border-color: var(--green) !important; box-shadow: 0 0 0 3px
 .net-row { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--surface2); }
 .net-row.off { opacity: .55; }
 .net-row-head { display: flex; align-items: center; gap: 8px; }
+.net-fold { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; font-size: 12px; line-height: 1; transition: transform .15s; flex-shrink: 0; }
+.net-fold[aria-expanded="true"] { transform: rotate(90deg); }
+.net-fold:hover { color: var(--text); }
+.net-sum { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.net-row:not(.folded) .net-sum { display: none; }
+.net-row.folded > .net-fields, .net-row.folded > .net-help { display: none; }
 .net-name { width: 180px; padding: 5px 8px; font-weight: 600; }
 /* phones: the name and the status shrink (the status wraps), the remove button stays inside the frame */
 .net-row-head .net-name { flex: 0 1 180px; min-width: 70px; }
@@ -1118,6 +1124,8 @@ input.just-filled { border-color: var(--green) !important; box-shadow: 0 0 0 3px
 .mux-panel.open .mux-sum-title::before { content: '▾ '; }
 .mux-sum-ens { font-weight: 600; color: var(--text); font-size: 13px; }
 .mux-sum-tx { display: flex; flex-wrap: wrap; gap: 6px; }
+.mux-autostart { margin-left: auto; font-weight: 700; letter-spacing: .02em; }
+.mux-autostart + .mux-pending { margin-left: 0; }
 .mux-pill { display: inline-flex; align-items: center; gap: 6px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface2); font-size: 12px; color: var(--text); }
 .mux-pill i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
 .mux-pill.ok i { background: var(--green); }
