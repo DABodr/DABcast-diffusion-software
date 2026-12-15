@@ -459,8 +459,9 @@ install_optional dablin socat wmctrl xdotool ffmpeg srt-tools
 # Stream decoders for odr-audioenc: GStreamer mode (-G) needs a decoder per codec (plugins-good only has
 # MP3 and Vorbis/Opus; AAC streams need libav or plugins-bad), VLC mode (-v) needs libvlc + its plugins.
 # Without them an AAC stream cannot be played (Sys. info lists them as 'absent'). vlc-bin: no GUI.
+# plugins-base is named too: apt-get only upgrades the packages it is given (a fix of base alone stayed old).
 print_section "Installing stream decoders (GStreamer, VLC)..."
-install_optional gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
+install_optional gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly gstreamer1.0-libav \
   vlc-bin vlc-plugin-base
 
 # SDR support: the SDR output of DABcast (odr-dabmod drives the device through SoapySDR). One
