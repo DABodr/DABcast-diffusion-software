@@ -1078,6 +1078,13 @@ input.just-filled { border-color: var(--green) !important; box-shadow: 0 0 0 3px
 .net-row { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--surface2); }
 .net-row.off { opacity: .55; }
 .net-row-head { display: flex; align-items: center; gap: 8px; }
+.net-drag { cursor: grab; color: var(--muted); letter-spacing: -3px; padding: 2px 6px 2px 0; user-select: none; flex-shrink: 0; }
+.net-drag:hover { color: var(--text); }
+.net-row.dragging { opacity: .4; }
+.net-row.drop-before { box-shadow: 0 -3px 0 var(--blue); }
+.net-row.drop-after { box-shadow: 0 3px 0 var(--blue); }
+.net-move { flex-shrink: 0; padding: 3px 7px; }
+.net-move[disabled] { opacity: .3; cursor: default; }
 .net-fold { background: none; border: 0; color: var(--muted); cursor: pointer; padding: 2px 4px; font-size: 12px; line-height: 1; transition: transform .15s; flex-shrink: 0; }
 .net-fold[aria-expanded="true"] { transform: rotate(90deg); }
 .net-fold:hover { color: var(--text); }
@@ -1091,6 +1098,8 @@ input.just-filled { border-color: var(--green) !important; box-shadow: 0 0 0 3px
 .net-row-head [data-net-del] { flex-shrink: 0; }
 @media (max-width: 820px) { .net-row-head { flex-wrap: wrap; row-gap: 2px; } .net-row-head .net-name { flex: 1 1 90px; max-width: 220px; } .net-row-head .net-status { order: 10; flex-basis: 100%; } .net-row-head .net-status:empty { display: none; } }
 .net-fields { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+/* 'Alert when the transmitter disconnects': always last, on its own line (not between two settings) */
+.net-fields .net-alerts { order: 99; flex-basis: 100%; }
 .net-inline { display: flex; flex-direction: column; gap: 3px; }
 .net-inline input { width: 110px; padding: 5px 8px; }
 .net-inline input.net-ip { width: 150px; }

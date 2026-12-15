@@ -2319,7 +2319,10 @@ function normalizeHex(raw, expectedLen) {
 const MUX_DLG_RESTART_FIELDS = ['m_ens_id','m_ecc','m_label','m_short','m_txmode','m_easydab_ip','m_easydab_port','m_edi_port','m_edi_pft','m_edi_fec','m_edi_tist_offset','m_mgmt','m_telnet',
   'm_hackrf_block','m_hackrf_txgain','m_hackrf_maxframes','m_hackrf_gainmode','m_hackrf_diggain','m_hackrf_rate'];
 // only the outputs ON count: an output OFF is not in the running chain (deleting / editing it needs no restart)
-const onOutputsJson = (list) => JSON.stringify(list.filter((o) => o.enabled !== false));
+// alerts (log level of a disconnection) and the order of the outputs (display only, each output is independent
+// in odr-dabmux) do not touch the broadcast: never ask for a restart
+const onOutputsJson = (list) => JSON.stringify(list.filter((o) => o.enabled !== false).map(({ alerts, ...o }) => o)
+  .sort((a, b) => String(a.id).localeCompare(String(b.id))));
 let muxRestartSnapshot = null;  // field values when the Multiplex panel opened (compared only ON AIR)
 const muxDlgFieldValues = () => [...MUX_DLG_RESTART_FIELDS.map((id) => {
   const el = document.getElementById(id);
@@ -2699,6 +2702,9 @@ function netHelp(o) {
 }
 // one line shown in the header of a folded output
 function netSummary(o) {
+  return netSummaryText(o) + (o.alerts === false ? ' · 🔕 no alert' : '');
+}
+function netSummaryText(o) {
   if (o.type === 'edi-udp') return `→ ${o.destination || '?'}:${o.port}`;
   if (o.type === 'edi-srt') return `:${o.port} · ${o.latency} ms${o.passphrase ? ' · 🔒' : ''}`;
   if (o.type === 'hackrf' || o.type === 'sdr') return `${o.dabBlock || ''} · gain ${o.txGain}`;
@@ -2770,6 +2776,9 @@ function renderNetOutputs() {
       fields = netField(o, i, 'ip', 'Listen IP', 'placeholder="0.0.0.0" class="net-ip"') + netField(o, i, 'port', 'Port', 'type="number" min="1024" max="65535"')
         + (o.type === 'zmq' ? `<label class="check-row net-inline"><input type="checkbox" data-net="${i}" data-key="allowMetadata" ${o.allowMetadata ? 'checked' : ''} /> send timestamps (metadata)</label>` : '');
     }
+    if (['zmq', 'eti-tcp', 'edi-tcp', 'edi-srt'].includes(o.type)) {
+      fields += `<label class="check-row net-inline net-alerts" title="Unchecked: a transmitter leaving this output is only an INFO line in the log, never an alert (Telegram / webhook) — for a receiver that disconnects on purpose, e.g. a monitor scanning the band"><input type="checkbox" data-net="${i}" data-key="alerts" ${o.alerts !== false ? 'checked' : ''} /> Alert when the transmitter disconnects</label>`;
+    }
     const isEdi = o.type === 'edi-udp' || o.type === 'edi-tcp';
     if (isEdi) {
       fields += `<label class="check-row net-inline" title="Shared by all EDI outputs"><input type="checkbox" data-shared="pft" ${$('#m_net_pft').checked ? 'checked' : ''} /> PFT / FEC</label>`
@@ -2781,6 +2790,7 @@ function renderNetOutputs() {
     const open = NET_OPEN.has(o.id);
     return `<div class="net-row${o.enabled ? '' : ' off'}${open ? '' : ' folded'}" data-id="${esc(o.id)}">
       <div class="net-row-head">
+        <span class="net-drag" draggable="true" title="Drag to change the order of the outputs" aria-hidden="true">⋮⋮</span>
         <button type="button" class="net-fold" data-net-fold aria-expanded="${open}" title="Show / hide the settings of this output">▸</button>
         <label class="check-row" title="ON = fed by the multiplex"><input type="checkbox" data-net="${i}" data-key="enabled" ${o.enabled ? 'checked' : ''} /></label>
         <input class="net-name" data-net="${i}" data-key="name" value="${esc(o.name || '')}" maxlength="40" aria-label="Output name" />
@@ -2788,6 +2798,8 @@ function renderNetOutputs() {
         <span class="net-sum">${esc(netSummary(o))}</span>
         <span class="net-status" id="netSt_${esc(o.id)}"></span>
         <div class="spacer"></div>
+        <button type="button" class="btn btn-mini net-move" data-net-move="-1" data-i="${i}" title="Move up"${i === 0 ? ' disabled' : ''}>▲</button>
+        <button type="button" class="btn btn-mini net-move" data-net-move="1" data-i="${i}" title="Move down"${i === NET_OUTPUTS.length - 1 ? ' disabled' : ''}>▼</button>
         <button type="button" class="btn btn-mini" data-net-del="${i}" title="Remove this output">✕</button>
       </div>
       <div class="net-fields">${fields}</div>
@@ -2857,6 +2869,62 @@ $('#netOutputs')?.addEventListener('click', (e) => {
 });
 // a field the browser refuses at Save inside a folded output: unfolded, so it can be shown and focused
 $('#netOutputs')?.addEventListener('invalid', (e) => { const row = e.target.closest('.net-row.folded'); if (row) netFold(row, false); }, true);
+// order of the outputs: ▲ ▼ buttons and drag & drop by the ⋮⋮ handle (saved with the panel's Save)
+function netMove(from, to) {
+  if (from === to || from < 0 || to < 0 || from >= NET_OUTPUTS.length || to >= NET_OUTPUTS.length) return;
+  const [o] = NET_OUTPUTS.splice(from, 1);
+  NET_OUTPUTS.splice(to, 0, o);
+  renderNetOutputs();
+  updateMuxRestartWarn();
+}
+$('#netOutputs')?.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-net-move]');
+  if (!b) return;
+  const from = Number(b.dataset.i);
+  const to = from + Number(b.dataset.netMove);
+  netMove(from, to);
+  // keyboard: the focus stays on the same button of the moved output
+  document.querySelector(`#netOutputs [data-net-move="${b.dataset.netMove}"][data-i="${to}"]:not([disabled])`)?.focus();
+});
+let _netDragFrom = -1;
+const netDropClear = () => document.querySelectorAll('#netOutputs .drop-before, #netOutputs .drop-after').forEach((r) => r.classList.remove('drop-before', 'drop-after'));
+$('#netOutputs')?.addEventListener('dragstart', (e) => {
+  const h = e.target.closest?.('.net-drag');
+  if (!h) return;
+  const row = h.closest('.net-row');
+  _netDragFrom = [...row.parentNode.children].indexOf(row);
+  e.dataTransfer.effectAllowed = 'move';
+  e.dataTransfer.setData('text/plain', String(_netDragFrom));   // Firefox starts a drag only with data
+  e.dataTransfer.setDragImage(row, 20, 20);
+  row.classList.add('dragging');
+});
+$('#netOutputs')?.addEventListener('dragover', (e) => {
+  if (_netDragFrom < 0) return;
+  const row = e.target.closest('.net-row');
+  if (!row) return;
+  e.preventDefault();
+  const r = row.getBoundingClientRect();
+  const after = e.clientY > r.top + r.height / 2;
+  if (!row.classList.contains(after ? 'drop-after' : 'drop-before')) { netDropClear(); row.classList.add(after ? 'drop-after' : 'drop-before'); }
+});
+$('#netOutputs')?.addEventListener('drop', (e) => {
+  if (_netDragFrom < 0) return;
+  e.preventDefault();
+  const row = e.target.closest('.net-row');
+  const from = _netDragFrom;
+  if (row) {
+    const i = [...row.parentNode.children].indexOf(row);
+    let to = row.classList.contains('drop-after') ? i + 1 : i;
+    if (to > from) to -= 1;   // the dragged output leaves its place first
+    netDropClear();
+    netMove(from, to);
+  }
+});
+$('#netOutputs')?.addEventListener('dragend', () => {
+  _netDragFrom = -1;
+  netDropClear();
+  document.querySelectorAll('#netOutputs .net-row.dragging').forEach((r) => r.classList.remove('dragging'));
+});
 $('#netAdd')?.addEventListener('click', () => netAdd($('#netAddType').value));
 // 'Check HackRF': hackrf_info on the server (read-only, never transmits)
 async function checkHackrf(resultEl) {

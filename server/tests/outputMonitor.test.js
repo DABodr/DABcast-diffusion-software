@@ -3,7 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { OutputMonitor, DISCONNECT_MS } from '../src/outputMonitor.js';
 
-function setup() {
+function setup(extra = {}) {
   let t = 1000000;
   const lines = [];
   const logger = {
@@ -12,7 +12,7 @@ function setup() {
   };
   const m = new OutputMonitor({ logger, now: () => t });
   const outputs = [
-    { id: 'easydab', name: 'EasyDAB V2', type: 'zmq', port: 18081, enabled: true },
+    { id: 'easydab', name: 'EasyDAB V2', type: 'zmq', port: 18081, enabled: true, ...extra },
     { id: 'spare', name: 'Spare EDI', type: 'edi-tcp', port: 13000, enabled: true },
     { id: 'udp', name: 'TX UDP', type: 'edi-udp', port: 12000, enabled: true },
   ];
@@ -24,6 +24,16 @@ function setup() {
 }
 
 describe('OutputMonitor', () => {
+  it('alerts off for the output: the same two lines as INFO, never an alert nor a recovery', () => {
+    const { lines, tick } = setup({ alerts: false });
+    tick({ 18081: ['192.168.1.55'] });
+    tick({}, { sec: DISCONNECT_MS / 1000 + 1 });
+    assert.equal(lines.length, 1);
+    assert.match(lines[0], /^INFO EasyDAB V2 disconnected: .* — alerts off for this output$/);
+    tick({ 18081: ['192.168.1.55'] });
+    assert.match(lines[1], /^INFO EasyDAB V2 connected again/);
+  });
+
   it('connected → lost for 15 s: one ERROR; connected again: one recovery', () => {
     const { lines, tick } = setup();
     tick({ 18081: ['192.168.2.4'] });

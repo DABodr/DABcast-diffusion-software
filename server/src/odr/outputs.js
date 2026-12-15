@@ -49,14 +49,16 @@ export const sdrDeviceString = (o) => {
 // characters allowed in the SoapySDR args / antenna written to dabmod.ini (no line break, no ';' comment)
 const isIniSafe = (s) => /^[A-Za-z0-9_=,.:\/ -]*$/.test(s);
 
+// alerts: a transmitter leaving the output is reported as an alert (ERROR / WARN); false = INFO log line
+// only (a receiver that disconnects on purpose, e.g. a monitor scanning the band). Absent = true.
 const DEFAULTS = {
-  zmq: { ip: '0.0.0.0', port: 18081, allowMetadata: false },
-  'eti-tcp': { ip: '0.0.0.0', port: 9902 },
-  'edi-tcp': { port: 13000 },
+  zmq: { ip: '0.0.0.0', port: 18081, allowMetadata: false, alerts: true },
+  'eti-tcp': { ip: '0.0.0.0', port: 9902, alerts: true },
+  'edi-tcp': { port: 13000, alerts: true },
   'edi-udp': { destination: '', port: 12000, sourcePort: 13000, source: '', ttl: 1 },
   // port = SRT listen port (UDP, opened on the router); latency in ms (the larger of both ends applies);
   // passphrase '' = no encryption; localPort = internal UDP port dabmux → srt-live-transmit (127.0.0.1)
-  'edi-srt': { port: 9000, latency: 1000, passphrase: '', localPort: 12100 },
+  'edi-srt': { port: 9000, latency: 1000, passphrase: '', localPort: 12100, alerts: true },
   hackrf: { port: 13090, dabBlock: '7A', txGain: 47, maxFramesQueued: 580, gainmode: 2, digitalGain: 1, rate: 4096000 },
   // defaults = the HackRF of SDR_DEVICES
   sdr: { port: 13090, device: 'hackrf', deviceArgs: '', dabBlock: '7A', txGain: 61, masterClockRate: 0, txAntenna: '', bandwidth: 1750000, maxFramesQueued: 580, gainmode: 2, digitalGain: 1, rate: 2048000 },
