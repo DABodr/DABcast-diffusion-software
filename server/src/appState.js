@@ -2400,7 +2400,9 @@ export class AppState {
             this.logger.line('mux', `${tag}: transmitter connected`);
           } else if (/SRT target disconnected/i.test(line)) {
             Object.assign(st, { connected: false, sinceMs: Date.now() });
-            this.logger.line('mux', `${tag}: transmitter disconnected`, 'WARN');
+            // option 'Alert when the transmitter disconnects' read from the saved settings (may change ON AIR)
+            const live = srtOutputs(this.settings.dabmux?.outputs).find((x) => x.id === o.id) || o;
+            this.logger.line('mux', `${tag}: transmitter disconnected${live.alerts === false ? ' (alerts off for this output)' : ''}`, live.alerts === false ? 'INFO' : 'WARN');
           } else if (/BADSECRET|Incorrect passphrase/i.test(line)) {   // a caller with another passphrase (or none)
             if (Date.now() - (st.rejectMs || 0) > 60000) this.logger.line('mux', `${tag}: a transmitter was refused: wrong passphrase`, 'WARN');
             st.rejectMs = Date.now();

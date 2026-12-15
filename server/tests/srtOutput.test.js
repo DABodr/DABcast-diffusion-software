@@ -123,6 +123,18 @@ describe('EDI over SRT relay (appState)', () => {
   });
 });
 
+describe('SRT: alerts off for the output', () => {
+  it('transmitter disconnected → INFO instead of WARN, read from the saved settings', () => {
+    const { f, logs, spawned } = fakeState([srt()]);
+    f._startSrtRelays();
+    spawned[0].opts.onStderr('SRT target disconnected');
+    assert.ok(logs.some((l) => /^WARN .*transmitter disconnected$/.test(l)));
+    f.settings.dabmux.outputs[0].alerts = false;   // changed ON AIR: no relay restart needed
+    spawned[0].opts.onStderr('SRT target disconnected');
+    assert.ok(logs.some((l) => /^INFO .*transmitter disconnected \(alerts off for this output\)$/.test(l)));
+  });
+});
+
 describe('SRT link losses (relay stats)', () => {
   const stat = (lost, resent, dropped) => JSON.stringify({ sid: 1, send: { packets: 1000, packetsLost: lost, packetsRetransmitted: resent, packetsDropped: dropped } });
 
