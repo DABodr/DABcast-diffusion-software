@@ -1210,6 +1210,7 @@ dialog.mux-inline:focus { outline: none; }
 .sys-up { color: var(--muted); font-size: 11px; white-space: nowrap; }
 .sys-up.newer { color: var(--blue); }
 .sys-refresh { color: var(--muted); text-decoration: none; margin-left: 6px; }
+.sys-refresh.busy { font-size: 11px; pointer-events: none; }
 @media (max-width: 640px) { .sys-grid { grid-template-columns: 12px minmax(0, 1fr) 6.5em; } .sys-upcell { grid-column: 2 / -1; text-align: left; } .sys-upcell:empty { display: none; } }
 
 /* Sys. info layout: update row on top, Resources card (left) + System and components card (right) */

@@ -4527,9 +4527,12 @@ function renderSysComponents(el, r) {
     + `<div class="sys-os">${esc(sys || 'unknown system')}${o.kernel ? ` <span class="muted">· kernel ${esc(o.kernel)}</span>` : ''}</div>${summary}${boxes}`;
   el.querySelector('.sys-refresh')?.addEventListener('click', (e) => { e.preventDefault(); loadSysComponents(el, true); });
 }
-async function loadSysComponents(el, force = false) {
+// quiet: the list shown stays while the components are checked again (Sys. info opening)
+async function loadSysComponents(el, force = false, quiet = false) {
   if (!el) return;
-  if (!el.innerHTML || force) el.innerHTML = '<div class="about-card-title">System and components</div><div class="mux-stats-off">Checking the components…</div>';
+  const r = el.querySelector('.sys-refresh');
+  if (quiet && r) { r.textContent = '↻ checking…'; r.classList.add('busy'); }
+  else if (!el.innerHTML || force) el.innerHTML = '<div class="about-card-title">System and components</div><div class="mux-stats-off">Checking the components…</div>';
   try { renderSysComponents(el, await api(`/api/system/components${force ? '?refresh=1' : ''}`)); } catch (e) { renderSysComponents(el, { error: e.message || String(e) }); }
 }
 
@@ -4552,7 +4555,8 @@ async function showAbout() {
   if (verEl && STATE?.appVersion) verEl.textContent = `DABcast v${STATE.appVersion}`;
   renderAboutUpdateRow($('#aboutUpdateRow'));
   dlgAbout.showModal();
-  loadSysComponents($('#aboutComponents'));   // once per opening (cached 10 min on the server)
+  // last result at once (cached on the server), then checked again: an upgrade made since then shows without ↻
+  loadSysComponents($('#aboutComponents')).then(() => { if (dlgAbout.open) loadSysComponents($('#aboutComponents'), true, true); });
   if (!$('#btnCheckUpdate')?.disabled) $('#btnCheckUpdate')?.click();   // same check as the button (read-only: latest release on GitHub)
   try {
     await _refreshAbout(grid, statsEl);
