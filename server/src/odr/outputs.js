@@ -4,6 +4,9 @@
 //   eti-tcp  raw ETI over TCP, dabmux listens
 //   edi-tcp  EDI over TCP, dabmux listens (transmitters / digris-edi-tcp-converter connect to it)
 //   edi-udp  EDI over UDP, dabmux sends to the transmitter (unicast or multicast)
+//   edi-srt  EDI over SRT, listener: dabmux sends EDI/UDP to 127.0.0.1:localPort, srt-live-transmit (started
+//            by appState) listens on port (UDP) and the transmitter connects to it (caller). PFT is forced:
+//            an SRT live packet carries at most 1456 bytes, an EDI frame without PFT is ~3 kB (truncated).
 //   hackrf   local SDR: an internal EDI/TCP output (port) read by odr-dabmod on this machine, which
 //            feeds hackrf_transfer — the chain of the HACKRF mode, same settings (started by appState).
 //            Kept for the settings saved before the sdr output; the UI shows it as an sdr HackRF.
@@ -18,7 +21,7 @@
 import { DAB_FREQ_TABLE } from '../defaults.js';
 import { shortLabelMismatch } from './validate.js';
 
-export const OUTPUT_TYPES = ['zmq', 'eti-tcp', 'edi-tcp', 'edi-udp', 'hackrf', 'sdr'];
+export const OUTPUT_TYPES = ['zmq', 'eti-tcp', 'edi-tcp', 'edi-udp', 'edi-srt', 'hackrf', 'sdr'];
 
 // SoapySDR devices of the 'sdr' output: driver name and starting values (set by the UI when the device
 // is chosen, editable). Tested on real hardware: HackRF only. txGain = SoapySDR overall TX gain in dB.
@@ -51,6 +54,9 @@ const DEFAULTS = {
   'eti-tcp': { ip: '0.0.0.0', port: 9902 },
   'edi-tcp': { port: 13000 },
   'edi-udp': { destination: '', port: 12000, sourcePort: 13000, source: '', ttl: 1 },
+  // port = SRT listen port (UDP, opened on the router); latency in ms (the larger of both ends applies);
+  // passphrase '' = no encryption; localPort = internal UDP port dabmux → srt-live-transmit (127.0.0.1)
+  'edi-srt': { port: 9000, latency: 1000, passphrase: '', localPort: 12100 },
   hackrf: { port: 13090, dabBlock: '7A', txGain: 47, maxFramesQueued: 580, gainmode: 2, digitalGain: 1, rate: 4096000 },
   // defaults = the HackRF of SDR_DEVICES
   sdr: { port: 13090, device: 'hackrf', deviceArgs: '', dabBlock: '7A', txGain: 61, masterClockRate: 0, txAntenna: '', bandwidth: 1750000, maxFramesQueued: 580, gainmode: 2, digitalGain: 1, rate: 2048000 },
@@ -58,6 +64,7 @@ const DEFAULTS = {
 
 const isPort = (p) => Number.isInteger(p) && p >= 1 && p <= 65535;
 const isIpv4 = (s) => /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.test(s) && s.split('.').every((n) => Number(n) <= 255);
+export const isSrtPassphrase = (s) => /^[A-Za-z0-9._~!*+=:\/@-]{10,79}$/.test(String(s));
 const isMulticast = (s) => isIpv4(s) && Number(s.split('.')[0]) >= 224 && Number(s.split('.')[0]) <= 239;
 
 // One output with its defaults, unknown fields dropped, numbers coerced. Never throws.
@@ -131,6 +138,18 @@ export function validateOutputs(list, { reserved = new Map(), ediOptions = norma
       if (o.source && !isIpv4(o.source)) errors.push(`${label}: source interface must be an IPv4 address of this machine`);
       if (isMulticast(o.destination) && !(Number.isInteger(o.ttl) && o.ttl >= 1 && o.ttl <= 255)) errors.push(`${label}: multicast TTL must be 1-255`);
       continue;   // dabmux sends: the port is on the transmitter, not on this machine
+    }
+    if (o.type === 'edi-srt') {
+      if (!isPort(o.localPort)) errors.push(`${label}: internal port must be 1-65535`);
+      else if (o.localPort === o.port) errors.push(`${label}: the internal port must differ from the SRT port`);
+      if (!(Number.isInteger(o.latency) && o.latency >= 20 && o.latency <= 8000)) errors.push(`${label}: SRT latency must be 20-8000 ms`);
+      // goes into the srt:// address (query string): no & ? # % or space
+      if (o.passphrase && !isSrtPassphrase(o.passphrase)) errors.push(`${label}: passphrase must be 10-79 characters: letters, digits and . _ - ~ ! * + = : / @ only`);
+      if (o.enabled && isPort(o.localPort)) {
+        if (listening.has(o.localPort)) errors.push(`${label}: internal port ${o.localPort} already used by "${listening.get(o.localPort)}"`);
+        else if (reserved.has(o.localPort)) errors.push(`${label}: internal port ${o.localPort} is used by ${reserved.get(o.localPort)}`);
+        listening.set(o.localPort, o.name);
+      }
     }
     if (o.type === 'hackrf') {
       if (!DAB_FREQ_TABLE[o.dabBlock]) errors.push(`${label}: unknown DAB block ${o.dabBlock}`);
@@ -278,7 +297,7 @@ export function buildOutputLines(list, { monitorIp = '0.0.0.0', monitorPort = 99
   for (const o of on.filter((x) => x.type === 'eti-tcp')) {
     lines.push(`    out_${o.id} "tcp://${o.ip}:${o.port}"`);
   }
-  const edi = on.filter((x) => x.type === 'edi-tcp' || x.type === 'edi-udp' || x.type === 'hackrf' || x.type === 'sdr');
+  const edi = on.filter((x) => x.type === 'edi-tcp' || x.type === 'edi-udp' || x.type === 'edi-srt' || x.type === 'hackrf' || x.type === 'sdr');
   if (edi.length) {
     lines.push('    edi {');
     lines.push('        destinations {');
@@ -287,6 +306,11 @@ export function buildOutputLines(list, { monitorIp = '0.0.0.0', monitorPort = 99
       if (o.type === 'edi-tcp' || o.type === 'hackrf' || o.type === 'sdr') {   // hackrf / sdr: local odr-dabmod connects here
         lines.push('                protocol tcp');
         lines.push(`                listenport ${o.port}`);
+      } else if (o.type === 'edi-srt') {   // to the local SRT relay (srt-live-transmit, started by appState)
+        lines.push('                protocol udp');
+        lines.push('                destination "127.0.0.1"');
+        lines.push(`                port ${o.localPort}`);
+        lines.push('                sourceport 0');   // required by odr-dabmux 5.1.0; 0 = any free port
       } else {
         lines.push('                protocol udp');
         lines.push(`                destination "${o.destination}"`);
@@ -301,15 +325,21 @@ export function buildOutputLines(list, { monitorIp = '0.0.0.0', monitorPort = 99
     // common to every EDI output (see above); PFT is usual for UDP, useless (but harmless) on TCP.
     // Only with a real EDI output: the PFT field is not shown for a HackRF alone, and the HACKRF mode
     // feeds odr-dabmod without PFT — same here.
-    const pft = edio.pft && edi.some((x) => x.type !== 'hackrf' && x.type !== 'sdr');
+    // EDI over SRT: PFT always (fragments fit an SRT packet); turned on by it alone → without FEC (SRT
+    // retransmits), else the FEC chosen for the other EDI outputs
+    const srt = edi.some((x) => x.type === 'edi-srt');
+    const pft = (edio.pft && edi.some((x) => x.type !== 'hackrf' && x.type !== 'sdr')) || srt;
     lines.push(`        enable_pft ${pft ? 'true' : 'false'}`);
-    if (pft) lines.push(`        fec ${edio.fec}`);
+    if (pft) lines.push(`        fec ${edio.pft ? edio.fec : 0}`);
     lines.push('    }');
   }
   lines.push(`    dablin "tcp://${monitorIp}:${monitorPort}"`);
   return lines;
 }
 
+
+// Enabled EDI over SRT outputs of a NETWORK outputs list (one srt-live-transmit relay each, appState)
+export const srtOutputs = (list) => normalizeOutputs(list).filter((o) => o.enabled && o.type === 'edi-srt');
 
 // The enabled local SDR output (HackRF or SoapySDR 'sdr') of a NETWORK outputs list (normalized), or null
 export const localHackrfOutput = (list) => normalizeOutputs(list).find((o) => o.enabled && (o.type === 'hackrf' || o.type === 'sdr')) || null;

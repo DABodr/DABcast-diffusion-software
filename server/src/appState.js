@@ -7,7 +7,7 @@ import { ensureDir, readJson, writeJson, safeExists } from './fsutil.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
 import { convertToSlide as convertSlideImage } from './slideImage.js';
 import { buildAudioEncCommand, buildDabMuxCommand, buildPadEncCommand, buildDabModConfig, buildHackrfTransferCommand, buildProbeCommand } from './odr/commandBuilder.js';
-import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN } from './odr/outputs.js';
+import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN, srtOutputs } from './odr/outputs.js';
 import { getDabmodValue } from './odr/dabmodRc.js';
 import { DEFAULT_FILTERTAPS } from './odr/filtertaps.js';
 import { validateService, normalizePi, normalizeLinking } from './odr/validate.js';
@@ -256,6 +256,8 @@ const ENC_LOOP_CRASHES = 2;
 // odr-dabmod is stopped with SIGINT: its clean shutdown closes the SDR. SIGTERM killed it at once and left
 // the HackRF in TX mode (TX LED on after Stop). It takes ~1 s to exit; SIGKILL after 4 s as before.
 export const DABMOD_STOP = { signal: 'SIGINT', timeoutMs: 4000 };
+// EDI over SRT relay (srt-live-transmit) stopped while ON AIR: started again after this delay
+export const SRT_RETRY_MS = 5000;
 // A HackRF 'sdr' output (no extra SoapySDR args) is driven by hackrf_transfer, not SoapySDR: tested on air,
 // SoapySDR gave reception errors from digital gain 2.4 and no signal at 8, hackrf_transfer (odr-dabmod
 // clipping its own s8 samples) stays decodable. Other SDR devices keep SoapySDR.
@@ -2340,6 +2342,73 @@ export class AppState {
     this._syncAirSlides(svc);
   }
 
+  // EDI over SRT outputs (NETWORK mode, 'edi-srt' in odr/outputs.js): one srt-live-transmit per output, SRT
+  // listener on o.port (UDP), fed by odr-dabmux with EDI/UDP on 127.0.0.1:o.localPort. Not part of the ON AIR
+  // decision: a relay that stops is started again after SRT_RETRY_MS, the multiplex and the other outputs carry
+  // on. The passphrase goes through the environment ($SRT_PASS): never in the logged arguments nor in the log.
+  // State for /api/mux/outputs: this._srtState { id: { running, connected, sinceMs, restarts, error } }.
+  _startSrtRelays() {
+    for (const st of Object.values(this._srtState || {})) clearTimeout(st.timer);
+    this._srtState = {};
+    const dm = this.settings.dabmux || {};
+    if (String(dm.txMode || '').toUpperCase() !== 'NETWORK') return;
+    const gen = this._muxGen;
+    for (const o of srtOutputs(dm.outputs)) this._spawnSrtRelay(o, gen);
+  }
+
+  _spawnSrtRelay(o, gen) {
+    const st = this._srtState[o.id] || (this._srtState[o.id] = { running: false, connected: false, sinceMs: 0, restarts: 0, error: null, timer: null });
+    const tag = `EDI over SRT "${o.name}"`;
+    if (!this.pm.binaryExists('srt-live-transmit')) {
+      st.error = 'srt-live-transmit not found (install the package srt-tools)';
+      this.logger.line('mux', `${tag}: ${st.error} — this output sends nothing`, 'ERROR');
+      return;
+    }
+    const target = `srt://:${o.port}?mode=listener&latency=${o.latency}${o.passphrase ? '&passphrase=$SRT_PASS' : ''}`;
+    try {
+      // srt-live-transmit prints its addresses (passphrase included) at start-up: masked by sed before the log
+      // (-q would also hide the connection messages read below); its byte counts every 5 s are dropped (log size).
+      // One process group: a stop kills both.
+      const script = `srt-live-transmit "udp://127.0.0.1:${o.localPort}" "${target}" 2>&1 | sed -u -e "/ bytes lost, /d" -e "s/passphrase=[^&' ]*/passphrase=(hidden)/g" >&2`;
+      this.pm.spawn(`mux:srt:${o.id}`, '/bin/sh', ['-c', script], {
+        env: { ...process.env, SRT_PASS: o.passphrase || '' },
+        onStderr: (line) => {
+          if (/Accepted SRT target connection/i.test(line)) {
+            Object.assign(st, { connected: true, sinceMs: Date.now(), error: null });
+            this.logger.line('mux', `${tag}: transmitter connected`);
+          } else if (/SRT target disconnected/i.test(line)) {
+            Object.assign(st, { connected: false, sinceMs: Date.now() });
+            this.logger.line('mux', `${tag}: transmitter disconnected`, 'WARN');
+          } else if (/BADSECRET|Incorrect passphrase/i.test(line)) {   // a caller with another passphrase (or none)
+            if (Date.now() - (st.rejectMs || 0) > 60000) this.logger.line('mux', `${tag}: a transmitter was refused: wrong passphrase`, 'WARN');
+            st.rejectMs = Date.now();
+          } else if (/error|fail|cannot|unable/i.test(line)) st.error = line.slice(0, 200);
+        },
+        onExit: (code) => {
+          Object.assign(st, { running: false, connected: false, sinceMs: Date.now() });
+          if (!this.muxRunning || gen !== this._muxGen) return;   // stopped with the multiplex
+          st.restarts += 1;
+          this.logger.line('mux', `${tag}: relay stopped (code=${code})${st.error ? `: ${st.error}` : ''} — restarted in ${SRT_RETRY_MS / 1000} s`, 'WARN');
+          clearTimeout(st.timer);
+          st.timer = setTimeout(() => { if (this.muxRunning && gen === this._muxGen) this._spawnSrtRelay(o, gen); }, SRT_RETRY_MS);
+          st.timer.unref?.();
+        },
+      });
+      Object.assign(st, { running: true, sinceMs: Date.now(), error: null });
+    } catch (e) {
+      st.error = e?.message || String(e);
+      this.logger.line('mux', `${tag}: ${st.error}`, 'ERROR');
+    }
+  }
+
+  srtStatus() {
+    const out = {};
+    for (const [id, st] of Object.entries(this._srtState || {})) {
+      out[id] = { running: this.pm.isRunning(`mux:srt:${id}`), connected: st.connected, sinceMs: st.sinceMs, restarts: st.restarts, error: st.error, rejectMs: st.rejectMs || 0 };
+    }
+    return out;
+  }
+
   // Local HackRF chain (odr-dabmod + hackrf_transfer): the HACKRF mode (settings.dabmux.hackrf,
   // EDI port ediTcpListenPort) or the HackRF output of the NETWORK mode (its own settings and
   // port). null = no local HackRF chain.
@@ -2702,6 +2771,7 @@ export class AppState {
         this._modState = { lastFrames: -1, lastProgressMs: Date.now(), failing: false, failingSinceMs: 0, restartAfterMs: 0, attempts: 0 };
         this._spawnLocalModulator(localHk);
       }
+      this._startSrtRelays();   // EDI over SRT outputs: never fails the start (see _spawnSrtRelay)
     } catch (err) {
       // Rollback: stop any started services
       this.logger.line('mux', `start failed, rolling back: ${err?.message || err}`, 'ERROR');
@@ -2710,6 +2780,7 @@ export class AppState {
       }
       try { await this.pm.stop('mux:odr-dabmod', DABMOD_STOP); } catch { /* ignore */ }
       try { await this.pm.stop('mux:hackrf_transfer'); } catch { /* ignore */ }
+      try { await this.pm.stopAll('mux:srt:'); } catch { /* ignore */ }
       try { await this.pm.stop('mux:odr-dabmux'); } catch { /* ignore */ }
       this.muxStatus = gen !== this._muxGen ? 'off' : 'fail';   // cancelled by Stop: off, not failed
       throw err;

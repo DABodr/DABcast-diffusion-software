@@ -2470,11 +2470,22 @@ function muxOutState(o, running) {
   if (!running) return ['', 'off air'];
   if (o.enabled === false) return ['', 'OFF'];
   if (o.type === 'edi-udp') return ['ok', `sending to ${o.destination}:${o.port}`];
+  if (o.type === 'edi-srt') return srtOutState(o);
   if (o.type === 'hackrf' || o.type === 'sdr') {
     if (o.local?.failing) return ['err', 'device seems unplugged — not transmitting, DABcast retries every 30 s (see Logs)'];
     return o.local?.dabmod && o.local?.hackrf ? ['ok', `transmitting on ${o.dabBlock}`] : ['warn', `${o.type === 'sdr' ? 'SDR' : 'HackRF'} chain stopped`];
   }
   return o.connected?.length ? ['ok', `${o.connected.length} connected: ${o.connected.join(', ')}`] : ['warn', 'no transmitter connected'];
+}
+// EDI over SRT output (ON AIR): relay running, transmitter connected — from /api/mux/outputs (o.srt)
+function srtOutState(o) {
+  const s = o.srt;
+  if (!s) return ['', 'not applied yet (save to apply)'];
+  const since = s.sinceMs ? ` since ${new Date(s.sinceMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+  if (!s.running) return ['err', `SRT relay not running${s.error ? `: ${s.error}` : ''}${s.restarts ? ' — restarting' : ''} (see Logs)`];
+  if (s.connected) return ['ok', `transmitter connected (SRT)${since}`];
+  if (s.rejectMs && Date.now() - s.rejectMs < 120000) return ['err', 'a transmitter was refused: wrong passphrase (or none) — the same passphrase is needed on both ends'];
+  return ['warn', `waiting for the transmitter (SRT listener, UDP port ${o.port})${s.restarts ? ` · relay restarted ${s.restarts}×` : ''}`];
 }
 // Orange banner on the Multiplex line: changes saved ON AIR, waiting for a multiplex restart
 function renderPendingMux() {
@@ -2572,7 +2583,7 @@ function updateTxModeVisibility() {
 // ── Multiplex dialog: transmitter outputs of the NETWORK mode (server: odr/outputs.js) ──
 let NET_OUTPUTS = [];          // outputs being edited (saved as settings.dabmux.outputs)
 let netStatusTimer = null;     // connection state polling while the dialog is open
-const NET_TYPE_LABEL = { 'edi-udp': 'EDI/UDP', 'edi-tcp': 'EDI/TCP', zmq: 'ZMQ', 'eti-tcp': 'ETI/TCP', hackrf: 'HackRF', sdr: 'SDR' };
+const NET_TYPE_LABEL = { 'edi-srt': 'EDI/SRT', 'edi-udp': 'EDI/UDP', 'edi-tcp': 'EDI/TCP', zmq: 'ZMQ', 'eti-tcp': 'ETI/TCP', hackrf: 'HackRF', sdr: 'SDR' };
 // SoapySDR devices of the SDR output: starting values applied when the device is chosen (same as
 // SDR_DEVICES of server/src/odr/outputs.js). Tested on real hardware: HackRF only.
 const SDR_DEVICE_UI = {
@@ -2589,6 +2600,7 @@ const hackrfToSdr = (o) => ({ id: o.id, name: o.name, enabled: o.enabled !== fal
   maxFramesQueued: o.maxFramesQueued ?? 580, gainmode: o.gainmode ?? 2, digitalGain: o.digitalGain ?? 1, rate: o.rate || 4096000 });
 const NET_HELP = {
   'edi-udp': 'DABcast sends EDI to the transmitter: set its EDI input to UDP, port below (multicast: join the group). Use PFT / FEC.',
+  'edi-srt': 'EDI over SRT, listener: the transmitter (SRT caller) connects to this server, EDI with PFT inside (PFT is always on for this output: an SRT packet is smaller than an EDI frame). SRT retransmits lost packets within the latency — use the same latency and passphrase on the transmitter (the larger latency applies). Passphrase: optional, 10-79 characters, encrypts the stream (AES). DABcast runs srt-live-transmit (package srt-tools) with the multiplex and restarts it if it stops. Internal port: EDI/UDP from odr-dabmux to the relay on 127.0.0.1, any free port.',
   'edi-tcp': 'The transmitter, a digris-edi-tcp-converter or a remote odr-dabmod connects to this server on this port (EDI over TCP).',
   zmq: 'The EasyDAB V2 (or ODR-DabMod) connects to this server on this port (ZMQ client).',
   'eti-tcp': 'The receiver connects to this server on this port and reads raw ETI.',
@@ -2598,6 +2610,7 @@ const NET_HELP = {
 const serverHost = () => location.hostname || 'this server';
 function netNextPort(from) {
   const used = new Set(NET_OUTPUTS.filter((o) => o.type !== 'edi-udp').map((o) => Number(o.port)));
+  NET_OUTPUTS.forEach((o) => { if (o.type === 'edi-srt') used.add(Number(o.localPort)); });
   let p = from;
   while (used.has(p)) p++;
   return p;
@@ -2630,6 +2643,7 @@ function netAdd(kind) {
     'edi-udp': () => ({ type: 'edi-udp', name: 'Modulator', destination: '', port: 12000, sourcePort: netNextPort(13000), source: '', ttl: 1 }),
     'edi-udp-mc': () => ({ type: 'edi-udp', name: 'Multicast', destination: '239.20.10.1', port: 12000, sourcePort: netNextPort(13000), source: '', ttl: 1 }),
     'edi-tcp': () => ({ type: 'edi-tcp', name: 'EDI/TCP', port: netNextPort(13000) }),
+    'edi-srt': () => ({ type: 'edi-srt', name: 'Transmitter (SRT)', port: netNextPort(9000), latency: 1000, passphrase: '', localPort: netNextPort(12100) }),
     zmq: () => ({ type: 'zmq', name: 'EasyDAB V2', ip: '0.0.0.0', port: netNextPort(18081), allowMetadata: false }),
     'eti-tcp': () => ({ type: 'eti-tcp', name: 'ETI/TCP', ip: '0.0.0.0', port: netNextPort(9902) }),
     sdr: () => ({ type: 'sdr', name: 'HackRF', port: netNextPort(13090), device: 'hackrf', deviceArgs: '', dabBlock: '11D', txGain: 61, masterClockRate: 0, txAntenna: '', bandwidth: 1750000, maxFramesQueued: 580, gainmode: 0, digitalGain: 4, rate: 2048000 }),
@@ -2661,6 +2675,11 @@ function renderNetOutputs() {
         + (mc ? netField(o, i, 'source', 'Interface IP', 'placeholder="this server" class="net-ip"') + netField(o, i, 'ttl', 'TTL', 'type="number" min="1" max="255"') : '');
     } else if (o.type === 'edi-tcp') {
       fields = netField(o, i, 'port', 'Listen port', 'type="number" min="1024" max="65535"');
+    } else if (o.type === 'edi-srt') {
+      fields = netField(o, i, 'port', 'SRT port (UDP)', 'type="number" min="1024" max="65535"')
+        + netField(o, i, 'latency', 'Latency (ms)', 'type="number" min="20" max="8000" step="10" title="Time SRT keeps to resend lost packets: 2.5 to 4 × the round trip to the transmitter; the larger of both ends applies"')
+        + netField(o, i, 'passphrase', 'Passphrase (optional)', 'maxlength="79" autocomplete="off" spellcheck="false" placeholder="none = not encrypted" title="10-79 characters: letters, digits and . _ - ~ ! * + = : / @ — the same on the transmitter"')
+        + netField(o, i, 'localPort', 'Internal UDP port', 'type="number" min="1024" max="65535" title="odr-dabmux → SRT relay on 127.0.0.1"');
     } else if (o.type === 'hackrf') {
       // same choices as the HackRF fields of the HACKRF TX mode
       const sel = (key, label, optionsHtml) => `<label class="net-inline"><span>${label}</span><select data-net="${i}" data-key="${key}">${optionsHtml}</select></label>`;
@@ -2704,13 +2723,15 @@ function renderNetOutputs() {
       fields += `<label class="check-row net-inline" title="Shared by all EDI outputs"><input type="checkbox" data-shared="pft" ${$('#m_net_pft').checked ? 'checked' : ''} /> PFT / FEC</label>`
         + `<label class="net-inline${$('#m_net_pft').checked ? '' : ' hidden'}" data-shared-row="fec"><span>FEC</span><input type="number" min="0" max="5" step="1" data-shared="fec" value="${esc($('#m_net_fec').value)}" /></label>`;
     }
-    if (isEdi || (o.type === 'zmq' && o.allowMetadata)) {
+    if (isEdi || o.type === 'edi-srt' || (o.type === 'zmq' && o.allowMetadata)) {
       fields += `<label class="net-inline"><span>TIST offset (s)</span><input type="number" min="0" max="60" step="any" data-shared="tist" value="${esc($('#m_net_tist').value)}" /></label>`;
     }
     const shared = isEdi
       ? ' PFT / FEC and the TIST offset are shared by all outputs that use them (one value per multiplex in odr-dabmux).'
       : (o.type === 'zmq' && o.allowMetadata ? ' TIST offset: buffer delay read by the EasyDAB V2 when timestamps are sent (2 s), shared by all outputs that use it.' : '');
-    const help = (o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr' ? NET_HELP[o.type] : `${NET_HELP[o.type]} Address: ${serverHost()}:${o.port}`) + shared;
+    const help = (o.type === 'edi-srt' ? `${NET_HELP[o.type]} The transmitter calls srt://${serverHost()}:${o.port} — from the Internet: this site's public IP, with UDP port ${o.port} forwarded to this server.`
+      : o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr' ? NET_HELP[o.type] : `${NET_HELP[o.type]} Address: ${serverHost()}:${o.port}`)
+      + (o.type === 'edi-srt' ? ' TIST offset: shared by all outputs that use it.' : shared);
     return `<div class="net-row${o.enabled ? '' : ' off'}">
       <div class="net-row-head">
         <label class="check-row" title="ON = fed by the multiplex"><input type="checkbox" data-net="${i}" data-key="enabled" ${o.enabled ? 'checked' : ''} /></label>
@@ -2853,6 +2874,7 @@ async function refreshNetStatus() {
     if (!st.running || !saved) txt = st.running ? 'saved settings not applied yet' : 'off air';
     else if (!o.enabled) txt = 'OFF';
     else if (o.type === 'edi-udp') { txt = `sending to ${o.destination}:${o.port}`; cls = 'ok'; }
+    else if (o.type === 'edi-srt') [cls, txt] = srtOutState({ ...o, srt: s?.srt });
     else if (o.type === 'hackrf' || o.type === 'sdr') {
       const l = s?.local;
       if (l?.failing) { txt = '⚠ Device seems unplugged — NOT transmitting. DABcast retries every 30 s (see Logs › odr-dabmod / SDR)'; cls = 'err'; }
@@ -3135,6 +3157,7 @@ async function saveMuxSettings() {
     if (!NET_OUTPUTS.some((o) => o.enabled)) errors.push('Network outputs: at least one output must be ON.');
     for (const o of NET_OUTPUTS) {
       if (o.type === 'edi-udp' && !/^\d{1,3}(\.\d{1,3}){3}$/.test(String(o.destination || '').trim())) errors.push(`"${o.name}": enter the transmitter IP address.`);
+      if (o.type === 'edi-srt' && o.passphrase && !/^[A-Za-z0-9._~!*+=:\/@-]{10,79}$/.test(String(o.passphrase))) errors.push(`"${o.name}": the SRT passphrase must be 10-79 characters (letters, digits and . _ - ~ ! * + = : / @), or empty.`);
     }
     const tist = Number($('#m_net_tist').value);
     if (!Number.isFinite(tist) || tist < 0 || tist > 60) errors.push('TIST offset must be between 0 and 60 seconds.');
@@ -4379,11 +4402,22 @@ function renderMuxNet(el, net) {
   const MAX_CLIENTS = 4;
   const tip = 'Payload sent by odr-dabmux, IP / TCP / UDP headers not included (+3-5 %). TCP: measured on each connection; UDP and off air: estimated from the bit rates.';
   let html = `<hr class="about-sep"><div class="mux-stats-title" title="${esc(tip)}">Mux network output <span class="muted">ⓘ</span></div><div class="about-grid net-grid">`;
-  if (net.running) html += row('Total leaving the PC', `<b>${esc(kb(net.totalKbps))}</b>`);
+  // EDI over SRT: sent to the local relay (127.0.0.1, not counted by the server), leaves the PC once a transmitter is connected
+  const srtKbps = net.running ? net.outputs.filter((o) => conf(o)?.type === 'edi-srt' && MUX_OUT?.outputs?.find((x) => x.id === o.id)?.srt?.connected).reduce((t, o) => t + o.estimateKbps, 0) : 0;
+  if (net.running) html += row('Total leaving the PC', `<b>${esc(kb(net.totalKbps + srtKbps))}</b>`);
   else html += row(mut('Off air: estimate per client'), '');
   for (const o of rows) {
-    const kind = o.kind === 'edi' ? `EDI/${o.proto.toUpperCase()}` : o.kind === 'zmq' ? 'ZMQ' : o.monitor ? 'ETI monitor' : 'ETI/TCP';
     const name = conf(o)?.name;
+    if (conf(o)?.type === 'edi-srt') {   // the .mux only knows the local EDI/UDP leg to the relay: show the SRT port
+      const srt = MUX_OUT?.outputs?.find((x) => x.id === o.id)?.srt;
+      const label = esc(`${name ? `${name} · ` : ''}EDI/SRT :${conf(o).port}`);
+      const est = `≈ ${kb(o.estimateKbps)}`;
+      if (!net.running) html += row(label, mut(est));
+      else if (srt?.connected) html += row(label, mut(est), '', 'SRT: estimated (EDI with PFT; SRT headers and resent packets not included)');
+      else html += row(label, mut('no transmitter'), '', `No SRT caller connected (${est} when connected)`);
+      continue;
+    }
+    const kind = o.kind === 'edi' ? `EDI/${o.proto.toUpperCase()}` : o.kind === 'zmq' ? 'ZMQ' : o.monitor ? 'ETI monitor' : 'ETI/TCP';
     const where = o.proto === 'udp' ? ` →\u00a0${o.dest}:${o.port}` : `\u00a0:${o.port}`;
     const label = esc(`${name ? `${name} · ` : ''}${kind}${where}`);
     const est = `≈ ${kb(o.estimateKbps)}`;

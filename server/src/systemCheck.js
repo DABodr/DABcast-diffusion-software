@@ -29,6 +29,7 @@ export const COMPONENTS = [
   { group: 'Player, loudness, slides', name: 'ImageMagick', pkg: 'imagemagick', alt: ['imagemagick-7.q16', 'imagemagick-6.q16'], bin: 'convert', role: 'required', note: 'slides and logos' },
   { group: 'SDR (optional)', name: 'HackRF tools', pkg: 'hackrf', bin: 'hackrf_info', role: 'optional' },
   { group: 'SDR (optional)', name: 'SoapySDR', pkg: 'soapysdr-tools', bin: 'SoapySDRUtil', role: 'optional' },
+  { group: 'SRT output (optional)', name: 'SRT tools', pkg: 'srt-tools', bin: 'srt-live-transmit', role: 'optional', note: 'EDI over SRT output' },
 ];
 
 // /etc/os-release → { name, id, version, codename }

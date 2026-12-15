@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { spawn } from 'node:child_process';
 import { OdrProcessManager } from '../src/odr/processManager.js';
 
 // Minimal logger for tests
@@ -23,6 +24,18 @@ describe('OdrProcessManager._isOdrProcess', () => {
     // PID 999999999 should not exist
     assert.equal(pm._isOdrProcess(999999999), false);
     fs.rmSync(tmp, { recursive: true });
+  });
+
+  it('returns true for the EDI over SRT relay (srt-live-transmit in its command line)', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pm-test-'));
+    const pm = makePm(tmp);
+    const child = spawn('/bin/sh', ['-c', 'sleep 30; : srt-live-transmit'], { stdio: 'ignore' });
+    try {
+      assert.equal(pm._isOdrProcess(child.pid), true);
+    } finally {
+      child.kill('SIGKILL');
+      fs.rmSync(tmp, { recursive: true });
+    }
   });
 
   it('returns false for current process (node, not odr)', () => {

@@ -1619,6 +1619,9 @@ app.get('/api/system/diagnostic', async (req, res) => {
   try {
     const { auth, ...safeSettings } = settings;   // no username / password hash
     if (safeSettings.license?.key) safeSettings.license = { ...safeSettings.license, key: '(hidden)' };   // file meant to be shared
+    if (Array.isArray(safeSettings.dabmux?.outputs)) {   // EDI over SRT passphrase: same rule
+      safeSettings.dabmux = { ...safeSettings.dabmux, outputs: safeSettings.dabmux.outputs.map((o) => (o?.passphrase ? { ...o, passphrase: '(hidden)' } : o)) };
+    }
     const runtime = {};
     for (const svc of state.preset?.services || []) {
       const rt = state.serviceRuntime.get(svc.id) || {};
@@ -1873,14 +1876,17 @@ app.get('/api/mux/outputs', async (req, res) => {
   const outputs = network ? normalizeOutputs(dabmux.outputs) : outputsFromLegacy(dabmux);
   const peers = state.muxRunning ? await establishedPeers() : new Map();
   const monitorPort = Number(dabmux.easyDabOutput?.netPort) || 9901;
+  const srt = state.muxRunning ? state.srtStatus() : {};
   res.json({
     running: state.muxRunning,
     txMode: String(dabmux.txMode || 'EASYDAB').toUpperCase(),
     outputs: outputs.map((o) => ({
       id: o.id, name: o.name, type: o.type, enabled: o.enabled, port: o.port,
       ...(o.type === 'edi-udp' ? { destination: o.destination } : {}),
+      // EDI over SRT: relay running, transmitter connected (srt-live-transmit messages), never the passphrase
+      ...(o.type === 'edi-srt' ? { srt: srt[o.id] || null } : {}),
       ...(o.type === 'hackrf' || o.type === 'sdr' ? { dabBlock: o.dabBlock } : {}),
-      connected: o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr' || !o.enabled ? null : [...new Set(peers.get(o.port) || [])],
+      connected: o.type === 'edi-udp' || o.type === 'edi-srt' || o.type === 'hackrf' || o.type === 'sdr' || !o.enabled ? null : [...new Set(peers.get(o.port) || [])],
       // local HackRF chain: odr-dabmod (connected to the internal EDI port) + hackrf_transfer
       // failing = broken / stalled (watchdog restarting it, see _superviseLocalModulator)
       ...(o.type === 'hackrf' && o.enabled ? { local: { dabmod: pm.isRunning('mux:odr-dabmod'), hackrf: pm.isRunning('mux:hackrf_transfer'), failing: Boolean(state._modState?.failing) } } : {}),
