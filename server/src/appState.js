@@ -33,7 +33,12 @@ const PENDING_MUX_FIELDS = ['enabled', 'identity.ps8', 'identity.ps16', 'identit
   'audio.sampleRateHz', 'audio.codec', 'audio.channels',
   'input.zmqBuffer', 'input.zmqPrebuffering', 'input.ediTransport', 'network.ediOutputTcp.port',
   'ui.order',   // sub_1…sub_N order: set only by reorderServices ON AIR (_deferOrder), never by a service PATCH
-  'linking'];   // service linking (FIG 0/6, 0/21, 0/24): an object, compared as JSON (sameMuxValue)
+  'linking',    // service linking (FIG 0/6, 0/21, 0/24): an object, compared as JSON (sameMuxValue)
+  'input.mode'];   // only from an encoder to ZMQ / EDI direct, or between those (muxInputKind): the .mux input changes
+// What the .mux input of a service is: zmq from a local odr-audioenc (GStreamer, VLC, ALSA, AES67), or a direct
+// input (ZMQ / EDI from an external encoder). A change of kind ON AIR used to be applied at once: the encoder was
+// (re)started while the running odr-dabmux still expected the other input — no data until the mux was restarted.
+const muxInputKind = (mode) => { const m = String(mode || '').toUpperCase(); return m === 'ZMQ' || m === 'EDI' ? m : 'ENC'; };
 const getPath = (o, p) => p.split('.').reduce((v, k) => (v == null ? undefined : v[k]), o);
 // value used when the field is absent (old presets; the form sends it filled in): absent = this value, not a change
 const PENDING_MUX_DEFAULTS = { enabled: true, 'identity.ps16': '', 'dab.eepMode': 'A', 'dab.padSize': 58, 'pad.sls.enabled': true,
@@ -63,7 +68,7 @@ function pendingMuxValues(patch) {
     'identity.ps8': (v) => typeof v === 'string', 'identity.ps16': (v) => typeof v === 'string',
     'dab.eepMode': (v) => typeof v === 'string', 'audio.codec': (v) => typeof v === 'string',
     'pad.sls.enabled': (v) => typeof v === 'boolean', enabled: (v) => typeof v === 'boolean',
-    'input.ediTransport': (v) => v === 'udp' || v === 'tcp',
+    'input.ediTransport': (v) => v === 'udp' || v === 'tcp', 'input.mode': (v) => typeof v === 'string' && v !== '',
     'identity.pty': (v) => v != null, 'identity.languageHex': (v) => v != null,
     'network.ediOutputTcp.port': (v) => v != null,
     linking: (v) => typeof v === 'object'
@@ -74,7 +79,7 @@ function pendingMuxValues(patch) {
     const v = getPath(patch, p);
     if (p === 'linking' && v === null) { out.linking = null; continue; }   // linking removed
     if (v === undefined || v === null || !(ok[p] || Number.isInteger)(v)) continue;
-    out[p] = p === 'network.ediOutputTcp.port' ? Number(v) : p === 'linking' ? normalizeLinking(v) : v;
+    out[p] = p === 'network.ediOutputTcp.port' ? Number(v) : p === 'linking' ? normalizeLinking(v) : p === 'input.mode' ? v.toUpperCase() : v;
   }
   return out;
 }
@@ -1039,7 +1044,9 @@ export class AppState {
     if (patch.input) {
       next.input.uri = patch.input.uri ?? next.input.uri;
       next.input.backupUri = patch.input.backupUri ?? next.input.backupUri;
-      if (typeof patch.input.mode === 'string') next.input.mode = patch.input.mode;
+      // ON AIR, encoder ↔ ZMQ / EDI direct (or ZMQ ↔ EDI) changes the .mux input: waits for the restart (deferMux,
+      // PENDING_MUX_FIELDS) or is ignored like the other .mux fields; GStreamer ↔ VLC ↔ ALSA ↔ AES67 applied now
+      if (typeof patch.input.mode === 'string' && !(locked && muxInputKind(patch.input.mode) !== muxInputKind(next.input.mode))) next.input.mode = patch.input.mode;
       if (typeof patch.input.backupMode === 'string') next.input.backupMode = patch.input.backupMode;   // applied at the next switch
       if (Number.isInteger(patch.input.encoderBufferMs)) next.input.encoderBufferMs = patch.input.encoderBufferMs;
       if (typeof patch.input.driftComp === 'boolean') next.input.driftComp = patch.input.driftComp;
@@ -1214,7 +1221,8 @@ export class AppState {
     // Detect if encoder needs restart (mode or URI changed while ON AIR)
     const uriChanged = existing.input.uri !== normalized.input.uri;
     const modeChanged = existing.input.mode !== normalized.input.mode;
-    const needRestart = locked && (modeChanged || uriChanged);
+    // a direct input on air (no encoder; its stream address waits with the input type) never restarts one
+    const needRestart = locked && (modeChanged || uriChanged) && muxInputKind(normalized.input.mode) === 'ENC';
     // ON AIR gain change: restart only this service's encoder, on its active stream (same
     // in-place restart as the watchdog) — the mux and the other services keep running.
     const gainChanged = (existing.audio?.gainDb ?? 0) !== (normalized.audio?.gainDb ?? 0);

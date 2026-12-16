@@ -107,6 +107,35 @@ describe('changes waiting for a multiplex restart (deferMux)', () => {
     assert.equal(full._pendingMux['42F1'].enabled, false);
   });
 
+  it('input type: encoder ↔ ZMQ / EDI direct waits for the restart (no encoder restarted), GStreamer ↔ VLC applied now', async () => {
+    const logs = [];
+    const st = makeState(makeDir(), logs);
+    st.muxRunning = true;
+    st.pm.spawn('svc:FBFE:audioenc', 'odr-audioenc', []);
+    st.setService('FBFE', { deferMux: true, input: { mode: 'EDI' } });
+    assert.equal(svc(st, 'FBFE').input.mode, 'GSTREAMER');   // the running .mux still reads the encoder
+    assert.deepEqual(st.getState().pendingMux, { FBFE: { 'input.mode': 'EDI' } });
+    assert.ok(!logs.some((l) => /restarting encoder/.test(l)));
+    st.setService('FBFE', { deferMux: true, input: { mode: 'VLC' } });   // back to an encoder: nothing waits
+    assert.equal(svc(st, 'FBFE').input.mode, 'VLC');
+    assert.deepEqual(st.getState().pendingMux, {});
+    st.setService('FBFE', { input: { mode: 'ZMQ' } });   // without deferMux (old clients): ignored ON AIR
+    assert.equal(svc(st, 'FBFE').input.mode, 'VLC');
+    st.setService('FBFE', { deferMux: true, input: { mode: 'zmq' } });
+    await st.stopMux();
+    assert.equal(svc(st, 'FBFE').input.mode, 'ZMQ');   // applied when the mux is off
+    st.muxRunning = true;
+    st.setService('FBFE', { deferMux: true, input: { mode: 'EDI' } });   // ZMQ → EDI: other .mux input too
+    assert.deepEqual(st.getState().pendingMux, { FBFE: { 'input.mode': 'EDI' } });
+    logs.length = 0;   // direct → stream with its address: the address is saved, the encoder starts after the restart
+    st.setService('FBFE', { deferMux: true, input: { mode: 'GSTREAMER', uri: 'https://example.com/live.aac' } });
+    assert.equal(svc(st, 'FBFE').input.mode, 'ZMQ');
+    assert.equal(svc(st, 'FBFE').input.uri, 'https://example.com/live.aac');
+    assert.deepEqual(st.getState().pendingMux, { FBFE: { 'input.mode': 'GSTREAMER' } });
+    assert.ok(!logs.some((l) => /input changed/.test(l)), logs.join('\n'));
+    assert.ok(!st.pm.isRunning('svc:FBFE:audioenc'));
+  });
+
   it('plannedServices: the services as they will be after the restart (SPI capacity check of index.js)', () => {
     const st = makeState(makeDir({ enabled: 1 }));
     st.muxRunning = true;

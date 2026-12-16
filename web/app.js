@@ -26,7 +26,7 @@ const PENDING_MUX_UI = {
   'pad.sls.enabled': ['f_slideshow', 'Slideshow'], 'audio.sampleRateHz': ['f_sr', 'Sample rate'], 'audio.codec': ['f_codec', 'Codec'], 'audio.channels': ['f_ch', 'Channels'],
   'input.zmqBuffer': ['f_zbuf', 'ZMQ buffer'], 'input.zmqPrebuffering': ['f_zpre', 'ZMQ prebuffering'], 'input.ediTransport': ['f_edi_transport', 'EDI transport'],
   'network.ediOutputTcp.port': ['f_direct_port', 'Input port'], 'ui.order': [null, 'Position'],
-  linking: ['f_linking_json', 'Linking']
+  linking: ['f_linking_json', 'Linking'], 'input.mode': ['f_src', 'Input type']
 };
 const pendingMuxOf = (id) => (id && STATE?.pendingMux?.[id]) || null;
 // service order after the restart (drag & drop ON AIR waits too: the order sets sub_1…sub_N)
@@ -67,7 +67,9 @@ function withPendingMux(service) {
 // if it cannot, they wait for the next restart like the other fields (PATCH answer: liveApplied / liveError)
 const LIVE_MUX_FIELDS = ['f_ps8', 'f_ps16', 'f_pty'];
 let restartSnapshot = null;   // field values when the edit dialog opened ON AIR (null otherwise)
-const restartFieldValues = () => MUX_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
+// + the kind of .mux input of the source: encoder ↔ ZMQ / EDI direct asks for a restart, GStreamer ↔ VLC does not
+const muxInputKind = (mode) => (['ZMQ', 'EDI'].includes(String(mode || '').toUpperCase()) ? String(mode).toUpperCase() : 'ENC');
+const restartFieldValues = () => [...MUX_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? ''), muxInputKind(document.getElementById('f_src')?.value)];
 const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
   && STATE.preset?.services?.find((s) => s.id === editingId)?.enabled !== false   // OFF service: not in the .mux, saved without restart
   && restartFieldValues().some((v, i) => v !== restartSnapshot[i] && !LIVE_MUX_FIELDS.includes(MUX_RESTART_FIELDS[i])));
