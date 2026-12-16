@@ -2863,6 +2863,8 @@ $('#netOutputs')?.addEventListener('click', (e) => {
   if (f) { const row = f.closest('.net-row'); return netFold(row, !row.classList.contains('folded')); }
   const b = e.target.closest('[data-net-del]');
   if (!b) return;
+  const o = NET_OUTPUTS[Number(b.dataset.netDel)];
+  if (!confirm(`Remove the output "${o?.name || 'unnamed'}"?\nIt is deleted when you save the multiplex settings.`)) return;
   NET_OUTPUTS.splice(Number(b.dataset.netDel), 1);
   renderNetOutputs();
   updateMuxRestartWarn();
