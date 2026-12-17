@@ -260,7 +260,21 @@ function workerMain(core) {
       }
       if (errBuf.length > 8192) errBuf = Buffer.alloc(0);
     });
-    child.on('error', (e) => { pl.lastError = e.message; });
+    child.on('error', (e) => {
+      pl.lastError = e.message;
+      // never started (ffmpeg missing, fork refused): Node emits 'error' and 'close' but no 'exit' —
+      // without this the reader was never started again and the service stayed silent
+      if (child.pid !== undefined || pl.child !== child) return;
+      pl.child = null;
+      if (pl.stopped) return;
+      pl.readerExits++;
+      const nowMs = Date.now();
+      if (nowMs - (pl.lastSpawnErrLog || 0) > 60000) {
+        pl.lastSpawnErrLog = nowMs;
+        log(pl, 'ERROR', `anti-dropout buffer: cannot start ${pl.ffmpeg} (${e.code || e.message}) — retrying`);
+      }
+      scheduleRestart(pl);
+    });
     child.on('exit', (code, signal) => {
       if (pl.child !== child) return;
       pl.child = null;

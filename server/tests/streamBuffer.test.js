@@ -226,3 +226,22 @@ describe('end to end (ffmpeg)', { skip: !hasFfmpeg && 'ffmpeg not installed' }, 
     }
   });
 });
+
+describe('ffmpeg that cannot start', () => {
+  it('is started again (Node emits no exit event then), logged once a minute', { timeout: 15000 }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-dropout-nobin-'));
+    const logs = [];
+    const m = new StreamBufferManager({ ffmpegBin: path.join(dir, 'no-ffmpeg'), logger: { line: (s, t, l) => logs.push(`${l} ${t}`) } });
+    const svc = { id: 'B', input: { mode: 'GSTREAMER', dropoutBufferSec: 5 }, audio: { sampleRateHz: 48000, channels: 2 } };
+    try {
+      m.prepare(svc, 'http://127.0.0.1:9/live', { fifoPath: path.join(dir, 'B.pcm'), mtaPath: path.join(dir, 'B.mta'), prefillSec: 3 });
+      await new Promise((r) => setTimeout(r, 3500));   // retries after 0.3, 0.6, 1.2 s…
+      assert.ok((m.status.get('B')?.reconnects || 0) >= 3, `retried: ${JSON.stringify(m.status.get('B'))}`);
+      assert.equal(logs.filter((l) => /cannot start .*no-ffmpeg/.test(l)).length, 1, logs.join('\n'));
+    } finally {
+      m.stopAll();
+      await m.worker?.terminate();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
