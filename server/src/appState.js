@@ -17,11 +17,17 @@ import { estimateCU, sumCU } from './cu.js';
 import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText, stripTitleJunk } from './utils/dlplus.js';
 import { parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
+import { StreamBufferManager, DROPOUT_START_PREFILL_MAX_SEC, DROPOUT_SWITCH_PREFILL_SEC, DROPOUT_BUFFER_MAX_SEC } from './streamBuffer.js';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
   ? __APP_VERSION__
   : (() => { try { return JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url))).version; } catch { return '0.0.0'; } })();
 
 function nowMs() { return Date.now(); }
+// input.dropoutBufferSec: whole seconds 0 (off, absent in old presets) … DROPOUT_BUFFER_MAX_SEC
+function dropoutSec(v) {
+  const n = Math.round(Number(v) || 0);
+  return n <= 0 ? 0 : Math.min(DROPOUT_BUFFER_MAX_SEC, Math.max(2, n));
+}
 
 // ON AIR changes of fields written into the .mux, saved with `deferMux: true` (service form, 'Apply later'):
 // kept in this._pendingMux { id: { 'dab.bitrateKbps': 96, … } }, NEVER in this.preset — the encoders restarted
@@ -539,6 +545,11 @@ export class AppState {
     this._pushedMeta = new Map();         // service id -> last item pushed by the playout (mode PUSH), kept across Start / Stop
     this._pushedCovers = new Map();       // service id -> { token, buf } cover file pushed for that item
     this._pushSeq = 0;
+    // Anti-dropout buffers (input.dropoutBufferSec, streamBuffer.js): level shown in rt.dropout (display only)
+    this.streamBuffers = new StreamBufferManager({ logger: this.logger, onStatus: (id, st) => {
+      const rt = this.serviceRuntime.get(id);
+      if (rt) rt.dropout = st || null;
+    } });
 
     this._initRuntime();
     this._imgBinLogged = false;
@@ -795,6 +806,7 @@ export class AppState {
         zmqBuffer: Number.isInteger(svc.input?.zmqBuffer) ? svc.input.zmqBuffer : DEFAULT_ZMQ_BUFFER,
         zmqPrebuffering: Number.isInteger(svc.input?.zmqPrebuffering) ? svc.input.zmqPrebuffering : DEFAULT_ZMQ_PREBUFFER,
         encoderBufferMs: Number.isInteger(svc.input?.encoderBufferMs) ? svc.input.encoderBufferMs : 200,
+        dropoutBufferSec: dropoutSec(svc.input?.dropoutBufferSec),   // anti-dropout buffer (web streams), 0 = off
         driftComp: svc.input?.driftComp === true,
         ediTransport: svc.input?.ediTransport === 'tcp' ? 'tcp' : 'udp'   // EDI direct input: UDP (default, old presets) or TCP
       },
@@ -1049,6 +1061,7 @@ export class AppState {
       if (typeof patch.input.mode === 'string' && !(locked && muxInputKind(patch.input.mode) !== muxInputKind(next.input.mode))) next.input.mode = patch.input.mode;
       if (typeof patch.input.backupMode === 'string') next.input.backupMode = patch.input.backupMode;   // applied at the next switch
       if (Number.isInteger(patch.input.encoderBufferMs)) next.input.encoderBufferMs = patch.input.encoderBufferMs;
+      if (patch.input.dropoutBufferSec !== undefined) next.input.dropoutBufferSec = dropoutSec(patch.input.dropoutBufferSec);
       if (typeof patch.input.driftComp === 'boolean') next.input.driftComp = patch.input.driftComp;
     }
     if (patch.audio) {
@@ -1229,7 +1242,9 @@ export class AppState {
     // Same in-place restart for drift compensation (-D), when it changes the command (not GStreamer)
     const driftChanged = (existing.input?.driftComp === true) !== (normalized.input?.driftComp === true)
       && !String(normalized.input?.mode || '').toUpperCase().includes('GST');
-    const gainRestart = locked && !needRestart && (gainChanged || driftChanged) && this.pm.isRunning(`svc:${id}:audioenc`);
+    // Anti-dropout buffer turned on / off or resized: same in-place restart (the buffer follows the new size)
+    const dropoutChanged = (existing.input?.dropoutBufferSec || 0) !== (normalized.input?.dropoutBufferSec || 0);
+    const gainRestart = locked && !needRestart && (gainChanged || driftChanged || dropoutChanged) && this.pm.isRunning(`svc:${id}:audioenc`);
 
     this.logger.line(`svc:${id}`, `setService: locked=${locked} uriChanged=${uriChanged} (${existing.input.uri} => ${normalized.input.uri}) needRestart=${needRestart}`, 'DEBUG');
 
@@ -1294,7 +1309,8 @@ export class AppState {
     }
     if (gainRestart) {
       const what = gainChanged ? `audio gain changed while ON AIR (${existing.audio?.gainDb ?? 0} → ${normalized.audio?.gainDb ?? 0} dB)`
-        : `drift compensation ${normalized.input?.driftComp === true ? 'enabled' : 'disabled'} while ON AIR`;
+        : driftChanged ? `drift compensation ${normalized.input?.driftComp === true ? 'enabled' : 'disabled'} while ON AIR`
+        : `anti-dropout buffer set to ${normalized.input?.dropoutBufferSec || 0} s while ON AIR`;
       this.logger.line(`svc:${id}`, `${what} — restarting encoder only`);
       this._restartEncoderLatest(normalized.id, (svc, rt) => rt?.activeUri || svc.input.uri);
     }
@@ -1384,6 +1400,7 @@ export class AppState {
         zmqBuffer: Number.isInteger(svc.input?.zmqBuffer) ? svc.input.zmqBuffer : DEFAULT_ZMQ_BUFFER,
         zmqPrebuffering: Number.isInteger(svc.input?.zmqPrebuffering) ? svc.input.zmqPrebuffering : DEFAULT_ZMQ_PREBUFFER,
         encoderBufferMs: Number.isInteger(svc.input?.encoderBufferMs) ? svc.input.encoderBufferMs : 200,
+        dropoutBufferSec: dropoutSec(svc.input?.dropoutBufferSec),   // anti-dropout buffer (web streams), 0 = off
         driftComp: svc.input?.driftComp === true,
         ediTransport: svc.input?.ediTransport === 'tcp' ? 'tcp' : 'udp'   // EDI direct input: UDP (default, old presets) or TCP
       },
@@ -1613,6 +1630,33 @@ export class AppState {
       return path.resolve(this.dataDir, cleaned);
     }
     return path.resolve(this.dataDir, 'mot', cleaned);
+  }
+
+  // Anti-dropout buffer (input.dropoutBufferSec, web streams): the FIFO odr-audioenc reads instead of the
+  // stream, the buffer started (or kept) on `uri`; null = no buffer for this input (odr-audioenc reads it itself)
+  _dropoutFifo(svc, uri, prefillSec) {
+    const pi = (svc.identity?.pi || svc.id || 'service').toUpperCase().replace(/^0X/, '');
+    return this.streamBuffers.prepare(svc, uri, {
+      fifoPath: path.resolve(this.runtimeDir, `${pi}.pcm`),
+      mtaPath: this._getMtaPath(svc),
+      prefillSec
+    });
+  }
+
+  // Metadata read from a URL / file / push describes the live programme; with an anti-dropout buffer the audio on
+  // air is late by the buffer level: the text used is the one read that long ago (queue in rt.metaDelayQ).
+  // No buffer → text unchanged. Stream (ICY) titles are delayed by the buffer itself (.mta file).
+  _dropoutDelayed(svc, rt, text) {
+    const d = this.streamBuffers.delayMs(svc.id);
+    if (!d || !rt) { if (rt) rt.metaDelayQ = null; return text; }
+    const q = rt.metaDelayQ || (rt.metaDelayQ = []);
+    const now = Date.now();
+    if (!q.length || q[q.length - 1].text !== text) q.push({ at: now, text });
+    let on = 0;
+    for (let i = 0; i < q.length; i++) if (q[i].at <= now - d) on = i;
+    if (on > 0) q.splice(0, on);
+    if (q.length > 100) q.splice(1, q.length - 100);
+    return q[0].text;
   }
 
   _getMtaPath(svc) {
@@ -2184,6 +2228,7 @@ export class AppState {
           dlsValue = fs.readFileSync(src, 'utf8').split('\n')[0]?.trim() || '';
         }
       }
+      dlsValue = this._dropoutDelayed(svc, rt, dlsValue);
       if (!dlsValue && defaultDlsAllowed) dlsValue = svc.metadata?.defaultDls || '';
     } else if (mode === 'JSON' || mode === 'PUSH') {
       // PUSH: same path, the item comes from the last push of the playout instead of a URL
@@ -2194,7 +2239,7 @@ export class AppState {
       metaStatus = { ok: false, msg: push ? 'waiting for the playout (nothing pushed yet)' : 'no JSON URL' };
       if (url || pushed) {
         if (!push) this._logMeta(svc, 'json', 'fetch URL OK', 'DEBUG');
-        const text = push ? JSON.stringify(pushed) : await this._fetchText(url, META_JSON_TIMEOUT_MS);
+        const text = this._dropoutDelayed(svc, rt, push ? JSON.stringify(pushed) : await this._fetchText(url, META_JSON_TIMEOUT_MS));
         if (!text) {
           this._logMeta(svc, 'err', 'empty response from URL', 'WARN');
           metaStatus = { ok: false, msg: 'no answer from the JSON URL (or empty)' };
@@ -2247,7 +2292,8 @@ export class AppState {
                 maxMin: svc.metadata?.trackMaxMin ?? 8,
                 itemType,
               });
-              if (end != null && Date.now() > end) {
+              // anti-dropout buffer: the item on air started this much later than the feed says
+              if (end != null && Date.now() - this.streamBuffers.delayMs(svc.id) > end) {
                 const why = durationMs != null ? 'duration elapsed' : itemType === 'ad' ? 'ad / jingle' : `song longer than ${svc.metadata?.trackMaxMin ?? 8} min`;
                 if (!rt.trackOverLogged) {
                   rt.trackOverLogged = true;
@@ -2315,7 +2361,7 @@ export class AppState {
       }
     } else if (mode === 'XML') {
       const url = String(svc.metadata?.url || '');
-      const xml = url ? await this._fetchText(url) : '';
+      const xml = this._dropoutDelayed(svc, rt, url ? await this._fetchText(url) : '');
       if (xml) {
         const artistKey = svc.metadata?.artistKey || 'artist';
         const titleKey = svc.metadata?.titleKey || 'title';
@@ -2844,6 +2890,7 @@ export class AppState {
       this.logger.line('mux', 'stop requested while muxRunning=false; forcing svc cleanup');
       await this.pm.stopAll('svc:');
       await this.pm.stopAll('mux:');
+      this.streamBuffers.stopAll();
 
       // Reset DLS and status for clean UI display when stopped
       for (const svc of this.preset.services) {
@@ -2890,6 +2937,7 @@ export class AppState {
     // Fallback: clean up any remaining processes
     await this.pm.stopAll('svc:');
     await this.pm.stopAll('mux:');
+    this.streamBuffers.stopAll();
 
     // Reset DLS and status for clean UI display when stopped
     for (const svc of this.preset.services) {
@@ -2962,7 +3010,8 @@ export class AppState {
       const audioCmd = buildAudioEncCommand({
         svc: { ...svc, audio: { ...svc.audio, codecArgs } },
         activeUri,
-        mtaPath
+        mtaPath,
+        dropoutFifo: this._dropoutFifo(svc, activeUri, Math.min(DROPOUT_START_PREFILL_MAX_SEC, Number(svc.input?.dropoutBufferSec) || 0))
       });
       if (rt) rt.encLastError = null;
       this.pm.spawn(`svc:${svc.id}:audioenc`, audioCmd.bin, audioCmd.args, {
@@ -2977,6 +3026,7 @@ export class AppState {
       });
     } catch (err) {
       try { await this.pm.stop(`svc:${svc.id}:padenc`); } catch { /* not running */ }
+      this.streamBuffers.stop(svc.id);
       if (rt) rt.status = 'STOPPED';
       throw err;
     }
@@ -2997,6 +3047,7 @@ export class AppState {
     if (_inputMode !== 'ZMQ' && _inputMode !== 'EDI') {
       await this.pm.stop(`svc:${svc.id}:audioenc`);
       await this.pm.stop(`svc:${svc.id}:padenc`);
+      this.streamBuffers.stop(svc.id, 'service stopped');
 
       // mkfifo helper exits by itself
       await this.pm.stop(`svc:${svc.id}:mkfifo`);
@@ -3403,7 +3454,9 @@ export class AppState {
       const audioCmd = buildAudioEncCommand({
         svc: { ...svc, audio: { ...svc.audio, codecArgs } },
         activeUri: newUri,
-        mtaPath
+        mtaPath,
+        // same stream: the buffered audio is kept (gain change, crash restart); new stream: back on air after 3 s
+        dropoutFifo: this._dropoutFifo(svc, newUri, DROPOUT_SWITCH_PREFILL_SEC)
       });
 
       this.logger.line(`svc:${svc.id}`, `[failover] spawn: ${audioCmd.bin} ... ${newUri}`);

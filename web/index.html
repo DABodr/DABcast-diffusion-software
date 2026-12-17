@@ -779,7 +779,7 @@
           </div>
           <div class="meta-card span2" data-fold="advanced">
             <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Advanced buffers <span class="meta-fold-sum" id="metaSumAdv"></span></div>
-            <p class="meta-help">Leave the defaults unless audio drops out: ZMQ buffers are in AAC frames (24 ms) — a stream that pauses then catches up needs a bigger ZMQ buffer (80 ≈ 1.9 s). The encoder buffer is the VLC network cache: VLC mode only, no effect in GStreamer.</p>
+            <p class="meta-help">Leave the defaults unless audio drops out: ZMQ buffers are in AAC frames (24 ms) — a stream that pauses then catches up needs a bigger ZMQ buffer (80 ≈ 1.9 s). The encoder buffer is the VLC network cache: VLC mode only, no effect in GStreamer. The anti-dropout buffer keeps a few seconds of the web stream in advance so short drops of the stream are not heard.</p>
             <div class="grid3">
               <label>
                 <span>ZMQ buffer</span>
@@ -793,6 +793,21 @@
                 <span>Encoder buffer (ms) · VLC only</span>
                 <input id="f_encbuf" type="number" min="0" max="2000" title="VLC network cache (odr-audioenc -C): VLC mode only, not used in GStreamer mode" />
               </label>
+            </div>
+            <!-- Anti-dropout buffer (input.dropoutBufferSec, server/src/streamBuffer.js): web streams only -->
+            <div class="dropout-row" id="f_dropbuf_row">
+              <label title="Seconds of audio kept in advance. A drop of the stream shorter than this is played from the buffer while the stream reconnects: a small jump in the programme instead of silence, no switch to the backup. The service goes on air this many seconds late (also the DLS and covers). 0 = off.">
+                <span>Anti-dropout buffer (s)</span>
+                <input id="f_dropbuf" type="number" min="0" max="120" step="1" placeholder="0 = off" />
+              </label>
+              <div class="dropout-live">
+                <span class="muted" id="dropoutLive">Web streams only (HTTP / HLS). 15 s covers most network drops; the audio is delayed by as much.</span>
+                <span class="dropout-test" id="dropoutTest" hidden>
+                  <button type="button" class="btn btn-sm" data-dropout-test="stall" data-sec="3" title="Discards 3 s of the stream, as a network drop would">Test: drop 3 s</button>
+                  <button type="button" class="btn btn-sm" data-dropout-test="stall" data-sec="8" title="Discards 8 s of the stream">Drop 8 s</button>
+                  <button type="button" class="btn btn-sm" data-dropout-test="drop" data-sec="0" title="Cuts the connection to the stream: ffmpeg reconnects">Cut connection</button>
+                </span>
+              </div>
             </div>
           </div>
         </div>
