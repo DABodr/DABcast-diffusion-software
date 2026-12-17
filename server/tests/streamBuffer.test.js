@@ -84,7 +84,7 @@ describe('buffer core', () => {
     assert.ok(ring.level <= ring.cap - core.HIST - 1);
   });
 
-  it('speed control: dead band, slow refill below the target, ±0.5 % (1.5 % slower below half), slew limited', () => {
+  it('speed control: dead band, slow refill below the target, ±0.5 % (1.5 % below half / well above), slew limited', () => {
     assert.equal(core.nextSpeed(0, 15.1, 15, 1, 0), 0);                 // within ±0.25 s: untouched
     const e1 = core.nextSpeed(0, 10, 15, 1, 0);
     assert.ok(e1 < 0 && e1 >= -0.0005, `one second: ${e1}`);            // below target → slower, 0.05 %/s at most
@@ -94,8 +94,12 @@ describe('buffer core', () => {
     assert.equal(e, -core.REFILL_SPEED);                                  // below half: 1.5 %, reached gradually
     for (let i = 0; i < 100; i++) e = core.nextSpeed(e, 10, 15, 1, 0);
     assert.equal(e, -core.MAX_SPEED);                                     // back above half: 0.5 % again
-    e = 0; for (let i = 0; i < 100; i++) e = core.nextSpeed(e, 40, 15, 1, 0);
-    assert.equal(e, core.MAX_SPEED);
+    e = 0; for (let i = 0; i < 100; i++) e = core.nextSpeed(e, 18, 15, 1, 0);
+    assert.equal(e, core.MAX_SPEED);                                      // a little above the target: 0.5 % at most
+    e = 0; for (let i = 0; i < 100; i++) e = core.nextSpeed(e, 25, 15, 1, 0);
+    assert.equal(e, core.REFILL_SPEED);                                   // well above (> 15 + 3.75 s): up to 1.5 % faster (22 s → 1.4 %)
+    for (let i = 0; i < 100; i++) e = core.nextSpeed(e, 18, 15, 1, 0);
+    assert.equal(e, core.MAX_SPEED);                                      // back near the target: 0.5 % again
     assert.ok(core.nextSpeed(0, 15, 15, 1, 0.3) > 0, 'between two samples: moves on to the next sample');
   });
 
