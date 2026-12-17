@@ -42,6 +42,7 @@ export function bufferCore() {
   const SINC_TAPS = 32;          // even: taps at k = -15 … +16 around the read position
   const SINC_PHASES = 256;
   const MAX_SPEED = 0.005;       // ±0.5 %
+  const REFILL_SPEED = 0.015;    // below half the target: read up to 1.5 % slower (refills ~3× faster)
   const DEADBAND_SEC = 0.25;
   const GAIN_PER_SEC = 0.002;    // 2.5 s from the target → full ±0.5 %
   const SLEW_PER_SEC = 0.0005;   // speed changes by 0.05 % per second at most (no audible wobble)
@@ -156,7 +157,8 @@ export function bufferCore() {
   // last call. frac ≠ 0 inside the dead band: tiny positive speed until the read position is back on a sample.
   function nextSpeed(e, levelAvg, target, dt, frac) {
     const err = levelAvg - target;
-    let want = Math.abs(err) < DEADBAND_SEC ? 0 : Math.max(-MAX_SPEED, Math.min(MAX_SPEED, GAIN_PER_SEC * err));
+    const slowest = levelAvg < target / 2 ? REFILL_SPEED : MAX_SPEED;
+    let want = Math.abs(err) < DEADBAND_SEC ? 0 : Math.max(-slowest, Math.min(MAX_SPEED, GAIN_PER_SEC * err));
     const step = SLEW_PER_SEC * dt;
     let next = e + Math.max(-step, Math.min(step, want - e));
     if (Math.abs(next) < 1e-7) next = 0;
@@ -184,7 +186,7 @@ export function bufferCore() {
     try { return new TextDecoder('utf-8', { fatal: true }).decode(buf); } catch { return buf.toString('latin1'); }
   }
 
-  return { SINC_TAPS, HIST, MAX_SPEED, Ring, render, nextSpeed, makeSincTable, parseFfmpegLine, decodeText };
+  return { SINC_TAPS, HIST, MAX_SPEED, REFILL_SPEED, Ring, render, nextSpeed, makeSincTable, parseFfmpegLine, decodeText };
 }
 
 // ── Worker ────────────────────────────────────────────────────────────────────────────────────────────────
