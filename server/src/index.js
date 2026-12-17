@@ -1258,6 +1258,15 @@ app.post('/api/services/:id/restart', async (req, res) => {
   }
 });
 
+// Anti-dropout buffer test ON AIR: simulated drop of the service's stream (kind 'stall' = N s of its audio
+// discarded, as a network stall; 'drop' = connection cut, ffmpeg reconnects). Only while the buffer runs.
+app.post('/api/services/:id/dropout-test', (req, res) => {
+  const ok = state.streamBuffers.test(req.params.id, req.body?.kind === 'drop' ? 'drop' : 'stall', Number(req.body?.seconds) || 5);
+  if (!ok) return res.status(400).json({ error: 'No anti-dropout buffer running for this service (ON AIR, web stream, buffer > 0 s)' });
+  logger.line(`svc:${req.params.id}`, `anti-dropout buffer test requested: ${req.body?.kind === 'drop' ? 'connection cut' : `${Number(req.body?.seconds) || 5} s drop`}`);
+  res.json({ ok: true });
+});
+
 app.delete('/api/services/:id', (req, res) => {
   try {
     state.deleteService(req.params.id);

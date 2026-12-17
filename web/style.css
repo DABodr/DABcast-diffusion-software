@@ -597,6 +597,12 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .meta-adv summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .meta-adv[open] summary { margin-bottom: 8px; }
 .meta-adv .meta-help { margin-bottom: 8px; }
+.dropout-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: end; margin-top: 10px; }
+.dropout-live { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; min-height: 34px; }
+.dropout-live .dropout-ok { color: var(--green); }
+.dropout-live .dropout-warn { color: #f59e0b; }
+.dropout-test { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+@media (max-width: 820px) { .dropout-row { grid-template-columns: 1fr; } }
 .meta-inline { display: flex; flex-direction: row !important; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
 .meta-inline input { width: 80px; }
 .meta-card.hidden, .meta-card label.hidden { display: none; }   /* same: Titles source 'None' hides the Text (DLS) block, 'Manual text' the 'Send this text' menu */

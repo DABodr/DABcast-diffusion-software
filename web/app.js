@@ -74,7 +74,7 @@ const restartFieldsChanged = () => Boolean(restartSnapshot && STATE?.muxRunning
   && STATE.preset?.services?.find((s) => s.id === editingId)?.enabled !== false   // OFF service: not in the .mux, saved without restart
   && restartFieldValues().some((v, i) => v !== restartSnapshot[i] && !LIVE_MUX_FIELDS.includes(MUX_RESTART_FIELDS[i])));
 // Fields whose ON AIR change restarts only this service's encoder (setService: source / URI, gain, drift)
-const ENC_RESTART_FIELDS = ['f_src', 'f_uri', 'f_gain', 'f_drift', 'f_aes67_format', 'f_aes67_rate', 'f_aes67_ch', 'f_aes67_iface'];
+const ENC_RESTART_FIELDS = ['f_src', 'f_uri', 'f_gain', 'f_drift', 'f_dropbuf', 'f_aes67_format', 'f_aes67_rate', 'f_aes67_ch', 'f_aes67_iface'];
 let encRestartSnapshot = null;   // same lifetime as restartSnapshot
 const encRestartFieldValues = () => ENC_RESTART_FIELDS.map((id) => document.getElementById(id)?.value ?? '');
 const encRestartFieldsChanged = () => {
@@ -513,6 +513,8 @@ function updateSourceVisibility() {
   $('#btnSwap').style.display = '';
   const driftRow = document.getElementById('f_drift_row');
   if (driftRow) driftRow.style.display = mode === 'VLC' ? '' : 'none';
+  const dropRow = document.getElementById('f_dropbuf_row');   // anti-dropout buffer: web streams (sound card / AES67: their web backup)
+  if (dropRow) dropRow.style.display = isDirect ? 'none' : '';
   const directRowIds = ['f_direct_port_row', 'f_direct_bitrate_row', 'f_direct_prot_row'];
   for (const id of directRowIds) {
     const el = document.getElementById(id);
@@ -995,7 +997,7 @@ function render() {
   renderMiniPlayer();
   plAutoResume();   // first state after a reload: the player was playing → play again
   if (document.getElementById('dlgSlides')?.open) renderSlides();
-  if (dlg?.open) renderMetaLive();
+  if (dlg?.open) { renderMetaLive(); renderDropoutLive(); }
 
   // Password change banner + lock UI
   const pwdBanner = $('#pwdBanner');
@@ -1204,7 +1206,10 @@ function render() {
       ['', badge(status) + (STATE.muxRunning ? bufTag(MUX_STATS?.inputs?.[svc.id]) + pendingTag(svc.runtime) : '')
         // why the encoder keeps stopping (last error line of odr-audioenc), while it restarts in a loop
         + (STATE.muxRunning && (status === 'ERROR' || status === 'WARNING') && svc.runtime?.encLastError
-          ? `<div class="muted hide-mobile" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')],
+          ? `<div class="muted hide-mobile" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')
+        // anti-dropout buffer level (input.dropoutBufferSec): orange when low, empty or the stream is down
+        + (STATE.muxRunning && svc.runtime?.dropout
+          ? `<div class="muted hide-mobile" style="font-size:11px;${dropoutWarn(svc.runtime.dropout) ? 'color:#f59e0b;' : ''}" title="Anti-dropout buffer: ${esc(dropoutText(svc.runtime.dropout))}">buffer ${svc.runtime.dropout.state === 'dry' ? 'empty' : `${svc.runtime.dropout.levelSec} s`}</div>` : '')],
       ['', `<div class="ps"${ps8Title ? ` title="${esc(ps8Title)}"` : ''}>${esc(ps8)}${urBadge(svc)}${STATE.muxRunning && pendingMuxOf(svc.id)?.['ui.order'] !== undefined && onAirPos.get(svc.id) !== plannedPos.get(svc.id)
         ? `<span class="order-pending" title="Position on air now: ${onAirPos.get(svc.id)} — after the multiplex restart: ${plannedPos.get(svc.id)}">⇅ ${onAirPos.get(svc.id)}→${plannedPos.get(svc.id)}</span>` : ''}</div><div class="muted">${esc(ps16)}</div>`],
       ['col-pid hide-mobile', esc(svc.id)],
@@ -1369,7 +1374,8 @@ function showSvcInfo(svc) {
     ['Source', direct ? [['Input', `${svc.input.mode} (external encoder)`]]
       : [['Input', svc.input?.mode || '—'], ['Main', svc.input?.uri || '—'], ['Backup', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
     ['Now', [['Status', svc.enabled === false ? 'OFF (not in the multiplex)' : (rt.status || '—')], ['DLS', dls || '—'],
-      ...(tags?.artist || tags?.title ? [['DL+', `${tags.artist || '—'} / ${tags.title || '—'}`]] : []), ...(rt.encLastError ? [['Last error', rt.encLastError]] : [])]],
+      ...(tags?.artist || tags?.title ? [['DL+', `${tags.artist || '—'} / ${tags.title || '—'}`]] : []), ...(rt.encLastError ? [['Last error', rt.encLastError]] : []),
+      ...(STATE.muxRunning && rt.dropout ? [['Anti-dropout buffer', dropoutText(rt.dropout)]] : [])]],
   ];
   $('#svcInfoTitle').textContent = svc.identity?.ps8 || svc.id;
   $('#svcInfoSub').textContent = svc.identity?.ps16 || '';
@@ -1701,6 +1707,7 @@ function openDialogFor(service) {
   $('#f_zpre').value = service ? (service.input?.zmqPrebuffering ?? 20) : 40;
 
   $('#f_encbuf').value = service?.input?.encoderBufferMs ?? 200;
+  if ($('#f_dropbuf')) $('#f_dropbuf').value = service?.input?.dropoutBufferSec || 0;
   if ($('#f_drift')) $('#f_drift').value = service?.input?.driftComp === true ? '1' : '0';
   $('#f_gain').value = service?.audio?.gainDb ?? 0;
   $('#f_codec').value = service?.audio?.codec || 'HE-AAC v1 (SBR)';
@@ -1787,6 +1794,7 @@ function openDialogFor(service) {
   $('#btnMetaApply')?.classList.toggle('hidden', !editingId);   // new service: saved by OK only
   updateMetaModeVisibility();
   renderMetaLive();
+  renderDropoutLive();
   // each opening starts the same way (unfolding / folding stays possible meanwhile): Titles source, Text,
   // Advanced buffers folded; Station logo unfolded on a computer, folded on a phone (same width as the mobile CSS);
   // DAB coding and Failover unfolded for a new service, folded when editing
@@ -3165,7 +3173,8 @@ function updateMetaSummaries() {
   const ret = Number($('#f_return')?.value || 0);
   if ($('#metaSumFail')) $('#metaSumFail').textContent = $('#f_switch')?.value === '0' ? 'no automatic switch'
     : `switch to backup · ${ret > 0 ? `back to main after ${ret} s` : 'no automatic return'}`;
-  if ($('#metaSumAdv')) $('#metaSumAdv').textContent = `ZMQ ${$('#f_zbuf')?.value || '—'} / ${$('#f_zpre')?.value || '—'} · encoder ${$('#f_encbuf')?.value || '—'} ms`;
+  const dropSec = Number($('#f_dropbuf')?.value || 0);
+  if ($('#metaSumAdv')) $('#metaSumAdv').textContent = `ZMQ ${$('#f_zbuf')?.value || '—'} / ${$('#f_zpre')?.value || '—'} · encoder ${$('#f_encbuf')?.value || '—'} ms${dropSec > 0 ? ` · anti-dropout ${dropSec} s` : ''}`;
   if ($('#metaSumLogo')) $('#metaSumLogo').textContent = [size ? `logo ${size}` : ($('#f_sls_url')?.value || '').trim() ? 'logo from Picture URL' : 'no logo', json ? (Number(every) > 0 ? `logo every ${every} s` : 'cover only') : ''].filter(Boolean).join(' · ');
 }
 function applyMetaFold() {
@@ -3190,7 +3199,38 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
 });
 ['f_default_dls', 'f_dlplus_enabled', 'f_json_logoevery', 'f_meta_mode', 'f_sls_url'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 ['f_dlplus_enabled', 'f_meta_mode'].forEach((id) => document.getElementById(id)?.addEventListener('change', updateMetaSummaries));
-['f_zbuf', 'f_zpre', 'f_encbuf'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
+['f_zbuf', 'f_zpre', 'f_encbuf', 'f_dropbuf'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
+
+// ── Anti-dropout buffer (input.dropoutBufferSec): live level in the service dialog, test drops ON AIR ──
+function dropoutText(d) {
+  if (!d) return '';
+  const st = d.state === 'playing' ? `${d.levelSec} / ${d.targetSec} s` : d.state === 'waiting' ? `filling ${d.levelSec} / ${d.targetSec} s` : d.state === 'dry' ? 'empty' : d.state;
+  const speed = d.speedPct ? ` · ${d.speedPct > 0 ? '+' : ''}${d.speedPct} % speed` : '';
+  const gap = d.lastGap ? ` · last drop ${d.lastGap.sec} s at ${new Date(d.lastGap.atMs).toLocaleTimeString()}${d.lastGap.covered ? '' : ' (not covered)'}` : '';
+  return `${st}${speed}${d.inputOk ? '' : ' · stream down'} · ${d.reconnects || 0} reconnection(s)${gap}`;
+}
+function dropoutWarn(d) { return Boolean(d && (d.state === 'dry' || !d.inputOk || (d.state === 'playing' && d.levelSec < d.targetSec / 2))); }
+function renderDropoutLive() {
+  const el = $('#dropoutLive');
+  if (!el || !dlg?.open) return;
+  const svc = editingId ? STATE?.preset?.services?.find((x) => x.id === editingId) : null;
+  const d = STATE?.muxRunning ? svc?.runtime?.dropout : null;
+  const saved = svc?.input?.dropoutBufferSec || 0;
+  $('#dropoutTest').hidden = !d;
+  if (d) { el.className = dropoutWarn(d) ? 'dropout-warn' : 'dropout-ok'; el.textContent = `On air: ${dropoutText(d)}`; return; }
+  el.className = 'muted';
+  el.textContent = saved > 0 && STATE?.muxRunning && svc?.enabled !== false
+    ? 'Not running for the stream on air (web streams only).'
+    : 'Web streams only (HTTP / HLS). 15 s covers most network drops; the audio is delayed by as much.';
+}
+document.querySelectorAll('[data-dropout-test]').forEach((b) => b.addEventListener('click', async () => {
+  if (!editingId) return;
+  const kind = b.dataset.dropoutTest;
+  try {
+    await api(`/api/services/${encodeURIComponent(editingId)}/dropout-test`, { method: 'POST', body: JSON.stringify({ kind, seconds: Number(b.dataset.sec) || 0 }) });
+    showToast(kind === 'drop' ? 'Connection to the stream cut: listen, then see the Log' : `${b.dataset.sec} s of the stream dropped: listen, then see the Log`, 'success');
+  } catch (e) { showToast(e.message); }
+}));
 
 // ── Metadata tab: what is on air now for the edited service (refreshed with /api/state) ──
 const _liveSlideSizes = new Map();
@@ -6192,6 +6232,7 @@ $('#svcForm').addEventListener('submit', async (e) => {
       backupUri: $('#f_backup').value.trim(),   // '' clears it (null kept the previous backup stream)
       backupMode: $('#f_backup_mode')?.value || '',
       encoderBufferMs: Number($('#f_encbuf').value || 200),
+      dropoutBufferSec: Math.max(0, Math.min(120, Math.round(Number($('#f_dropbuf')?.value || 0)))),
       driftComp: $('#f_drift')?.value === '1',
       zmqBuffer: Number($('#f_zbuf').value || 40),
       zmqPrebuffering: Number($('#f_zpre').value || 20),

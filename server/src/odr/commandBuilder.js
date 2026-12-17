@@ -80,7 +80,25 @@ export function inputModeFor(svc, uri) {
 export const ALSA_SILENCE_DEFAULT_SEC = 30;
 const alsaSilenceSec = (svc) => Math.max(5, Math.round(Number(svc.watchdog?.silenceThresholdSec ?? ALSA_SILENCE_DEFAULT_SEC)) || ALSA_SILENCE_DEFAULT_SEC);
 
-export function buildAudioEncCommand({ svc, activeUri, mtaPath }) {
+// dropoutFifo (anti-dropout buffer, streamBuffer.js): the stream is read by ffmpeg in DABcast and its PCM comes
+// through this FIFO at the real-time pace: odr-audioenc reads raw PCM (-i <fifo> -f raw), no player flag, no VLC
+// options, no -w (the ICY title is written by the buffer when its audio goes on air). Absent = unchanged command.
+export function buildAudioEncCommand({ svc, activeUri, mtaPath, dropoutFifo }) {
+  if (dropoutFifo) {
+    return { bin: 'odr-audioenc', args: [
+      ...(svc.audio?.codecArgs || []),
+      '-l',
+      '-i', dropoutFifo, '-f', 'raw',
+      '-c', String(svc.audio.channels ?? 2),
+      '-p', String(svc.dab.padSize ?? 58),
+      '-b', String(svc.dab.bitrateKbps),
+      '-r', String(svc.audio.sampleRateHz ?? 48000),
+      '-g', String(svc.audio.gainDb ?? 0),
+      '-s', '180',
+      '-o', `tcp://localhost:${svc.network.ediOutputTcp.port}`,
+      '-P', svc.pad.fifoName
+    ] };
+  }
   const mode = inputModeFor(svc, activeUri);
   const isGst = mode.includes('GST');
   // Respect user choice: only use -G if explicitly set to GST mode
