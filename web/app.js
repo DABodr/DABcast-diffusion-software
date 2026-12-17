@@ -1707,7 +1707,7 @@ function openDialogFor(service) {
   $('#f_zpre').value = service ? (service.input?.zmqPrebuffering ?? 20) : 40;
 
   $('#f_encbuf').value = service?.input?.encoderBufferMs ?? 200;
-  if ($('#f_dropbuf')) $('#f_dropbuf').value = service?.input?.dropoutBufferSec || 0;
+  if ($('#f_dropbuf')) $('#f_dropbuf').value = service ? (service.input?.dropoutBufferSec || 0) : 15;   // new service: 15 s, saved ones keep theirs (absent = 0 = off)
   if ($('#f_drift')) $('#f_drift').value = service?.input?.driftComp === true ? '1' : '0';
   $('#f_gain').value = service?.audio?.gainDb ?? 0;
   $('#f_codec').value = service?.audio?.codec || 'HE-AAC v1 (SBR)';
