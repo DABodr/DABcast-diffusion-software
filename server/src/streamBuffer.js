@@ -4,7 +4,7 @@
 // reconnection), its PCM is kept in RAM (192 kB per second of buffer at 48 kHz stereo) and written at the
 // real-time pace of the system clock into a FIFO that odr-audioenc reads (`-i <fifo> -f raw`). A drop of a few
 // seconds of the source is played from the buffer while ffmpeg reconnects: the listener hears a small jump in
-// the programme (with a 10 ms fade) instead of silence, and the service stays on its main stream.
+// the programme (first 150 ms after the reconnection dropped, 30 ms fades) instead of silence, and the service stays on its main stream.
 //
 // - Refill / clock drift: the buffer is read up to 0.5 % slower or faster than real time (32-tap windowed-sinc
 //   resampler, pitch change ≤ 9 cents: inaudible) to bring its level back to the target. Within ±0.25 s of the
@@ -205,7 +205,8 @@ function workerMain(core) {
   const LATE_RESYNC_MS = 500;      // behind by more (pipe blocked, worker paused): no catch-up burst
   const START_TIMEOUT_MS = 12000;  // encoder waiting with no audio yet: given up (watchdog path)
   const DRY_HOLD_MS = 2000;        // after closing the FIFO on empty buffer: no reopen before the encoder saw EOF
-  const FADE_MS = 10;
+  const FADE_MS = 30;
+  const SEAM_SKIP_MS = 150;         // after a reconnection: first decoded audio dropped (HE-AAC / SBR start-up swoosh)
   const ORPHAN_MS = 120000;        // no encoder reading for 2 min: the pipeline stops by itself
   const p = new Map();             // id -> pipeline
 
@@ -328,6 +329,7 @@ function workerMain(core) {
       const fade = Math.round(pl.rate * FADE_MS / 1000);
       pl.ring.ramp(seam - fade, seam, 1, 0);
       pl.fadeIn = fade;
+      pl.skipIn = Math.round(pl.rate * SEAM_SKIP_MS / 1000);
       pl.gaps++;
       const left = sec1(pl.ring.level, pl.rate);
       const what = pl.injected ? 'test cut' : pl.reconnectReason ? `reconnected (${pl.reconnectReason})` : 'reconnected';
@@ -339,6 +341,12 @@ function workerMain(core) {
         : `stream ${what} after ${pl.lastGap.sec} s without audio — the anti-dropout buffer was empty`);
     } else if (gapMs > 5000 && !pl.hls && pl.state === 'playing') {
       log(pl, 'INFO', `stream paused ${Math.round(gapMs / 100) / 10} s then resumed — covered by the anti-dropout buffer`);
+    }
+    if (pl.skipIn > 0) {   // decoder start-up after a reconnection: not played
+      const n = Math.min(pl.skipIn, samples.length / pl.ch);
+      pl.skipIn -= n;
+      samples = samples.subarray(n * pl.ch);
+      if (!samples.length) return;
     }
     if (pl.fadeIn > 0) {
       const fade = Math.round(pl.rate * FADE_MS / 1000);
@@ -496,7 +504,7 @@ function workerMain(core) {
       titles: [], lastTitleIn: null, lastTitleOut: null,
       fd: null, pending: null, state: 'waiting', wasPlaying: false, dryHoldUntil: 0,
       child: null, backoffMs: 0, readerExits: 0, reconnects: 0, gaps: 0, lastGap: null, everData: false,
-      lastDataMs: 0, lastError: '', stopped: false, fadeIn: 0, startedMs: Date.now(),
+      lastDataMs: 0, lastError: '', stopped: false, fadeIn: 0, skipIn: 0, startedMs: Date.now(),
     };
     p.set(m.id, pl);
     log(pl, 'INFO', `anti-dropout buffer ${m.sec} s on ${m.uri} (audio on air after ${pl.prefill} s)`);
