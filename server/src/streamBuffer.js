@@ -290,7 +290,7 @@ function workerMain(core) {
       const why = pl.killedForTest ? 'test cut' : `${signal || `exit ${code}`}${pl.lastError ? ` — ${pl.lastError}` : ''}`;
       pl.killedForTest = false;
       const left = sec1(pl.ring.level, pl.rate);
-      log(pl, pl.state === 'playing' ? 'WARN' : 'INFO', `stream reader stopped (${why}), reconnecting — ${left} s of audio left in the anti-dropout buffer`);
+      log(pl, 'INFO', `stream reader stopped (${why}), reconnecting — ${left} s of audio left in the anti-dropout buffer`);
       scheduleRestart(pl);
     });
   }
@@ -336,7 +336,7 @@ function workerMain(core) {
       pl.injected = false; pl.reconnectReason = '';
       pl.lastGap = { sec: Math.round(gapMs / 100) / 10, atMs: Date.now(), covered: !pl.wentDry };
       pl.wentDry = false;
-      log(pl, 'WARN', pl.lastGap.covered
+      log(pl, pl.lastGap.covered ? 'INFO' : 'WARN', pl.lastGap.covered   // covered = nothing lost on air: no alert
         ? `stream ${what} after ${pl.lastGap.sec} s without audio — covered by the anti-dropout buffer (${left} s left)`
         : `stream ${what} after ${pl.lastGap.sec} s without audio — the anti-dropout buffer was empty`);
     } else if (gapMs > 5000 && !pl.hls && pl.state === 'playing') {

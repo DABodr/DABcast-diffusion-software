@@ -217,7 +217,7 @@ describe('end to end (ffmpeg)', { skip: !hasFfmpeg && 'ffmpeg not installed' }, 
       m.test('A', 'stall', 2);
       await sleep(4000);
       assert.equal(ended, 0, 'a 2 s drop is covered: the encoder never saw the end');
-      assert.ok(logs.some((l) => /covered by the anti-dropout buffer/.test(l)), logs.join('\n'));
+      assert.ok(logs.some((l) => /^INFO .*covered by the anti-dropout buffer/.test(l)), logs.join('\n'));   // nothing lost on air: INFO, no alert
       await sleep(2000);
       assert.equal(fs.readFileSync(mta, 'utf8'), 'Second - Song');
       server.closeAllConnections(); server.close();
