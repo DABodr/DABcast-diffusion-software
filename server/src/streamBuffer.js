@@ -43,6 +43,7 @@ export function bufferCore() {
   const SINC_PHASES = 256;
   const MAX_SPEED = 0.005;       // ±0.5 %
   const REFILL_SPEED = 0.015;    // below half the target: read up to 1.5 % slower (refills ~3× faster)
+                                 // above target + max(2 s, target / 4): up to 1.5 % faster (drains ~3× faster)
   const DEADBAND_SEC = 0.25;
   const GAIN_PER_SEC = 0.002;    // 2.5 s from the target → full ±0.5 %
   const SLEW_PER_SEC = 0.0005;   // speed changes by 0.05 % per second at most (no audible wobble)
@@ -158,7 +159,8 @@ export function bufferCore() {
   function nextSpeed(e, levelAvg, target, dt, frac) {
     const err = levelAvg - target;
     const slowest = levelAvg < target / 2 ? REFILL_SPEED : MAX_SPEED;
-    let want = Math.abs(err) < DEADBAND_SEC ? 0 : Math.max(-slowest, Math.min(MAX_SPEED, GAIN_PER_SEC * err));
+    const fastest = err > Math.max(2, target / 4) ? REFILL_SPEED : MAX_SPEED;
+    let want = Math.abs(err) < DEADBAND_SEC ? 0 : Math.max(-slowest, Math.min(fastest, GAIN_PER_SEC * err));
     const step = SLEW_PER_SEC * dt;
     let next = e + Math.max(-step, Math.min(step, want - e));
     if (Math.abs(next) < 1e-7) next = 0;
