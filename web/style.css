@@ -1083,7 +1083,8 @@ input.just-filled { border-color: var(--green) !important; box-shadow: 0 0 0 3px
 .net-head select { min-width: 0; max-width: 100%; flex: 0 1 auto; }   /* phones: the long option labels made it wider than the screen */
 .net-row { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; background: var(--surface2); }
 .net-row.off { opacity: .55; }
-.net-row-head { display: flex; align-items: center; gap: 8px; }
+.net-row-head { display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.net-row-head input, .net-row-head label { cursor: auto; }
 .net-drag { cursor: grab; color: var(--muted); letter-spacing: -3px; padding: 2px 6px 2px 0; user-select: none; flex-shrink: 0; }
 .net-drag:hover { color: var(--text); }
 .net-row.dragging { opacity: .4; }

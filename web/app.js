@@ -2869,7 +2869,9 @@ $('#netOutputs')?.addEventListener('change', (e) => {
   updateMuxRestartWarn();
 });
 $('#netOutputs')?.addEventListener('click', (e) => {
-  const f = e.target.closest('[data-net-fold]');
+  // the ▸ button, or anywhere on the head line but its controls (name, ON box, ⋮⋮, ▲ ▼ ✕): bigger target
+  const f = e.target.closest('[data-net-fold]')
+    || (e.target.closest('.net-row-head') && !e.target.closest('input, label, button, select, .net-drag') ? e.target : null);
   if (f) { const row = f.closest('.net-row'); return netFold(row, !row.classList.contains('folded')); }
   const b = e.target.closest('[data-net-del]');
   if (!b) return;
