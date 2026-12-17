@@ -129,6 +129,7 @@ export function trimAligned(buf, maxBytes) {
   return buf.subarray(cut);
 }
 const EARLY_MAX_BYTES = 48000 * 2 * 4;   // ~1 s of 48 kHz stereo float32
+const QUICK_LEAVE_MS = 2000;             // closed sooner without audio = station changed, logged as DEBUG
 
 // dablin up to 1.15 prints "PCMOutput: format set; samplerate: 48000, channels: 2, output: 32bit float"
 // ("32bit float" (FAAD2) or "16bit integer" (fdk-aac, and MP2)). dablin 1.16 (Debian 13) dropped the
@@ -183,8 +184,12 @@ export function streamService({ port, subchId, dabPlus = true, key = '', req, re
   };
   // listener left: normal if audio was flowing; if no audio was ever produced, the browser gave up
   // waiting → that is the failure to report (stage counters show where it blocked)
+  // left within QUICK_LEAVE_MS without audio = station changed (⏭ pressed several times): not a failure
+  const startedMs = Date.now();
   req.on('close', () => (bytes.mp3 > 0
     ? cleanup('listener disconnected', true)
+    : Date.now() - startedMs < QUICK_LEAVE_MS
+    ? cleanup('listener left before the first audio (station changed)', true)
     : cleanup(ffmpeg ? 'no audio produced (the browser gave up waiting)' : 'decoder found no audio before the browser gave up')));
 
   dablin = spawn('dablin', [dabPlus ? '-R' : '-r', String(subchId), '-p'], { stdio: ['pipe', 'pipe', 'pipe'] });
