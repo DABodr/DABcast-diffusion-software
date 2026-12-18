@@ -2036,7 +2036,9 @@ async function _refreshLogContent() {
   _logBusy = true;
   try {
     const level = showRawOutput ? 'DEBUG' : 'INFO';
-    const res = await fetch(`/api/logs?level=${level}&tail=${LOG_TAIL_BYTES}${_logSize >= 0 ? `&since=${_logSize}` : ''}`);
+    // Errors tab: events.log (WARN / ERROR kept for months), not the last MB of dabweb.log (~30 min with many services)
+    const src = activeLogTab === 'errors' ? '&source=events' : '';
+    const res = await fetch(`/api/logs?level=${level}&tail=${LOG_TAIL_BYTES}${src}${_logSize >= 0 ? `&since=${_logSize}` : ''}`);
     if (res.status === 401) { window.location.replace(`/login.html?next=${encodeURIComponent(window.location.pathname)}`); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
@@ -5557,8 +5559,10 @@ document.querySelectorAll('.seg-btn[data-view]').forEach((b) => b.addEventListen
 
 document.querySelectorAll('.logs-tabs .tab').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const wasErrors = activeLogTab === 'errors';
     activeLogTab = btn.dataset.logtab || 'all';
-    renderLogs();
+    if (wasErrors !== (activeLogTab === 'errors')) _resetLogContent();   // other file (events.log ↔ dabweb.log)
+    else renderLogs();
   });
 });
 

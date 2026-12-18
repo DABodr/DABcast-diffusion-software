@@ -25,7 +25,7 @@ import { AppState } from './appState.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder } from './slideImage.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
-import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES } from './alertReport.js';
+import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES, eventLinesSince } from './alertReport.js';
 import { detectJsonKeys, parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
 import { SPI_SIZES, normalizeSpiSettings, spiLogosDir, spiSid, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, buildSpiCarousel, spiGeneratorStatus, SPI_ENSEMBLE, importSpiLogos, exportSpiBundle, importSpiBundle, loadSpiWebUrls, saveSpiWebUrl, renameSpiService, noteSlideshowSpiLogos, followSlideshowSpiLogos } from './spi.js';
 import { EPG_SOURCES, loadEpgConfig, saveEpgEntry, readEpgCache, refreshEpgCache, epgProgrammes, xmltvChannels } from './spiEpg.js';
@@ -2063,8 +2063,15 @@ function filterLogLevel(content, level) {
   }).join('\n');
 }
 const LOG_TAIL_MAX = 4 * 1024 * 1024;
+// Errors tab of the Log panel: ?source=events reads events.log (WARN / ERROR kept for months) instead of
+// dabweb.log, whose last MB only holds about half an hour with many services. Clear of the Log panel
+// stores its time here: older events.log lines are hidden, the report history is kept.
+const logClearedAtPath = path.resolve(dataDir, 'logs', '.log-cleared-at');
+let logClearedAtMs = 0;
+try { logClearedAtMs = Date.parse(fs.readFileSync(logClearedAtPath, 'utf8').trim()) || 0; } catch { /* never cleared */ }
 app.get('/api/logs', async (req, res) => {
-  const logPath = path.resolve(dataDir, 'logs', 'dabweb.log');
+  const fromEvents = req.query.source === 'events';
+  const logPath = fromEvents ? eventsLogPath : path.resolve(dataDir, 'logs', 'dabweb.log');
   const level = String(req.query.level || '').toUpperCase();
   // Logs panel: ?tail=N = only the last N bytes (whole lines), ?since=S = only what was appended after
   // byte S (nothing when the file did not change). Read asynchronously: the log can reach 10 MB and a
@@ -2093,7 +2100,8 @@ app.get('/api/logs', async (req, res) => {
       const end = lastNl >= from ? lastNl + 1 : from;   // a line being written is sent next time
       res.set('X-Log-Size', String(start + end));
       res.set('X-Log-Mode', append ? 'append' : 'tail');
-      return res.type('text/plain').send(filterLogLevel(buf.subarray(from, end).toString('utf8'), level));
+      const text = filterLogLevel(buf.subarray(from, end).toString('utf8'), level);
+      return res.type('text/plain').send(fromEvents ? eventLinesSince(text, logClearedAtMs) : text);
     } catch (e) {
       res.set('X-Log-Size', '0');
       res.set('X-Log-Mode', 'tail');
@@ -2103,13 +2111,16 @@ app.get('/api/logs', async (req, res) => {
     }
   }
   const content = fs.existsSync(logPath) ? fs.readFileSync(logPath, 'utf8') : '';
-  res.type('text/plain').send(filterLogLevel(content, level));
+  const text = filterLogLevel(content, level);
+  res.type('text/plain').send(fromEvents ? eventLinesSince(text, logClearedAtMs) : text);
 });
 
 app.delete('/api/logs', (req, res) => {
   const logPath = path.resolve(dataDir, 'logs', 'dabweb.log');
   try {
     fs.writeFileSync(logPath, '', 'utf8');
+    logClearedAtMs = Date.now();   // Errors tab (events.log): older lines hidden, nothing deleted there
+    try { fs.writeFileSync(logClearedAtPath, `${new Date(logClearedAtMs).toISOString()}\n`, 'utf8'); } catch { /* kept in memory */ }
     logger.line('web', 'Log cleared by user');
     res.json({ ok: true });
   } catch (e) {

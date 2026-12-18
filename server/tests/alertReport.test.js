@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   normalizeReportSettings, isReportEvent, lastScheduledAt, periodStart, reportDue,
-  parseEventLine, readEvents, buildReport, splitReport, REPORT_MAX_CHARS, REPORT_MAX_PARTS, EVENTS_STARTED_MSG
+  parseEventLine, readEvents, buildReport, splitReport, REPORT_MAX_CHARS, REPORT_MAX_PARTS, EVENTS_STARTED_MSG, eventLinesSince
 } from '../src/alertReport.js';
 import { FileLogger } from '../src/logger.js';
 
@@ -160,4 +160,17 @@ test('clearEvents: report history emptied, marker written again, dabweb.log unto
     assert.equal(fs.readFileSync(events, 'utf8').trim().split('\n').length, 2);
     assert.equal(new FileLogger(path.join(dir, 'other.log')).clearEvents(), false);   // no journal
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('eventLinesSince: Log panel Clear hides older events.log lines, keeps the rest', () => {
+  const text = [
+    '[2026-12-18T05:00:00.000Z] [ERROR] [svc:F124] encoder died',
+    '[2026-12-18T06:00:00.000Z] [WARN] [svc:F124:meta] [err] empty response from URL',
+    'line without a time',
+    '',
+  ].join('\n');
+  assert.equal(eventLinesSince(text, 0), text);   // never cleared: unchanged
+  const out = eventLinesSince(text, Date.parse('2026-12-18T05:30:00.000Z'));
+  assert.equal(out, text.split('\n').slice(1).join('\n'));
+  assert.ok(out.endsWith('\n'));   // last line still complete
 });

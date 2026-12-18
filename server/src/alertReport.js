@@ -83,6 +83,16 @@ export function parseEventLine(line) {
   if (rep) { n = Number(rep[1]) + 1; msg = msg.slice(rep[0].length); }
   return { t, level: m[2], scope: m[3], msg, n };
 }
+// Log panel, Errors tab (reads events.log): only the lines written at or after sinceMs, so the Clear button
+// of the Log panel hides older errors without deleting the report history. Lines without a time are kept.
+export function eventLinesSince(text, sinceMs) {
+  if (!sinceMs) return text;
+  return text.split('\n').filter((line) => {
+    const m = /^\[([^\]]+)\]/.exec(line);
+    const t = m ? Date.parse(m[1]) : NaN;
+    return Number.isNaN(t) || t >= sinceMs;
+  }).join('\n');
+}
 // events of [from, to) from events.log and its rotations; coverFrom = first time recorded when the
 // journal does not reach back to `from` (started recently, or its oldest lines rotated away)
 export async function readEvents(eventsPath, from, to) {
