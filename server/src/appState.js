@@ -2238,10 +2238,12 @@ export class AppState {
       const pushed = push ? this._pushedMeta.get(svc.id) : null;
       metaStatus = { ok: false, msg: push ? 'waiting for the playout (nothing pushed yet)' : 'no JSON URL' };
       if (url || pushed) {
-        if (!push) this._logMeta(svc, 'json', 'fetch URL OK', 'DEBUG');
+        // 'fetch URL OK' (DEBUG) is no longer written at every tick: it filled the log (one line per service / 10 s)
+        // if (!push) this._logMeta(svc, 'json', 'fetch URL OK', 'DEBUG');
         const text = this._dropoutDelayed(svc, rt, push ? JSON.stringify(pushed) : await this._fetchText(url, META_JSON_TIMEOUT_MS));
         if (!text) {
           this._logMeta(svc, 'err', 'empty response from URL', 'WARN');
+          rt.jsonLogSummary = null;   // the next answer is logged again
           metaStatus = { ok: false, msg: 'no answer from the JSON URL (or empty)' };
         } else {
           try {
@@ -2273,7 +2275,9 @@ export class AppState {
                 coverFrom = r.source === 'deezer' ? ' (Deezer)' : ' (iTunes)';
               }
             }
-            this._logMeta(svc, 'json', `${dlsKey ? `dls=${freeDls ? 'OK' : 'none'} ` : ''}artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? `yes${coverFrom}` : 'none'}`);
+            // written only when the result changes (was every tick: ~2 MB a day per JSON service, errors left the Log panel)
+            const jsonSummary = `${dlsKey ? `dls=${freeDls ? 'OK' : 'none'} ` : ''}artist=${artist ? 'OK' : 'none'} title=${title ? 'OK' : 'none'} cover=${coverUrl ? `yes${coverFrom}` : 'none'}`;
+            if (rt.jsonLogSummary !== jsonSummary) { rt.jsonLogSummary = jsonSummary; this._logMeta(svc, 'json', jsonSummary); }
             metaStatus = { ok: Boolean(freeDls || artist || title), msg: `${push ? 'Pushed' : 'JSON'}: ${dlsKey && !push ? `DLS ${freeDls ? '✓' : '✗'} · ` : ''}artist ${artist ? '✓' : '✗'} · title ${title ? '✓' : '✗'} · cover ${coverUrl ? `✓${coverFrom}` : '✗'}` };
             // Track over (ad / jingle while the API still returns the last song): logo + default text
             if (dlsValue) {
@@ -2342,6 +2346,7 @@ export class AppState {
             }
           } catch (err) {
             this._logMeta(svc, 'err', `json parse failed: ${String(err?.message || err)}`, 'WARN');
+            rt.jsonLogSummary = null;
             metaStatus = { ok: false, msg: `invalid JSON: ${String(err?.message || err).slice(0, 80)}` };
           }
         }
