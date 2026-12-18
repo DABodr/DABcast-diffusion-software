@@ -2085,7 +2085,9 @@ app.get('/api/logs', async (req, res) => {
       fh = await fs.promises.open(logPath, 'r');
       const { size } = await fh.stat();
       // same size = no change; smaller = cleared / rotated; far behind = start again from the tail
-      const append = Number.isFinite(since) && since >= 0 && since <= size && size - since <= tail;
+      // events.log: a Clear since the client's last read (marker changed, file size unchanged) = start again from the tail
+      const sameClear = !fromEvents || Number(req.query.cleared) === logClearedAtMs;
+      const append = sameClear && Number.isFinite(since) && since >= 0 && since <= size && size - since <= tail;
       const start = append ? since : Math.max(0, size - tail);
       const buf = Buffer.alloc(size - start);
       let got = 0;
@@ -2100,6 +2102,7 @@ app.get('/api/logs', async (req, res) => {
       const end = lastNl >= from ? lastNl + 1 : from;   // a line being written is sent next time
       res.set('X-Log-Size', String(start + end));
       res.set('X-Log-Mode', append ? 'append' : 'tail');
+      if (fromEvents) res.set('X-Log-Cleared', String(logClearedAtMs));
       const text = filterLogLevel(buf.subarray(from, end).toString('utf8'), level);
       return res.type('text/plain').send(fromEvents ? eventLinesSince(text, logClearedAtMs) : text);
     } catch (e) {

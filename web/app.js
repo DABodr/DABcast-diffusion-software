@@ -2029,19 +2029,24 @@ const LOG_TAIL_BYTES = 1024 * 1024;
 let _logSize = -1;        // byte of the file already received (-1 = start again from the tail)
 let _logFollow = true;    // panel scrolled to the bottom: follows new lines
 let _logBusy = false;
+let _logGen = 0;          // bumped by _resetLogContent: an answer for the previous file / tab is thrown away
+let _logCleared = '';     // Errors tab: time of the last Clear seen (X-Log-Cleared)
 
 let _logSelFocusAt = 0;   // when the log service list got the focus (see _refreshLogContent)
 async function _refreshLogContent() {
   if (_logBusy) return;
   _logBusy = true;
+  const gen = _logGen;
   try {
     const level = showRawOutput ? 'DEBUG' : 'INFO';
     // Errors tab: events.log (WARN / ERROR kept for months), not the last MB of dabweb.log (~30 min with many services)
-    const src = activeLogTab === 'errors' ? '&source=events' : '';
+    const src = activeLogTab === 'errors' ? `&source=events&cleared=${encodeURIComponent(_logCleared)}` : '';
     const res = await fetch(`/api/logs?level=${level}&tail=${LOG_TAIL_BYTES}${src}${_logSize >= 0 ? `&since=${_logSize}` : ''}`);
     if (res.status === 401) { window.location.replace(`/login.html?next=${encodeURIComponent(window.location.pathname)}`); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
+    if (gen !== _logGen) return;   // tab / file changed meanwhile: a fresh request follows
+    _logCleared = res.headers.get('X-Log-Cleared') ?? _logCleared;
     const size = Number(res.headers.get('X-Log-Size'));
     const append = res.headers.get('X-Log-Mode') === 'append';
     if (append && !text && size === _logSize) return;   // no new line: nothing to redraw
@@ -2058,10 +2063,12 @@ async function _refreshLogContent() {
     renderLogs();
   } catch { /* next try in 3 s */ } finally {
     _logBusy = false;
+    if (gen !== _logGen) _refreshLogContent();   // reset while this request ran: load the new tail now
   }
 }
 // level (Raw output) changed or log cleared: start again from the tail
 function _resetLogContent() {
+  _logGen++;
   _logSize = -1;
   LOGS_TEXT = '';
   _logFollow = true;
