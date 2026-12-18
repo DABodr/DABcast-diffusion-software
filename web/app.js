@@ -2029,17 +2029,24 @@ const LOG_TAIL_BYTES = 1024 * 1024;
 let _logSize = -1;        // byte of the file already received (-1 = start again from the tail)
 let _logFollow = true;    // panel scrolled to the bottom: follows new lines
 let _logBusy = false;
+let _logGen = 0;          // bumped by _resetLogContent: an answer for the previous file / tab is thrown away
+let _logCleared = '';     // Errors tab: time of the last Clear seen (X-Log-Cleared)
 
 let _logSelFocusAt = 0;   // when the log service list got the focus (see _refreshLogContent)
 async function _refreshLogContent() {
   if (_logBusy) return;
   _logBusy = true;
+  const gen = _logGen;
   try {
     const level = showRawOutput ? 'DEBUG' : 'INFO';
-    const res = await fetch(`/api/logs?level=${level}&tail=${LOG_TAIL_BYTES}${_logSize >= 0 ? `&since=${_logSize}` : ''}`);
+    // Errors tab: events.log (WARN / ERROR kept for months), not the last MB of dabweb.log (~30 min with many services)
+    const src = activeLogTab === 'errors' ? `&source=events&cleared=${encodeURIComponent(_logCleared)}` : '';
+    const res = await fetch(`/api/logs?level=${level}&tail=${LOG_TAIL_BYTES}${src}${_logSize >= 0 ? `&since=${_logSize}` : ''}`);
     if (res.status === 401) { window.location.replace(`/login.html?next=${encodeURIComponent(window.location.pathname)}`); return; }
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const text = await res.text();
+    if (gen !== _logGen) return;   // tab / file changed meanwhile: a fresh request follows
+    _logCleared = res.headers.get('X-Log-Cleared') ?? _logCleared;
     const size = Number(res.headers.get('X-Log-Size'));
     const append = res.headers.get('X-Log-Mode') === 'append';
     if (append && !text && size === _logSize) return;   // no new line: nothing to redraw
@@ -2056,10 +2063,12 @@ async function _refreshLogContent() {
     renderLogs();
   } catch { /* next try in 3 s */ } finally {
     _logBusy = false;
+    if (gen !== _logGen) _refreshLogContent();   // reset while this request ran: load the new tail now
   }
 }
 // level (Raw output) changed or log cleared: start again from the tail
 function _resetLogContent() {
+  _logGen++;
   _logSize = -1;
   LOGS_TEXT = '';
   _logFollow = true;
@@ -2304,6 +2313,24 @@ function renderLogs() {
   const shown = lines.filter(Boolean);
   pre.innerHTML = shown.length ? shown.map(logLineHtml).join('') : `<span class="lg-empty">${esc(q ? `No line matches “${q}”.` : (LOG_EMPTY_TEXT[activeLogTab] || 'No line in this tab.'))}</span>`;
   if (_logFollow) pre.scrollTop = pre.scrollHeight;   // at the bottom: follow; scrolled up: stay
+  renderLogHistory();
+}
+// Errors tab: says from when its history goes (events.log, kept for months), so it is clear why it reaches
+// further back than the other tabs (last MB of dabweb.log only)
+function renderLogHistory() {
+  const el = $('#logHistory');
+  if (!el) return;
+  el.hidden = activeLogTab !== 'errors';
+  if (el.hidden) return;
+  const p = (n) => String(n).padStart(2, '0');
+  const fmt = (d) => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const first = /^\[(\d{4}-\d\d-\d\dT[^\]]+Z)\]/m.exec(LOGS_TEXT || '');
+  const cleared = Number(_logCleared) > 0 ? new Date(Number(_logCleared)) : null;
+  // after a Clear: complete since the Clear (older lines hidden); else since the first line received
+  const since = cleared || (first ? new Date(first[1]) : null);
+  el.textContent = since && !Number.isNaN(since.getTime())
+    ? `Complete history: every warning and error since ${fmt(since)}${cleared ? ' (last Clear)' : ''} — the other tabs only keep the latest part of the log.`
+    : 'Complete history: every warning and error, kept for months — the other tabs only keep the latest part of the log.';
 }
 
 function showMuxError(message) {
@@ -5557,8 +5584,10 @@ document.querySelectorAll('.seg-btn[data-view]').forEach((b) => b.addEventListen
 
 document.querySelectorAll('.logs-tabs .tab').forEach((btn) => {
   btn.addEventListener('click', () => {
+    const wasErrors = activeLogTab === 'errors';
     activeLogTab = btn.dataset.logtab || 'all';
-    renderLogs();
+    if (wasErrors !== (activeLogTab === 'errors')) _resetLogContent();   // other file (events.log ↔ dabweb.log)
+    else renderLogs();
   });
 });
 

@@ -1514,3 +1514,4 @@ dialog.mux-inline:focus { outline: none; }
 #linkCard .link-head, #linkCard .link-preview { color: var(--text); }
 #linkCard .chk-row { flex-direction: row; align-items: center; gap: 8px; align-self: end; padding-bottom: 10px; }
 #linkCard .chk-row span { font-size: 13px; color: var(--text); }
+.logs-history { font-size: 12px; margin: 0 0 6px; }
