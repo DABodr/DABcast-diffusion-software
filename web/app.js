@@ -2313,6 +2313,24 @@ function renderLogs() {
   const shown = lines.filter(Boolean);
   pre.innerHTML = shown.length ? shown.map(logLineHtml).join('') : `<span class="lg-empty">${esc(q ? `No line matches “${q}”.` : (LOG_EMPTY_TEXT[activeLogTab] || 'No line in this tab.'))}</span>`;
   if (_logFollow) pre.scrollTop = pre.scrollHeight;   // at the bottom: follow; scrolled up: stay
+  renderLogHistory();
+}
+// Errors tab: says from when its history goes (events.log, kept for months), so it is clear why it reaches
+// further back than the other tabs (last MB of dabweb.log only)
+function renderLogHistory() {
+  const el = $('#logHistory');
+  if (!el) return;
+  el.hidden = activeLogTab !== 'errors';
+  if (el.hidden) return;
+  const p = (n) => String(n).padStart(2, '0');
+  const fmt = (d) => `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  const first = /^\[(\d{4}-\d\d-\d\dT[^\]]+Z)\]/m.exec(LOGS_TEXT || '');
+  const cleared = Number(_logCleared) > 0 ? new Date(Number(_logCleared)) : null;
+  // after a Clear: complete since the Clear (older lines hidden); else since the first line received
+  const since = cleared || (first ? new Date(first[1]) : null);
+  el.textContent = since && !Number.isNaN(since.getTime())
+    ? `Complete history: every warning and error since ${fmt(since)}${cleared ? ' (last Clear)' : ''} — the other tabs only keep the latest part of the log.`
+    : 'Complete history: every warning and error, kept for months — the other tabs only keep the latest part of the log.';
 }
 
 function showMuxError(message) {
