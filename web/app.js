@@ -494,6 +494,19 @@ document.querySelectorAll('[data-test-url]').forEach((btn) => btn.addEventListen
   }
 }));
 
+// Anti-dropout buffer on: odr-audioenc reads its FIFO (already at the PC clock pace), -D is never passed —
+// the drift option is greyed out (value kept, used again if the buffer is turned off)
+function syncDriftWithBuffer() {
+  const sel = document.getElementById('f_drift');
+  const row = document.getElementById('f_drift_row');
+  if (!sel || !row) return;
+  if (row.dataset.title == null) row.dataset.title = row.title || '';
+  const buffered = Number(document.getElementById('f_dropbuf')?.value || 0) > 0;
+  sel.disabled = buffered;
+  row.style.opacity = buffered ? '0.5' : '';
+  row.title = buffered ? 'No effect while the anti-dropout buffer is on: the buffer already keeps the encoder on the real-time clock.' : row.dataset.title;
+}
+
 function updateSourceVisibility() {
   const mode = $('#f_src')?.value;
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
@@ -513,6 +526,7 @@ function updateSourceVisibility() {
   $('#btnSwap').style.display = '';
   const driftRow = document.getElementById('f_drift_row');
   if (driftRow) driftRow.style.display = (mode === 'VLC' || mode === 'GSTREAMER') ? '' : 'none';
+  syncDriftWithBuffer();
   const dropRow = document.getElementById('f_dropbuf_row');   // anti-dropout buffer: web streams (sound card / AES67: their web backup)
   if (dropRow) dropRow.style.display = isDirect ? 'none' : '';
   const directRowIds = ['f_direct_port_row', 'f_direct_bitrate_row', 'f_direct_prot_row'];
@@ -3229,6 +3243,7 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
 ['f_default_dls', 'f_dlplus_enabled', 'f_json_logoevery', 'f_meta_mode', 'f_sls_url'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 ['f_dlplus_enabled', 'f_meta_mode'].forEach((id) => document.getElementById(id)?.addEventListener('change', updateMetaSummaries));
 ['f_zbuf', 'f_zpre', 'f_encbuf', 'f_dropbuf'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
+document.getElementById('f_dropbuf')?.addEventListener('input', syncDriftWithBuffer);
 
 // ── Anti-dropout buffer (input.dropoutBufferSec): live level in the service dialog, test drops ON AIR ──
 function dropoutText(d) {
