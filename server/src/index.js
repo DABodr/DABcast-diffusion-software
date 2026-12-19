@@ -40,6 +40,7 @@ import { muxNetOut } from './muxNetOut.js';
 import { createDiagCollector } from './diagCollector.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
 import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
+import { parseAudioFormat, formatAudioLine } from './audioFormat.js';
 import {
   LoginAttemptLimiter,
   REMEMBERED_SESSION_MAX_AGE_MS,
@@ -2259,7 +2260,8 @@ app.post('/api/metadata/detect/json', async (req, res) => {
 function icyTitleReader(metaint, deadline, done) {
   let buf = Buffer.alloc(0);
   let finished = false;
-  const finish = (title) => { if (!finished) { finished = true; clearTimeout(timer); done(title); } };
+  // second argument: the audio bytes before the first metadata block (format of the stream)
+  const finish = (title) => { if (!finished) { finished = true; clearTimeout(timer); done(title, buf.subarray(0, Math.min(buf.length, metaint))); } };
   const timer = setTimeout(() => finish(null), Math.max(0, deadline - Date.now() - 300));
   return {
     data(c) {
@@ -2279,6 +2281,19 @@ function icyTitleReader(metaint, deadline, done) {
   };
 }
 
+// Stream without ICY metadata: keep its first AUDIO_PEEK_BYTES (or what came within AUDIO_PEEK_MS),
+// enough for a few frames → audio format. Calls done(bytes) once.
+const AUDIO_PEEK_BYTES = 8192, AUDIO_PEEK_MS = 2000;
+function audioPeekReader(deadline, done) {
+  let buf = Buffer.alloc(0), finished = false;
+  const finish = () => { if (!finished) { finished = true; clearTimeout(timer); done(buf); } };
+  const timer = setTimeout(finish, Math.max(0, Math.min(AUDIO_PEEK_MS, deadline - Date.now() - 300)));
+  return {
+    data(c) { if (finished) return; buf = Buffer.concat([buf, c]); if (buf.length >= AUDIO_PEEK_BYTES) finish(); },
+    end: finish,
+  };
+}
+
 // Old Shoutcast v1 servers answer 'ICY 200 OK', a status line node:http refuses even with
 // insecureHTTPParser: read the answer over a plain TCP / TLS socket instead.
 function probeStreamRaw(url, deadline) {
@@ -2289,7 +2304,7 @@ function probeStreamRaw(url, deadline) {
     const sock = secure ? tls.connect({ host: u.hostname, port, servername: u.hostname }) : net.connect({ host: u.hostname, port });
     const stop = setTimeout(() => sock.destroy(Object.assign(new Error('no answer within 6 s'), { code: 'TIMEOUT' })), Math.max(500, deadline - Date.now()));
     let head = Buffer.alloc(0), reader = null, result = null;
-    const finish = (title) => { clearTimeout(stop); sock.destroy(); resolve({ ...result, title }); };
+    const finish = (title, audio) => { clearTimeout(stop); sock.destroy(); resolve({ ...result, title, audio }); };
     sock.on(secure ? 'secureConnect' : 'connect', () => {
       sock.write(`GET ${u.pathname}${u.search} HTTP/1.0\r\nHost: ${u.host}\r\nIcy-MetaData: 1\r\nUser-Agent: DABcast stream test\r\nConnection: close\r\n\r\n`);
     });
@@ -2305,8 +2320,8 @@ function probeStreamRaw(url, deadline) {
       for (const l of lines.slice(1)) { const i = l.indexOf(':'); if (i > 0) headers[l.slice(0, i).trim().toLowerCase()] = l.slice(i + 1).trim(); }
       result = { status: Number(st[1]), headers, url, redirected: false };
       const metaint = Number(headers['icy-metaint']) || 0;
-      if (!metaint || result.status < 200 || result.status >= 300) { finish(null); return; }
-      reader = icyTitleReader(metaint, deadline, finish);
+      if (result.status < 200 || result.status >= 300) { finish(null); return; }
+      reader = metaint ? icyTitleReader(metaint, deadline, finish) : audioPeekReader(deadline, (audio) => finish(null, audio));
       const body = head.subarray(m.index + m[0].length);
       if (body.length) reader.data(body);
     });
@@ -2327,12 +2342,14 @@ function probeStream(url, redirectsLeft = 5, deadline = Date.now() + 6000) {
       }
       const base = { status: r.statusCode, headers: r.headers, url, redirected: false };
       const metaint = Number(r.headers['icy-metaint']) || 0;
-      if (!metaint || r.statusCode < 200 || r.statusCode >= 300) {
+      if (r.statusCode < 200 || r.statusCode >= 300) {
         resolve({ ...base, title: null });
         r.destroy();
         return;
       }
-      const reader = icyTitleReader(metaint, deadline, (title) => { resolve({ ...base, title }); r.destroy(); });
+      const reader = metaint
+        ? icyTitleReader(metaint, deadline, (title, audio) => { resolve({ ...base, title, audio }); r.destroy(); })
+        : audioPeekReader(deadline, (audio) => { resolve({ ...base, title: null, audio }); r.destroy(); });
       r.on('data', (c) => reader.data(c));
       r.on('end', () => reader.end());
     });
@@ -2393,10 +2410,12 @@ app.post('/api/streams/test', async (req, res) => {
     const r = await probeStream(url);
     const h = (k) => String(r.headers[k] || '');
     const type = h('content-type').split(';')[0];
+    const audioFormat = parseAudioFormat(r.audio);   // codec / sample rate / channels from the first frames
     const audio = /^audio\/|mpegurl|ogg|aac|mpeg|octet-stream/i.test(type);
     const parts = [
       `HTTP ${r.status}`,
       type || 'no content type',
+      formatAudioLine(audioFormat),
       h('icy-br') && `${h('icy-br').split(',')[0].trim()} kbps`,
       h('icy-name') && `“${h('icy-name')}”`,
       r.redirected && `via ${new URL(r.url).host}`,
@@ -2409,7 +2428,7 @@ app.post('/api/streams/test', async (req, res) => {
       : r.status >= 200 && r.status < 300 ? `⚠ ${parts.join(' · ')} — not an audio stream?`
       : `✗ ${parts.join(' · ')}`;
     // ICY title: null = the stream sends no ICY metadata, '' = it sends an empty title
-    res.json({ ok: ok ? true : r.status === 503 ? null : false, message, title: r.title, icyMeta: Boolean(r.headers['icy-metaint']) });
+    res.json({ ok: ok ? true : r.status === 503 ? null : false, message, title: r.title, icyMeta: Boolean(r.headers['icy-metaint']), audio: audioFormat });
   } catch (e) {
     res.json({ ok: false, message: `✗ ${e.code === 'TIMEOUT' ? 'no answer within 6 s' : String(e.code || e.message || e)}` });
   }
