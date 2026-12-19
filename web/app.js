@@ -512,7 +512,7 @@ function updateSourceVisibility() {
   }
   $('#btnSwap').style.display = '';
   const driftRow = document.getElementById('f_drift_row');
-  if (driftRow) driftRow.style.display = mode === 'VLC' ? '' : 'none';
+  if (driftRow) driftRow.style.display = (mode === 'VLC' || mode === 'GSTREAMER') ? '' : 'none';
   const dropRow = document.getElementById('f_dropbuf_row');   // anti-dropout buffer: web streams (sound card / AES67: their web backup)
   if (dropRow) dropRow.style.display = isDirect ? 'none' : '';
   const directRowIds = ['f_direct_port_row', 'f_direct_bitrate_row', 'f_direct_prot_row'];

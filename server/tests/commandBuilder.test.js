@@ -106,8 +106,16 @@ describe('buildAudioEncCommand', () => {
     assert.equal(cmd.args.filter((a) => a === '-D').length, 1);
   });
 
-  it('never includes -D in GStreamer mode, even with driftComp on', () => {
-    const svc = makeSvc({ input: { mode: 'GSTREAMER', uri: 'http://stream.example.com:8000/live', driftComp: true } });
+  it('includes -D once in GStreamer mode when driftComp is on, after -G <uri>', () => {
+    const uri = 'http://stream.example.com:8000/live';
+    const cmd = buildAudioEncCommand({ svc: makeSvc({ input: { mode: 'GSTREAMER', uri, driftComp: true } }), activeUri: uri, mtaPath: '/rt/T.mta' });
+    assert.equal(cmd.args.filter((a) => a === '-D').length, 1);
+    assert.ok(cmd.args.indexOf('-D') > cmd.args.indexOf(uri));
+    assert.ok(!cmd.args.includes('-L') && !cmd.args.includes('-C') && !cmd.args.includes('-v'));
+  });
+
+  it('never includes -D in GStreamer mode with driftComp off (command unchanged)', () => {
+    const svc = makeSvc({ input: { mode: 'GSTREAMER', uri: 'http://stream.example.com:8000/live' } });
     const cmd = buildAudioEncCommand({ svc, activeUri: svc.input.uri, mtaPath: '/tmp/F408.mta' });
     assert.ok(cmd.args.includes('-G'));
     assert.ok(!cmd.args.includes('-D'));

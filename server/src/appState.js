@@ -1239,9 +1239,8 @@ export class AppState {
     // ON AIR gain change: restart only this service's encoder, on its active stream (same
     // in-place restart as the watchdog) — the mux and the other services keep running.
     const gainChanged = (existing.audio?.gainDb ?? 0) !== (normalized.audio?.gainDb ?? 0);
-    // Same in-place restart for drift compensation (-D), when it changes the command (not GStreamer)
-    const driftChanged = (existing.input?.driftComp === true) !== (normalized.input?.driftComp === true)
-      && !String(normalized.input?.mode || '').toUpperCase().includes('GST');
+    // Same in-place restart for drift compensation (-D: VLC and GStreamer, see commandBuilder)
+    const driftChanged = (existing.input?.driftComp === true) !== (normalized.input?.driftComp === true);
     // Anti-dropout buffer turned on / off or resized: same in-place restart (the buffer follows the new size)
     const dropoutChanged = (existing.input?.dropoutBufferSec || 0) !== (normalized.input?.dropoutBufferSec || 0);
     const gainRestart = locked && !needRestart && (gainChanged || driftChanged || dropoutChanged) && this.pm.isRunning(`svc:${id}:audioenc`);

@@ -213,7 +213,7 @@ Golden rule:
 - Any change here directly affects the DAB signal quality.
 - Do not add, remove, or reorder flags without testing on actual hardware.
 - Known constraints:
-  - `-D` (drift compensation) only in VLC mode: always for non-HTTP sources, on HTTP streams only when the service opts in (`input.driftComp: true`, default off) — **never in GStreamer mode**
+  - `-D` (drift compensation): VLC mode always for non-HTTP sources; on HTTP streams (VLC or GStreamer) only when the service opts in (`input.driftComp: true`, default off) — GStreamer without the opt-in never gets it (command unchanged)
   - `-G` flag = GStreamer mode (`-v` = VLC mode) — these are mutually exclusive
   - `-s 180` silence timeout is intentional (3 minutes before audioenc self-terminates)
 
@@ -265,7 +265,7 @@ Generates exact CLI arguments for ODR tools. Any error here = silent audio failu
 **Rules:**
 - Do not reorder arguments — some ODR tools are position-sensitive.
 - Preserve the `-v`/`-G` mutual exclusion logic.
-- The `-D` flag (drift compensation) is excluded for HTTP sources unless `svc.input.driftComp === true` (per-service opt-in, VLC only) — keep this guard.
+- The `-D` flag (drift compensation) is excluded for HTTP sources unless `svc.input.driftComp === true` (per-service opt-in, VLC or GStreamer) — keep this guard.
 - Test with `node --test server/tests/commandBuilder.test.js` after any change.
 
 ### 🟠 HIGH RISK — `server/src/odr/muxBuilder.js`
@@ -561,8 +561,8 @@ These are non-obvious behaviors that have caused bugs in the past:
 | **autoStart checkbox** | `getState()` must include `settings.autoStart` or the checkbox unchecks after mux start. Shown as the *Start mux at boot · ON/OFF* button of the Multiplex summary line (`#muxAutoStartBtn`, app.js `renderAutoStartBtn`): saved at once with `PATCH /api/settings {autoStart}` (no restart); the panel keeps a hidden `#m_autostart` in step, sent by its Save as before. |
 | **PI normalization** | Strip `0x` prefix, uppercase, pad to 4 chars. `0xf9a3` → `0xF9A3`. |
 | **headOk + Icecast** | Many Icecast servers reject HEAD with 400/405/501. Always fall back to GET. 503 = stream full = alive. |
-| **Drift compensation** | `-D` works for ALSA and VLC inputs only (not GStreamer). Off by default for HTTP streams in VLC mode (has caused desync); `input.driftComp: true` ("Drift compensation (-D)", Audio tab, shown for VLC) turns it on per service for a source whose clock runs slow/fast — symptom: `inputZMQ sub_N input empty` every few minutes. ON AIR, changing it restarts only this service's encoder on its active stream (same in-place restart as a gain change; not in GStreamer mode, where `-D` is never passed). |
-| **GStreamer mode** | `-G` flag. Incompatible with `-L`, `-C`, `-D` VLC flags. Never mix. |
+| **Drift compensation** | odr-audioenc's help says `-D` is for ALSA / VLC, but its 3.6.0 code applies it to every input, GStreamer included (one setting, read in the main loop from the queue every input fills; queue = 32 encoder blocks ≈ 1.9 s HE-AAC / 3.8 s LC at 48 kHz: overruns drop blocks, missing samples are expanded). Checked: `-G <url> -D` runs, output paced at real time; side by side on a stream 0.5 % slower than real time (20 min): GStreamer without -D = an underrun burst of ~197 (≈ 4.7 s gap) every ~6 min, with -D = 0 underrun, dabmux fill steady. Off by default for HTTP streams (has caused desync in VLC mode); `input.driftComp: true` ("Drift compensation (-D)", Audio tab, shown for VLC and GStreamer) turns it on per service for a source whose clock runs slow/fast — symptom: `inputZMQ sub_N input empty` every few minutes. ON AIR, changing it restarts only this service's encoder on its active stream (same in-place restart as a gain change, VLC and GStreamer). |
+| **GStreamer mode** | `-G` flag. Incompatible with the `-L`, `-C` VLC flags. Never mix. `-D` only with the service's opt-in (`input.driftComp`). |
 | **Process group kill** | Use `process.kill(-pid, signal)` (negative). `child.kill()` only kills the direct process. |
 | **encWasAlive** | Set to `true` in `_startService()` for encoder modes. For ZMQ/EDI direct modes, set to `false` (no encoder). |
 | **Sound card source (ALSA)** | `input.mode === 'ALSA'`, `input.uri` = ALSA capture device (`plughw:CARD=<id>,DEV=<n>` from *Detect* = `GET /api/audio/devices`, read-only `/proc/asound`; stable across USB order). commandBuilder passes `-d <device> -D` (drift compensation always: a card clock never matches the DAB clock), no `-v`/`-G`/`-L`/`-C`. Silence: `-s` = the service's *Silence threshold* (`watchdog.silenceThresholdSec`, 30 s suggested by the UI, min 5) instead of the fixed 180 s of the streams. Backup = a web stream (http/https), played with `input.backupMode` (GSTREAMER default, or VLC; `inputModeFor()` in commandBuilder picks the player per URI, '' = same as main for stream services) — silence or a missing card → encoder exits → usual crash failover; the audio probe reads the card (`buildProbeCommand` `-d`) to return to it after *Back to main after*. One device per service, refused by the server too (`_checkSoundCard()` in setService / addService / upsertService). `backupMode` is kept by the three input normalizations of appState (load, add, setService; applied at the next switch). postinst adds the service user to the group `audio` (`/dev/snd`), never fatal. *Check* = `POST /api/audio/check` (read-only `/proc/asound`: card exists, can record, all substreams busy); the form warns before saving a card the server does not have. |

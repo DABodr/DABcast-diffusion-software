@@ -137,6 +137,9 @@ export function buildAudioEncCommand({ svc, activeUri, mtaPath, dropoutFifo }) {
       args.push('-D');
     }
   }
+  // GStreamer: -D only when the service opts in (odr-audioenc 3.6.0 applies it to every input,
+  // GStreamer included, although its help text says ALSA/VLC); off = command unchanged
+  if (!isAlsa && !isAes67 && !isHls && isGst && svc.input?.driftComp === true) args.push('-D');
 
   // 5. Audio parameters
   args.push(

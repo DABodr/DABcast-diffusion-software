@@ -76,7 +76,7 @@ describe('setService — pendingRestart hint', () => {
     state._initRuntime();   // clear the pty hint for the next test
   });
 
-  it('drift compensation change ON AIR restarts only the encoder (VLC), not in GStreamer mode', () => {
+  it('drift compensation change ON AIR restarts only the encoder (VLC and GStreamer)', () => {
     const prev = state._switchServiceUri;
     const calls = [];
     state._switchServiceUri = async (svc, uri) => { calls.push(uri); };
@@ -90,13 +90,14 @@ describe('setService — pendingRestart hint', () => {
     assert.deepEqual(calls, ['http://example.invalid/active']);
     assert.equal(state.preset.services[0].input.driftComp, true);
     assert.deepEqual(state.serviceRuntime.get(svcId).pendingRestart, []);
-    // GStreamer: -D is never passed, so toggling it must not restart the encoder
+    // GStreamer: -D is passed too when opted in, so toggling it restarts the encoder as well
     state.muxRunning = false;
     state.setService(svcId, { input: { mode: 'GSTREAMER' } });
     state._initRuntime();
     state.muxRunning = true;
+    state.serviceRuntime.get(svcId).activeUri = 'http://example.invalid/active';
     state.setService(svcId, { input: { driftComp: false } });
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     state._switchServiceUri = prev;
     running = false;
     state._initRuntime();
