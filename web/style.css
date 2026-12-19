@@ -310,6 +310,10 @@ body {
 label.check-row { flex-direction: row; align-items: center; gap: 8px; color: var(--text); font-size: 13px; }
 .grid3 { display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
 .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.gain-drift { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; align-items: end; }
+.gain-drift > label { min-width: 0; }
+.gain-drift:not(:has(> label:not([style*="none"]))) { display: none; }   /* ZMQ / EDI direct: no empty cell */
+.grid2 > label:has(+ .gain-drift) { justify-content: flex-end; }   /* source field level with gain / drift when their titles wrap (phone) */
 .grid-meta-top { display:grid; grid-template-columns: auto auto 1fr; gap: 12px; }
 .grid-keys { display:grid; grid-template-columns: auto 1fr 1fr 1fr; gap: 12px; margin-top: 12px; }
 .row { display:flex; gap: 10px; align-items:center; }
