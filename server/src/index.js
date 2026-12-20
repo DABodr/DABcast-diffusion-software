@@ -41,6 +41,7 @@ import { createDiagCollector } from './diagCollector.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
 import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
 import { parseAudioFormat, formatAudioLine } from './audioFormat.js';
+import { createDockerUpdater } from './dockerUpdate.js';
 import {
   LoginAttemptLimiter,
   REMEMBERED_SESSION_MAX_AGE_MS,
@@ -3003,12 +3004,17 @@ async function loadReleaseInfo(force = false) {
 // Docker image (DABCAST_DOCKER=1, set by the Dockerfile): the package cannot be installed in the container
 // (lost when it is recreated) — the image is replaced instead. Additive `docker` field for the page.
 const IN_DOCKER = process.env.DABCAST_DOCKER === '1';
-const DOCKER_UPDATE_HINT = 'Running in Docker: update by replacing the image (docker compose pull && docker compose up -d)';
+const DOCKER_UPDATE_HINT = 'Running in Docker: update by replacing the image (docker compose pull && docker compose up -d), or install docker/install-updater.sh on the host';
+// Host updater (docker/install-updater.sh): the page asks, the host pulls and recreates the container (dockerUpdate.js).
+// Installed → the update paths work as with the .deb (`docker: false` for the page, additive `dockerUpdater: true`).
+const dockerUpdater = createDockerUpdater({ dataDir });
+const dockerNoUpdater = () => IN_DOCKER && !dockerUpdater.available();
+const dockerFields = () => ({ docker: dockerNoUpdater(), dockerUpdater: IN_DOCKER && dockerUpdater.available() });
 app.get('/api/update/check', async (req, res) => {
   try {
-    res.json({ ...(await loadReleaseInfo(Boolean(req.query.force))), docker: IN_DOCKER });
+    res.json({ ...(await loadReleaseInfo(Boolean(req.query.force))), ...dockerFields() });
   } catch (_) {
-    res.json({ latestVersion: null, releaseUrl: null, assets: [], docker: IN_DOCKER });
+    res.json({ latestVersion: null, releaseUrl: null, assets: [], ...dockerFields() });
   }
 });
 
@@ -3020,7 +3026,7 @@ app.get('/api/update/progress', (req, res) => {
 });
 
 app.post('/api/update/apply', async (req, res) => {
-  if (IN_DOCKER) return res.status(400).json({ error: DOCKER_UPDATE_HINT });
+  if (dockerNoUpdater()) return res.status(400).json({ error: DOCKER_UPDATE_HINT });
   if (_updateState.status !== 'idle' && _updateState.status !== 'error') {
     return res.status(409).json({ error: 'Update already in progress' });
   }
@@ -3028,7 +3034,8 @@ app.post('/api/update/apply', async (req, res) => {
     return res.status(400).json({ error: 'No release info — call /api/update/check first' });
   }
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-  const asset = _releaseCache.assets.find(a => a.name.endsWith('.deb') && a.name.includes(arch));
+  // Docker: the image of the release is pulled by the host updater (a missing image = download error, nothing stopped)
+  const asset = IN_DOCKER ? { name: `image ${_releaseCache.latestVersion}` } : _releaseCache.assets.find(a => a.name.endsWith('.deb') && a.name.includes(arch));
   if (!asset) {
     return res.status(400).json({ error: `No package found for architecture: ${arch}` });
   }
@@ -3042,7 +3049,7 @@ app.post('/api/update/apply', async (req, res) => {
 // whatever autoStart says) — no manual Stop / Start. Returns at once; onFail(err) after a failure.
 function startUpdate(version, { assetName, onFail } = {}) {
   const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-  const asset = { name: assetName || `dabcast_${version}_${arch}.deb` };
+  const asset = { name: assetName || (IN_DOCKER ? `image ${version}` : `dabcast_${version}_${arch}.deb`) };
   const wasOnAir = state.muxRunning;
   let stopped = false;
   _updateState = { status: 'downloading', progress: 0, error: null, version, onAir: wasOnAir };
@@ -3116,6 +3123,15 @@ function runHelper(args, { stage }) {
     if (args[0] === '--prefetch' && dry === 'fail-download') return Promise.reject(new UpdateStageError('download', 'download failed: HTTP 504 (simulated)'));
     return Promise.resolve({});
   }
+  // Docker: same two steps through the host updater (--prefetch = docker pull while on air, X.Y.Z = recreate)
+  if (IN_DOCKER) {
+    const pull = args[0] === '--prefetch';
+    const version = pull ? args[1] : args[0];
+    return dockerUpdater.run(pull ? 'pull' : 'install', version, { onState: (st) => {
+      logger.line('update', `Docker host updater: ${st} v${version}`);
+      if (st === 'installing' && !pull) _updateState = { ..._updateState, status: 'installing', progress: 100 };
+    } }).catch((e) => { throw new UpdateStageError(e.stage || stage, e.message); });
+  }
   let errText = '';
   return new Promise((ok, fail) => {
     const child = spawn('sudo', ['-n', '/opt/dabcast/bin/dabcast-install-update', ...args], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -3167,7 +3183,7 @@ function saveAutoUpdate(patch) {
 }
 let autoLastDay = null, autoBusy = false;
 async function autoUpdateTick(now = new Date()) {
-  if (IN_DOCKER) return;   // never installs a package in the container
+  if (dockerNoUpdater()) return;   // container without the host updater: nothing can replace the image
   const cfg = normalizeAutoUpdate(settings.autoUpdate);
   if (autoBusy || !isDue(cfg, now, autoLastDay)) return;
   autoLastDay = dayKey(now);
@@ -3184,7 +3200,7 @@ async function autoUpdateTick(now = new Date()) {
     const pick = pickVersion({ cfg: now2, current: APP_VER, latest: info?.latestVersion, publishedAt: info?.publishedAt });
     if (!pick.version) return logger.line('update', `Automatic update: nothing to install — ${pick.none}`);
     const arch = process.arch === 'arm64' ? 'arm64' : 'amd64';
-    if (!(info.assets || []).some((a) => a.name === `dabcast_${pick.version}_${arch}.deb`)) {
+    if (!IN_DOCKER && !(info.assets || []).some((a) => a.name === `dabcast_${pick.version}_${arch}.deb`)) {
       return logger.line('update', `Automatic update: v${pick.version} has no ${arch} package yet, tried again at the next scheduled time`, 'WARN');
     }
     writeJson(autoMarkerPath(), { from: APP_VER, to: pick.version, at: new Date().toISOString(), wasOnAir: state.muxRunning,
@@ -3237,15 +3253,15 @@ function autoUpdateAfterRestart() {
 autoUpdateAfterRestart();
 app.get('/api/update/auto', (req, res) => {
   res.json({ ...normalizeAutoUpdate(settings.autoUpdate), last: settings.autoUpdateLast || null, current: APP_VER,
-    serverTime: new Date().toTimeString().slice(0, 5), docker: IN_DOCKER });
+    serverTime: new Date().toTimeString().slice(0, 5), ...dockerFields() });
 });
 app.put('/api/update/auto', (req, res) => {
   const b = req.body || {};
-  if (IN_DOCKER && b.enabled === true) return res.status(400).json({ error: DOCKER_UPDATE_HINT });
+  if (dockerNoUpdater() && b.enabled === true) return res.status(400).json({ error: DOCKER_UPDATE_HINT });
   saveAutoUpdate({ enabled: b.enabled === true, time: b.time, days: b.days, delayDays: b.delayDays });
   const c = normalizeAutoUpdate(settings.autoUpdate);
   logger.line('update', `Automatic updates ${c.enabled ? `on: ${c.time}, days ${c.days.join(',')}, releases older than ${c.delayDays} day(s)` : 'off'}`);
-  res.json({ ...c, last: settings.autoUpdateLast || null, current: APP_VER, serverTime: new Date().toTimeString().slice(0, 5), docker: IN_DOCKER });
+  res.json({ ...c, last: settings.autoUpdateLast || null, current: APP_VER, serverTime: new Date().toTimeString().slice(0, 5), ...dockerFields() });
 });
 
 const listenHost = process.env.HOST || settings.host || '0.0.0.0';
