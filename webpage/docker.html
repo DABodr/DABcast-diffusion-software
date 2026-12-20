@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>DABcast in Docker — DAB+ multiplexer &amp; ODR-mmbTools in one container</title>
+  <meta name="description" content="Run DABcast and the Opendigitalradio ODR-mmbTools in Docker: one image for amd64 and arm64 (Raspberry Pi), settings kept in one folder, updates from the web page." />
+  <link rel="canonical" href="https://dabodr.github.io/DABcast-diffusion-software/docker.html" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="DABcast" />
+  <meta property="og:title" content="DABcast in Docker" />
+  <meta property="og:description" content="DABcast and the ODR-mmbTools in one container, amd64 and arm64." />
+  <meta property="og:url" content="https://dabodr.github.io/DABcast-diffusion-software/docker.html" />
+  <meta property="og:image" content="https://dabodr.github.io/DABcast-diffusion-software/screenshot.png" />
+  <link rel="icon" type="image/png" href="favicon.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="header-inner">
+      <a class="brand" href="./" style="text-decoration:none;color:inherit">
+        <img src="logodab.png" alt="DABcast" class="logo" />
+        <div>
+          <div class="site-title">DABcast</div>
+          <div class="site-tagline">Open-source DAB+ broadcast management</div>
+        </div>
+      </a>
+      <nav>
+        <a href="./#features">Features</a>
+        <a href="docker.html">Docker</a>
+        <a href="./#download" class="btn-nav">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+
+    <section class="download" style="border-top:none">
+      <div class="section-inner">
+        <h2>DABcast in Docker</h2>
+        <p class="download-sub">One container holds DABcast and everything it drives: the ODR-mmbTools (odr-audioenc, odr-padenc, odr-dabmux, odr-dabmod), dablin, ffmpeg, SRT tools, GStreamer / VLC decoders and the SDR drivers (SoapySDR, HackRF, LimeSDR, BladeRF). Nothing else to install on the machine but Docker. One image for <strong>amd64</strong> and <strong>arm64</strong> (Raspberry Pi OS 64-bit), published with each release as <code>ghcr.io/dabodr/dabcast</code>.</p>
+
+        <div class="feature-grid" style="margin-bottom:40px">
+          <div class="feature-card">
+            <div class="feature-icon">📦</div>
+            <h3>Everything in one image</h3>
+            <p>Same DABcast as the .deb, same web page, same features: web streams, sound cards, AES67, ZMQ / EDI inputs, EasyDAB, EDI, SRT, local SDR, slideshow, SPI / EPG, web player.</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon">💾</div>
+            <h3>One folder to back up</h3>
+            <p>Settings, presets, logos and logs live in <code>./data</code> next to the compose file. Recreate or update the container: nothing is lost.</p>
+          </div>
+          <div class="feature-card">
+            <div class="feature-icon">🔄</div>
+            <h3>Updates from the web page</h3>
+            <p>With the optional host updater, the <em>Update</em> button and the automatic updates work as with the .deb: new image downloaded while on air, health check, previous version put back if the new one fails.</p>
+          </div>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">1. Install Docker (Debian, Ubuntu, Raspberry Pi OS)</div>
+          <pre><code>curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER      # then log out and in again</code></pre>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">2. Start DABcast</div>
+          <pre><code>mkdir dabcast &amp;&amp; cd dabcast
+curl -O https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/docker-compose.yml
+docker compose up -d
+# Open http://&lt;server-ip&gt;:9090 — first login admin / dabcast, a new password is asked at once</code></pre>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">3. Optional — sound card or USB SDR (HackRF, LimeSDR…)</div>
+          <pre><code># In docker-compose.yml, uncomment the devices you use, then: docker compose up -d
+    devices:
+      - /dev/snd:/dev/snd            # sound card input (ALSA)
+      - /dev/bus/usb:/dev/bus/usb    # HackRF / other USB SDR</code></pre>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">4. Optional — update from the web page</div>
+          <pre><code># Once, from the folder of docker-compose.yml
+curl -fsSLO https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/install-updater.sh
+sudo bash install-updater.sh          # sudo bash install-updater.sh --remove   to take it away</code></pre>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">Update by hand (without the host updater)</div>
+          <pre><code>docker compose pull &amp;&amp; docker compose up -d
+# The multiplex stops a few seconds and goes back on air by itself when "Start mux at boot" is ON</code></pre>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">Moving from the .deb</div>
+          <pre><code>sudo systemctl disable --now dabcast             # the .deb and the container use the same ports
+sudo cp -a /var/lib/dabcast/. ./data/              # before the first docker compose up -d
+docker compose up -d</code></pre>
+        </div>
+
+        <div class="feature-grid">
+          <div class="feature-card">
+            <h3>Good to know</h3>
+            <ul>
+              <li><strong>Host network</strong>: EDI / ZMQ / ETI outputs, SRT and AES67 work exactly as with the .deb.</li>
+              <li><strong>One at a time</strong>: the .deb and the container use the same ports (9090, odr-dabmux, outputs).</li>
+              <li><strong>Pin a version</strong> (e.g. <code>ghcr.io/dabodr/dabcast:1.29.0</code> instead of <code>:latest</code>) to choose when to change. Tools that update containers without warning are not advised on a transmitter on air.</li>
+            </ul>
+          </div>
+          <div class="feature-card">
+            <h3>Not in the container</h3>
+            <ul>
+              <li>The <em>Launch Dablin</em> window (no screen): use the web player, or Dablin on your PC reading the EasyDAB / ETI output.</li>
+              <li><em>Restart DABcast</em> from the page: use <code>docker compose restart</code>.</li>
+            </ul>
+            <p style="margin-top:12px">More details: <a href="https://github.com/DABodr/DABcast-diffusion-software/tree/main/docker" target="_blank" rel="noopener">docker/README.md</a></p>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+
+  <footer>
+    <div class="footer-inner">
+      <span>DABcast — Open-source DAB+ broadcast software · GNU AGPL v3</span>
+      <span class="muted"><a href="https://github.com/DABodr/DABcast-diffusion-software/issues" target="_blank" rel="noopener">Bug reports &amp; questions</a> · <a href="https://buymeacoffee.com/dabodr" target="_blank" rel="noopener">☕ Buy me a coffee</a> · Built with <a href="https://www.opendigitalradio.org/" target="_blank" rel="noopener">ODR-mmbTools</a></span>
+    </div>
+  </footer>
+
+</body>
+</html>
