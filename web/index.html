@@ -1725,7 +1725,9 @@
           In the folder of your <code>docker-compose.yml</code>, run:<br>
           <code>docker compose pull &amp;&amp; docker compose up -d</code><br>
           Settings, presets and logos are kept (data volume). The multiplex stops while the container is recreated and goes back on air by itself only when <em>Start mux at boot</em> is ON.<br>
-          To update from this page (and automatically), install the host updater once: <code>docker/install-updater.sh</code> (see docker/README.md).
+          To update from this page (and automatically), install the host updater once, in the same folder (needs systemd on the host):<br>
+          <code>curl -fsSLO https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/install-updater.sh &amp;&amp; sudo bash install-updater.sh</code><br>
+          Then reopen this window: <em>Download &amp; Install</em> replaces this note. Details: <a href="https://dabodr.github.io/DABcast-diffusion-software/docker.html" target="_blank" rel="noopener">Docker page</a>.
         </div>
         <div class="update-info-row">
           <span>Current version:</span><span id="updateCurrentVer"></span>
