@@ -35,6 +35,9 @@ recreated (a few seconds) and goes back on air by itself when *Start mux at boot
 Pin a version (`image: ghcr.io/dabodr/dabcast:1.29.0`) to choose when to change. Watchtower-like
 tools update without warning: not advised on a transmitter on air.
 
+The .deb and this container (host network) use the same ports (web page 9090, odr-dabmux, outputs):
+run only one of them at a time. To try the container beside an installed .deb, use the test instance below.
+
 ## Production + test on one machine
 
 `docker-compose.prod-test.yml`: production (host network, port 9090) and a test instance
