@@ -25,6 +25,7 @@ export const COMPONENTS = [
   // never the vlc / cvlc program: checking 'vlc' showed VLC missing on installs where VLC mode works
   { group: 'Stream sources (VLC)', name: 'VLC', pkg: 'vlc-plugin-base', role: 'recommended', note: 'sources in VLC mode' },
   { group: 'Player, loudness, slides', name: 'dablin', pkg: 'dablin', bin: 'dablin', role: 'recommended', upstream: 'Opendigitalradio/dablin', note: 'web player, LUFS' },
+  { group: 'Player, loudness, slides', name: 'socat', pkg: 'socat', bin: 'socat', role: 'optional', note: 'Dablin window (ETI monitoring output)' },
   { group: 'Player, loudness, slides', name: 'ffmpeg', pkg: 'ffmpeg', bin: 'ffmpeg', role: 'recommended', note: 'web player, LUFS' },
   { group: 'Player, loudness, slides', name: 'ImageMagick', pkg: 'imagemagick', alt: ['imagemagick-7.q16', 'imagemagick-6.q16'], bin: 'convert', role: 'required', note: 'slides and logos' },
   { group: 'SDR (optional)', name: 'HackRF tools', pkg: 'hackrf', bin: 'hackrf_info', role: 'optional' },

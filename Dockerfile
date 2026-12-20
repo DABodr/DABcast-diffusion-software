@@ -30,7 +30,7 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
  && apt-get install -y --no-install-recommends -t trixie-backports odr-dabmux odr-padenc odr-dabmod \
  && apt-get install -y --no-install-recommends \
       odr-audioenc \
-      dablin ffmpeg srt-tools imagemagick \
+      dablin socat ffmpeg srt-tools imagemagick \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
       gstreamer1.0-plugins-ugly gstreamer1.0-libav \
       vlc-bin vlc-plugin-base \
