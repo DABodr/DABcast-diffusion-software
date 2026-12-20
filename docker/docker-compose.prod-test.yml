@@ -45,5 +45,8 @@ services:
       TZ: Europe/Paris
     volumes:
       - ./data-test:/var/lib/dabcast           # its own data (cp -a data data-test to test with the real config)
+    cap_add: [SYS_NICE]                        # odr-dabmux / odr-dabmod real-time priority, as production
+    ulimits:
+      rtprio: 99
     stop_grace_period: 20s
     # no devices: the sound cards and the SDR stay with production
