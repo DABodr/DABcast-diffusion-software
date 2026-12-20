@@ -68,6 +68,7 @@
         </p>
         <div class="hero-actions">
           <a href="#download" class="btn btn-primary">Download v1.29.0</a>
+          <a href="docker.html" class="btn btn-ghost">🐳 Run in Docker</a>
         </div>
       </div>
     </section>
@@ -310,6 +311,14 @@ sudo bash install-tools.sh --tools-only
 # 2. The DABcast package — on a Raspberry Pi take the arm64 one (button above)
 wget https://github.com/DABodr/DABcast-diffusion-software/releases/download/v1.29.0/dabcast_1.29.0_amd64.deb
 sudo dpkg -i dabcast_1.29.0_amd64.deb</code></pre>
+        </div>
+
+        <div class="install-block">
+          <div class="install-label">Or with Docker — DABcast and the ODR-mmbTools in one container (amd64, arm64)</div>
+          <pre><code>mkdir dabcast &amp;&amp; cd dabcast
+curl -O https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/docker-compose.yml
+docker compose up -d
+# Open http://&lt;server-ip&gt;:9090 — sound card / SDR, updates from the page: see the <a href="docker.html">Docker page</a></code></pre>
         </div>
 
       </div>
