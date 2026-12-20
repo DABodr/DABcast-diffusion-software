@@ -120,6 +120,22 @@ sudo dpkg -i dabcast_X.Y.Z_amd64.deb            # dabcast_X.Y.Z_arm64.deb on a R
 
 Updates: the web interface offers new releases and installs them in one click.
 
+### Docker
+
+DABcast with the ODR-mmbTools and every tool it uses in one container (amd64 and arm64 / Raspberry Pi),
+image `ghcr.io/dabodr/dabcast`. Nothing to install on the machine but Docker.
+
+```bash
+mkdir dabcast && cd dabcast
+curl -O https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/docker-compose.yml
+docker compose up -d
+# Open http://<server-ip>:9090 — settings, presets and logs are kept in ./data
+```
+
+Sound card / USB SDR, updates from the web page (optional host updater), moving from the .deb:
+[Docker page](https://dabodr.github.io/DABcast-diffusion-software/docker.html) and [docker/README.md](docker/README.md).
+The .deb and the container use the same ports: run only one of them.
+
 ### From the sources (development)
 
 ```bash
