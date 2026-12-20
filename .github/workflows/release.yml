@@ -110,3 +110,104 @@ jobs:
           git add webpage/index.html webpage/download/DABcast_Guide.html
           git diff --staged --quiet || git commit -m "web: bump webpage to v${VERSION}"
           git push
+
+  # Docker image (amd64 + arm64) on GitHub Container Registry, from the tag the release just created
+  # (it holds the bumped version). Runs after the .deb release: a failure here never blocks the packages.
+  # Each architecture is built on its own native runner (no QEMU emulation, many times slower for arm64)
+  # with a GitHub Actions layer cache: the heavy apt layer is reused while the Dockerfile does not change.
+  # Each build pushes its image by digest; docker-manifest then tags both as one multi-arch image.
+  docker-image:
+    needs: build-and-release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+            arch: amd64
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ github.event.inputs.version }}
+
+      - name: Image name (lower case, as GHCR requires)
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dabcast" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push (by digest)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          build-args: DABCAST_VERSION=${{ github.event.inputs.version }}
+          outputs: type=image,name=${{ steps.img.outputs.name }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=docker-${{ matrix.arch }}
+          cache-to: type=gha,scope=docker-${{ matrix.arch }},mode=max
+
+      - name: Keep the digest
+        run: |
+          mkdir -p /tmp/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "/tmp/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: docker-digest-${{ matrix.arch }}
+          path: /tmp/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  # One multi-arch tag (<version> + latest) from the two images above
+  docker-manifest:
+    needs: docker-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: /tmp/digests
+          pattern: docker-digest-*
+          merge-multiple: true
+
+      - name: Image name (lower case, as GHCR requires)
+        id: img
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/dabcast" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tag the multi-arch image
+        working-directory: /tmp/digests
+        run: |
+          name="${{ steps.img.outputs.name }}"
+          docker buildx imagetools create \
+            -t "${name}:${{ github.event.inputs.version }}" \
+            -t "${name}:latest" \
+            $(printf "${name}@sha256:%s " *)
+          docker buildx imagetools inspect "${name}:${{ github.event.inputs.version }}"
