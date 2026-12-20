@@ -1026,6 +1026,9 @@ function render() {
     const el = document.getElementById(id);
     if (el) el.disabled = locked_pwd;
   }
+  // Docker: the Dablin window needs the server's desktop (none in a container) — the web player replaces it
+  const dablinBtn = document.getElementById('btnDablin');
+  if (dablinBtn) dablinBtn.style.display = STATE.docker ? 'none' : '';
 
   // Display software name in title, config file name in subtitle
   $('#muxName').textContent = 'DABcast';

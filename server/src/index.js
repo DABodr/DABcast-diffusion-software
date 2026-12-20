@@ -525,6 +525,7 @@ app.get('/api/state', (req, res) => {
     localIp,
     authUser: req.auth?.username || settings.auth.username,
     mustChangePassword: !!settings.auth.mustChangePassword,
+    docker: process.env.DABCAST_DOCKER === '1',   // additive: the page hides what needs the server's desktop (Dablin window)
   });
 });
 
@@ -1335,6 +1336,8 @@ app.post('/api/mux/stop', async (req, res) => {
 });
 
 app.post('/api/dablin/start', (req, res) => {
+  // Docker: no screen nor sound card in the container, the Dablin window cannot open — the web player works
+  if (process.env.DABCAST_DOCKER === '1') return res.status(400).json({ error: 'Not available in Docker (no screen in the container): use the web player' });
   try {
     // Check if dablin_gtk or dablin is installed (Debian 13 may ship as 'dablin')
     let dablinBin = 'dablin_gtk';
