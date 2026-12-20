@@ -1,0 +1,80 @@
+#!/bin/bash
+# DABcast — host side of the updates of the Docker image (see server/src/dockerUpdate.js).
+#
+#   dabcast-docker-updater <folder of docker-compose.yml> [compose service, default dabcast]
+#
+# Started by the systemd path unit that install-updater.sh creates, each time DABcast writes
+# <folder>/data/.docker-update/request.json. Accepts only { action: pull | install, version: X.Y.Z }:
+#   pull     docker pull <image>:X.Y.Z (download while still on air)
+#   install  pull, the image named in docker-compose.yml re-tagged to that version, docker compose up -d; the new
+#            container must stay up 40 s in a row within 120 s, else the previous image is put back (state rolledback).
+# The answer goes to status.json (same folder). Nothing in the request is ever executed.
+set -u
+DIR="${1:?usage: dabcast-docker-updater <compose folder> [service]}"
+SVC="${2:-dabcast}"
+Q="$DIR/data/.docker-update"
+REQ="$Q/request.json"
+WORK="$Q/request.processing"
+ID="" VER="" STAGE="download"
+
+cd "$DIR" || exit 1
+[ -f "$REQ" ] || exit 0
+mv -f "$REQ" "$WORK" || exit 0
+printf '{"version":1,"seen":"%s"}\n' "$(date -u +%FT%TZ)" > "$Q/agent.json"
+
+status() {   # state [error]
+  local err="${2:-}"
+  err="${err//\\/ }"; err="${err//\"/\'}"; err="$(printf '%s' "$err" | tr -d '\000-\037' | cut -c1-300)"
+  printf '{"id":"%s","state":"%s","stage":"%s","version":"%s","error":"%s","at":"%s"}\n' \
+    "$ID" "$1" "$STAGE" "$VER" "$err" "$(date -u +%FT%TZ)" > "$Q/status.json.tmp" && mv -f "$Q/status.json.tmp" "$Q/status.json"
+  echo "dabcast-docker-updater: ${VER:-?} $1${err:+: $err}"
+}
+
+# strict parsing, no jq needed: only these exact shapes are accepted
+ID=$(grep -oE '"id" *: *"[A-Za-z0-9-]{1,64}"' "$WORK" | head -1 | sed -E 's/.*"([A-Za-z0-9-]+)"$/\1/')
+ACTION=$(grep -oE '"action" *: *"(pull|install)"' "$WORK" | head -1 | sed -E 's/.*"([a-z]+)"$/\1/')
+VER=$(grep -oE '"version" *: *"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}"' "$WORK" | head -1 | sed -E 's/.*"([0-9.]+)"$/\1/')
+rm -f "$WORK"
+if [ -z "$ID" ] || [ -z "$ACTION" ] || [ -z "$VER" ]; then status error "invalid request"; exit 1; fi
+
+container() { docker compose ps -q "$SVC" 2>/dev/null | head -1; }
+
+# the image the compose file names (e.g. ghcr.io/dabodr/dabcast:latest), read from the running container
+cid=$(container)
+[ -n "$cid" ] || { status error "container of service '$SVC' not found in $DIR"; exit 1; }
+IMG=$(docker inspect -f '{{.Config.Image}}' "$cid" 2>/dev/null)
+PREV_ID=$(docker inspect -f '{{.Image}}' "$cid" 2>/dev/null)
+LAST="${IMG##*/}"; if [[ "$LAST" == *:* ]]; then REPO="${IMG%:*}"; else REPO="$IMG"; fi   # registry:5000/name has no tag
+[[ "$REPO" == *@* || -z "$REPO" || -z "$PREV_ID" ]] && { status error "image name not usable: $IMG"; exit 1; }
+
+status pulling
+if ! out=$(docker pull -q "$REPO:$VER" 2>&1); then
+  status error "docker pull $REPO:$VER failed: $(printf '%s' "$out" | tail -1)"; exit 1
+fi
+if [ "$ACTION" = pull ]; then status pulled; exit 0; fi
+
+# the compose file keeps its image name: that name now points at the requested version (a later manual
+# 'docker compose pull' still takes the registry's one); the previous image is kept by its id for the rollback
+STAGE=install
+status installing
+back() { docker tag "$PREV_ID" "$IMG" && docker compose up -d "$SVC" >/dev/null 2>&1; }
+if ! out=$( { docker tag "$REPO:$VER" "$IMG" && docker compose up -d "$SVC"; } 2>&1); then
+  back; status error "update to $VER failed, previous image back: $(printf '%s' "$out" | tail -1)"; exit 1
+fi
+
+# the new container must stay running 40 s in a row within 120 s (a crash loop restarts it: StartedAt changes)
+ok=0
+for _ in $(seq 1 24); do
+  sleep 5
+  cid=$(container)
+  [ -n "$cid" ] || continue
+  # Status, not Running: between two restarts of a crash loop Running stays true (Status restarting, old StartedAt)
+  read -r st started < <(docker inspect -f '{{.State.Status}} {{.State.StartedAt}}' "$cid" 2>/dev/null)
+  [ "$st" = running ] || continue
+  up=$(( $(date +%s) - $(date -d "$started" +%s 2>/dev/null || date +%s) ))
+  if [ "$up" -ge 40 ]; then ok=1; break; fi
+done
+if [ "$ok" = 1 ]; then status done; exit 0; fi
+back
+status rolledback "v$VER did not stay up, previous image back"
+exit 5

@@ -29,8 +29,25 @@ docker compose pull && docker compose up -d
 
 The one-click update and the automatic updates of the web page are turned off in the container
 (`DABCAST_DOCKER=1`): a package installed inside the container would be lost when it is recreated.
-The update window shows the command above instead. The multiplex stops while the container is
+The update window shows the command above instead, unless the host updater below is installed. The multiplex stops while the container is
 recreated (a few seconds) and goes back on air by itself when *Start mux at boot* is ON.
+
+### Update from the web page (optional)
+
+To use the *Update* button and the automatic updates of the page (⚙ Settings) as with the .deb, install the
+small host updater once, from the folder of `docker-compose.yml`:
+
+```sh
+curl -fsSLO https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/install-updater.sh
+sudo bash install-updater.sh            # sudo bash install-updater.sh --remove   to take it away
+```
+
+It installs `/usr/local/sbin/dabcast-docker-updater` and two systemd units (`dabcast-docker-update.path` / `.service`).
+DABcast writes a request (`data/.docker-update/request.json`: pull or install, an official X.Y.Z only); the host
+pulls `<image>:X.Y.Z` (ON AIR: while still broadcasting), points the image name of the compose file at it and runs
+`docker compose up -d`. The new container must stay up 40 s within 2 min, else the previous image is put back.
+The container never gets access to the Docker engine. Keep `image: …:latest` in the compose file: a manual
+`docker compose pull` still works the usual way.
 
 Pin a version (`image: ghcr.io/dabodr/dabcast:1.29.0`) to choose when to change. Watchtower-like
 tools update without warning: not advised on a transmitter on air.
