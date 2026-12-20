@@ -92,6 +92,7 @@ sudo bash install-updater.sh          # sudo bash install-updater.sh --remove   
         <div class="install-block">
           <div class="install-label">Update by hand (without the host updater)</div>
           <pre><code>docker compose pull &amp;&amp; docker compose up -d
+docker image prune -f      # removes the previous version (~1.6 GB), no longer used
 # The multiplex stops a few seconds and goes back on air by itself when "Start mux at boot" is ON</code></pre>
         </div>
 
