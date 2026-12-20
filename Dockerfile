@@ -34,8 +34,9 @@ RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.li
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
       gstreamer1.0-plugins-ugly gstreamer1.0-libav \
       vlc-bin vlc-plugin-base \
-      soapysdr-tools soapysdr0.8-module-hackrf hackrf \
-      alsa-utils iproute2 procps ca-certificates tzdata tini \
+      soapysdr-tools soapysdr0.8-module-all soapysdr0.8-module-hackrf soapysdr0.8-module-lms7 \
+      soapysdr0.8-module-bladerf hackrf limesuite bladerf \
+      alsa-utils iproute2 procps psmisc ca-certificates tzdata tini \
  && rm -rf /var/lib/apt/lists/*
 
 # Same layout as the .deb (/opt/dabcast/{web,defaults}); the server runs from /opt/dabcast/server
