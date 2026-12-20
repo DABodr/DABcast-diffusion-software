@@ -62,7 +62,9 @@
         <div class="install-block">
           <div class="install-label">1. Install Docker (Debian, Ubuntu, Raspberry Pi OS)</div>
           <pre><code>curl -fsSL https://get.docker.com | sudo sh
-sudo usermod -aG docker $USER      # then log out and in again</code></pre>
+sudo usermod -aG docker $USER      # then log out and in again
+# Docker from the Ubuntu packages (docker.io) instead? Add the Compose plugin:
+#   sudo apt install docker-compose-v2      (else: "unknown shorthand flag: 'd' in -d")</code></pre>
         </div>
 
         <div class="install-block">
@@ -84,9 +86,12 @@ docker compose up -d
 
         <div class="install-block">
           <div class="install-label">3. Optional — update from the web page</div>
-          <pre><code># Once, from the folder of docker-compose.yml
+          <pre><code># Once, from the folder of docker-compose.yml (host with systemd)
+cd dabcast
 curl -fsSLO https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/install-updater.sh
-sudo bash install-updater.sh          # sudo bash install-updater.sh --remove   to take it away</code></pre>
+sudo bash install-updater.sh          # sudo bash install-updater.sh --remove   to take it away
+# Elsewhere: sudo bash install-updater.sh /path/to/dabcast
+# Then the Update window of the page offers "Download &amp; Install" (and automatic updates in Settings)</code></pre>
         </div>
 
         <div class="install-block">

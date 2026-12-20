@@ -15,6 +15,10 @@ curl -O https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main
 docker compose up -d
 ```
 
+`docker compose` is the Compose v2 plugin. Docker installed with `curl -fsSL https://get.docker.com | sudo sh` has it.
+Docker from the distribution packages may not: on Ubuntu (`docker.io`) add `sudo apt install docker-compose-v2`
+(without it: `unknown shorthand flag: 'd' in -d`). The old `docker-compose` 1.x command is not supported.
+
 Web page: `http://<machine>:9090` (admin / dabcast, a new password is asked at the first login).
 Everything that must be kept (settings, presets, logos, logs) is in `./data` (`/var/lib/dabcast` in the container).
 
@@ -36,9 +40,11 @@ recreated (a few seconds) and goes back on air by itself when *Start mux at boot
 ### Update from the web page (optional)
 
 To use the *Update* button and the automatic updates of the page (⚙ Settings) as with the .deb, install the
-small host updater once, from the folder of `docker-compose.yml`:
+small host updater once, from the folder of `docker-compose.yml` (or give that folder as argument:
+`sudo bash install-updater.sh /path/to/dabcast`). The host needs systemd.
 
 ```sh
+cd dabcast
 curl -fsSLO https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/install-updater.sh
 sudo bash install-updater.sh            # sudo bash install-updater.sh --remove   to take it away
 ```
