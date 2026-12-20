@@ -1,0 +1,11 @@
+.git
+.github
+**/node_modules
+dist
+data/logs
+data/runtime
+data/settings.json
+data/license*.json
+data/.*
+docs
+webpage

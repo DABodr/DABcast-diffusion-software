@@ -1,0 +1,32 @@
+# DABcast — one instance (production)
+#
+#   docker compose up -d                              start (and at every boot: restart unless-stopped)
+#   docker compose pull && docker compose up -d       update to the newest image (settings kept)
+#   docker compose logs -f                            follow the logs
+#
+# Web interface: http://<this machine>:9090 (admin / dabcast, a new password is asked at first login)
+
+services:
+  dabcast:
+    image: ghcr.io/dabodr/dabcast:latest      # or a fixed version, e.g. ghcr.io/dabodr/dabcast:1.29.0
+    container_name: dabcast
+    restart: unless-stopped
+    # Host network: the transmitter outputs (EDI / ZMQ / ETI towards EasyDAB or a modulator), SRT listeners,
+    # AES67 multicast and the ODR tools' ports work as with the .deb, nothing to publish one by one.
+    network_mode: host
+    environment:
+      TZ: Europe/Paris                         # schedules (reports, automatic Start, EPG) use local time
+      # PORT: 9090                             # web interface port (8080 is often lighttpd)
+    volumes:
+      - ./data:/var/lib/dabcast                # settings, presets, logos, logs: everything to back up
+    # odr-dabmux / odr-dabmod ask for real-time priority (fewer dropouts on a busy machine, e.g. a Pi)
+    cap_add:
+      - SYS_NICE
+    ulimits:
+      rtprio: 99
+    # DABcast stops the ODR chain cleanly on SIGTERM (odr-dabmod releases the SDR): give it time
+    stop_grace_period: 20s
+    # Uncomment what this machine uses:
+    # devices:
+    #   - /dev/snd:/dev/snd                    # sound card input (ALSA)
+    #   - /dev/bus/usb:/dev/bus/usb            # HackRF / other USB SDR (local modulator)

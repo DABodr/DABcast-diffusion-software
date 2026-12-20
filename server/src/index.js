@@ -2997,11 +2997,15 @@ async function loadReleaseInfo(force = false) {
     }
     return _releaseCache;
 }
+// Docker image (DABCAST_DOCKER=1, set by the Dockerfile): the package cannot be installed in the container
+// (lost when it is recreated) — the image is replaced instead. Additive `docker` field for the page.
+const IN_DOCKER = process.env.DABCAST_DOCKER === '1';
+const DOCKER_UPDATE_HINT = 'Running in Docker: update by replacing the image (docker compose pull && docker compose up -d)';
 app.get('/api/update/check', async (req, res) => {
   try {
-    res.json(await loadReleaseInfo(Boolean(req.query.force)));
+    res.json({ ...(await loadReleaseInfo(Boolean(req.query.force))), docker: IN_DOCKER });
   } catch (_) {
-    res.json({ latestVersion: null, releaseUrl: null, assets: [] });
+    res.json({ latestVersion: null, releaseUrl: null, assets: [], docker: IN_DOCKER });
   }
 });
 
@@ -3013,6 +3017,7 @@ app.get('/api/update/progress', (req, res) => {
 });
 
 app.post('/api/update/apply', async (req, res) => {
+  if (IN_DOCKER) return res.status(400).json({ error: DOCKER_UPDATE_HINT });
   if (_updateState.status !== 'idle' && _updateState.status !== 'error') {
     return res.status(409).json({ error: 'Update already in progress' });
   }
@@ -3159,6 +3164,7 @@ function saveAutoUpdate(patch) {
 }
 let autoLastDay = null, autoBusy = false;
 async function autoUpdateTick(now = new Date()) {
+  if (IN_DOCKER) return;   // never installs a package in the container
   const cfg = normalizeAutoUpdate(settings.autoUpdate);
   if (autoBusy || !isDue(cfg, now, autoLastDay)) return;
   autoLastDay = dayKey(now);
@@ -3228,14 +3234,15 @@ function autoUpdateAfterRestart() {
 autoUpdateAfterRestart();
 app.get('/api/update/auto', (req, res) => {
   res.json({ ...normalizeAutoUpdate(settings.autoUpdate), last: settings.autoUpdateLast || null, current: APP_VER,
-    serverTime: new Date().toTimeString().slice(0, 5) });
+    serverTime: new Date().toTimeString().slice(0, 5), docker: IN_DOCKER });
 });
 app.put('/api/update/auto', (req, res) => {
   const b = req.body || {};
+  if (IN_DOCKER && b.enabled === true) return res.status(400).json({ error: DOCKER_UPDATE_HINT });
   saveAutoUpdate({ enabled: b.enabled === true, time: b.time, days: b.days, delayDays: b.delayDays });
   const c = normalizeAutoUpdate(settings.autoUpdate);
   logger.line('update', `Automatic updates ${c.enabled ? `on: ${c.time}, days ${c.days.join(',')}, releases older than ${c.delayDays} day(s)` : 'off'}`);
-  res.json({ ...c, last: settings.autoUpdateLast || null, current: APP_VER, serverTime: new Date().toTimeString().slice(0, 5) });
+  res.json({ ...c, last: settings.autoUpdateLast || null, current: APP_VER, serverTime: new Date().toTimeString().slice(0, 5), docker: IN_DOCKER });
 });
 
 const listenHost = process.env.HOST || settings.host || '0.0.0.0';

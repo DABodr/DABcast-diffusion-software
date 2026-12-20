@@ -1948,7 +1948,7 @@ async function checkForUpdate() {
       if ((latest[i] || 0) > (current[i] || 0)) { newer = true; break; }
       if ((latest[i] || 0) < (current[i] || 0)) break;
     }
-    _updateInfo = { updateAvailable: newer, latestVersion: data.latestVersion, releaseUrl: data.releaseUrl, releaseNotes: data.releaseNotes || null };
+    _updateInfo = { updateAvailable: newer, latestVersion: data.latestVersion, releaseUrl: data.releaseUrl, releaseNotes: data.releaseNotes || null, docker: !!data.docker };
     if (newer) render();
   } catch (_) { /* non-critical */ }
 }
@@ -4653,7 +4653,7 @@ function renderAboutUpdateRow(container) {
     return;
   }
   if (_updateInfo.updateAvailable) {
-    container.innerHTML = `<button type="button" class="about-update-badge new" id="btnAboutUpdate">↑ v${esc(_updateInfo.latestVersion)} available — click to update</button>`;
+    container.innerHTML = `<button type="button" class="about-update-badge new" id="btnAboutUpdate">↑ v${esc(_updateInfo.latestVersion)} available — click to ${_updateInfo.docker ? 'see how to update' : 'update'}</button>`;
     container.querySelector('#btnAboutUpdate')?.addEventListener('click', () => {
       dlgAbout.close();
       showUpdateDialog();
@@ -4801,7 +4801,7 @@ $('#btnCheckUpdate')?.addEventListener('click', async () => {
         if (latest[i] > current[i]) { newer = true; break; }
         if (latest[i] < current[i]) break;
       }
-      _updateInfo = { updateAvailable: newer, latestVersion: data.latestVersion, releaseUrl: data.releaseUrl, releaseNotes: data.releaseNotes || null };
+      _updateInfo = { updateAvailable: newer, latestVersion: data.latestVersion, releaseUrl: data.releaseUrl, releaseNotes: data.releaseNotes || null, docker: !!data.docker };
       renderAboutUpdateRow(row);
       render();
     }
@@ -4948,6 +4948,7 @@ function showAuth() {
 const AU_DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 function renderAutoUpdate(c) {
   $('#au_on').checked = c.enabled;
+  $('#au_on').disabled = !!c.docker;   // Docker: updates = a new image (docker compose pull), never a package
   $('#au_time').value = c.time;
   $('#au_delay').value = String(c.delayDays);
   $('#au_days').innerHTML = AU_DAYS.map((d, i) => `<label><input type="checkbox" data-au-day="${i + 1}" ${c.days.includes(i + 1) ? 'checked' : ''}> ${d}</label>`).join('');
@@ -4957,6 +4958,7 @@ function renderAutoUpdate(c) {
   const l = c.last;
   $('#autoUpdLast').innerHTML = [
     `Installed: v${esc(c.current)}`,
+    c.docker ? 'Running in Docker: automatic updates are not available here — replace the image (docker compose pull && docker compose up -d)' : '',
     l ? `<span class="${l.ok ? 'sys-ok' : 'sys-bad'}">Last automatic update (${esc(new Date(l.at).toLocaleString())}): ${esc(l.message)}</span>` : '',
     c.skip.length ? `Never installed again (rolled back): ${c.skip.map((v) => `v${esc(v)}`).join(', ')}` : '',
   ].filter(Boolean).join('<br>');
@@ -5400,7 +5402,10 @@ function showUpdateDialog() {
   if (sub) sub.textContent = `A new version of DABcast is available (v${_updateInfo.latestVersion})`;
   const warn = $('#updateOnAirWarning');
   const onAir = !!STATE?.muxRunning;
-  if (warn) warn.classList.toggle('hidden', !onAir);   // ON AIR: allowed, the server stops and restarts the mux
+  const docker = !!_updateInfo.docker;   // Docker: the image is replaced, nothing installed from the page
+  if (warn) warn.classList.toggle('hidden', !onAir || docker);   // ON AIR: allowed, the server stops and restarts the mux
+  $('#updateDockerNote')?.classList.toggle('hidden', !docker);
+  $('#btnUpdateStart')?.classList.toggle('hidden', docker);
   const changelogEl = $('#updateChangelog');
   if (changelogEl) {
     if (_updateInfo.releaseNotes) {

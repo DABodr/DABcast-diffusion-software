@@ -1,0 +1,49 @@
+# DABcast — production + test on the same machine
+#
+# Two independent containers: the test one runs another version (a release candidate, a PR build)
+# on its own data, without touching the one on air.
+#
+#   docker compose -f docker-compose.prod-test.yml up -d
+#   docker compose -f docker-compose.prod-test.yml pull dabcast-test && \
+#     docker compose -f docker-compose.prod-test.yml up -d dabcast-test     update the test one only
+#   docker compose -f docker-compose.prod-test.yml rm -sf dabcast-test      remove the test one
+#
+# Production: http://<this machine>:9090   Test: http://<this machine>:9190
+#
+# !! The test instance must never feed the transmitter. It runs on a separate (bridge) network: the
+# ODR tools' ports do not clash with production and nothing reaches it from outside except its web
+# page. But it can still SEND: after copying the production data into ./data-test, open the
+# Multiplex panel of the test instance and turn OFF every output pointing at the transmitter
+# (EDI / ZMQ push, SRT…) before pressing Start.
+
+services:
+  dabcast:
+    image: ghcr.io/dabodr/dabcast:${DABCAST_TAG:-latest}
+    container_name: dabcast
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - ./data:/var/lib/dabcast
+    cap_add: [SYS_NICE]
+    ulimits:
+      rtprio: 99
+    stop_grace_period: 20s
+    # devices:
+    #   - /dev/snd:/dev/snd
+    #   - /dev/bus/usb:/dev/bus/usb
+
+  dabcast-test:
+    # the version to try, e.g. DABCAST_TEST_TAG=1.29.0, or a local build: docker build -t dabcast:pr .
+    image: ${DABCAST_TEST_IMAGE:-ghcr.io/dabodr/dabcast}:${DABCAST_TEST_TAG:-latest}
+    container_name: dabcast-test
+    restart: "no"                              # not started again at boot
+    ports:
+      - "9190:9090"                            # web page only
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - ./data-test:/var/lib/dabcast           # its own data (cp -a data data-test to test with the real config)
+    stop_grace_period: 20s
+    # no devices: the sound cards and the SDR stay with production
