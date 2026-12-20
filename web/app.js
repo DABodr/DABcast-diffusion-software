@@ -5470,6 +5470,7 @@ $('#btnUpdateStart')?.addEventListener('click', async () => {
   // Poll progress until restarting or error
   let _netErrCount = 0;
   let _sawInstalling = false;
+  const _updStart = Date.now();
   _updatePollingTimer = setInterval(async () => {
     try {
       const prog = await api('/api/update/progress');
@@ -5477,7 +5478,9 @@ $('#btnUpdateStart')?.addEventListener('click', async () => {
       if (prog.status === 'stopping') {
         _setUpdateProgress('Stopping the multiplex…', 0);
       } else if (prog.status === 'downloading') {
-        _setUpdateProgress(`Downloading… (${prog.progress}%)`, prog.progress);
+        const sec = Math.round((Date.now() - _updStart) / 1000);
+        // Docker: the host downloads the image, no percentage (0 %): show the time spent instead
+        _setUpdateProgress(prog.progress ? `Downloading… (${prog.progress}%)` : `Downloading… (${sec >= 60 ? Math.floor(sec / 60) + ' min ' : ''}${sec % 60} s)`, prog.progress);
       } else if (prog.status === 'installing') {
         _sawInstalling = true;
         _setUpdateProgress('Installing…', 100);

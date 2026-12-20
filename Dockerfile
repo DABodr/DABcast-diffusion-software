@@ -13,13 +13,6 @@
 
 FROM node:24-trixie-slim
 
-ARG DABCAST_VERSION=dev
-LABEL org.opencontainers.image.title="DABcast" \
-      org.opencontainers.image.description="DAB+ multiplex manager (web UI for ODR-mmbTools)" \
-      org.opencontainers.image.source="https://github.com/DABodr/DABcast-diffusion-software" \
-      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
-      org.opencontainers.image.version="${DABCAST_VERSION}"
-
 # odr-audioenc is in Debian 'non-free' (fdk-aac): enable it, as install-tools.sh does on trixie.
 # odr-dabmux / odr-padenc / odr-dabmod from trixie-backports (newer than trixie: dabmux 5.5, padenc 3.1,
 # dabmod 3.2); only these three are taken from there (-t), everything else stays on trixie.
@@ -48,6 +41,15 @@ COPY server/src ./src
 COPY web /opt/dabcast/web
 COPY data/presets/demo.json /opt/dabcast/defaults/demo.json
 COPY data/mot/F001 /opt/dabcast/defaults/mot/F001
+
+# Version label last: an ARG declared before a RUN is part of its cache key, so the 900 MB
+# packages layer was rebuilt (and downloaded again by every installation) at each release.
+ARG DABCAST_VERSION=dev
+LABEL org.opencontainers.image.title="DABcast" \
+      org.opencontainers.image.description="DAB+ multiplex manager (web UI for ODR-mmbTools)" \
+      org.opencontainers.image.source="https://github.com/DABodr/DABcast-diffusion-software" \
+      org.opencontainers.image.licenses="AGPL-3.0-or-later" \
+      org.opencontainers.image.version="${DABCAST_VERSION}"
 
 ENV NODE_ENV=production \
     DABCAST_DOCKER=1 \
