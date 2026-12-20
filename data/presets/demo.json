@@ -17,15 +17,16 @@
         "bitrateKbps": 88,
         "protectionLevel": 3,
         "eepMode": "A",
-        "padSize": 58
+        "padSize": 40
       },
       "input": {
         "mode": "GSTREAMER",
         "uri": "http://relay.publicdomainradio.org/classical.mp3",
         "backupUri": "",
-        "zmqBuffer": 40,
-        "zmqPrebuffering": 20,
-        "encoderBufferMs": 200
+        "zmqBuffer": 80,
+        "zmqPrebuffering": 40,
+        "encoderBufferMs": 200,
+        "dropoutBufferSec": 15
       },
       "audio": {
         "channels": 2,
@@ -65,6 +66,7 @@
         "titleKey": "title",
         "slsKey": "slide",
         "defaultDls": "Public Domain Classical - via DABcast",
+        "logoRotateSec": 20,
         "slsUrl": null,
         "slsBackColor": "",
         "slsFontColor": "",
