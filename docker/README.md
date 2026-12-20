@@ -25,6 +25,7 @@ Moving from the .deb: stop the service (`sudo systemctl disable --now dabcast`),
 
 ```sh
 docker compose pull && docker compose up -d
+docker image prune -f        # removes the previous version (~1.6 GB), no longer used
 ```
 
 The one-click update and the automatic updates of the web page are turned off in the container
@@ -46,6 +47,7 @@ It installs `/usr/local/sbin/dabcast-docker-updater` and two systemd units (`dab
 DABcast writes a request (`data/.docker-update/request.json`: pull or install, an official X.Y.Z only); the host
 pulls `<image>:X.Y.Z` (ON AIR: while still broadcasting), points the image name of the compose file at it and runs
 `docker compose up -d`. The new container must stay up 40 s within 2 min, else the previous image is put back.
+Then the other versions of the image are removed (~1.6 GB each); one used by another container is kept.
 The container never gets access to the Docker engine. Keep `image: …:latest` in the compose file: a manual
 `docker compose pull` still works the usual way.
 

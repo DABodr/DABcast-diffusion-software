@@ -62,6 +62,19 @@ if ! out=$( { docker tag "$REPO:$VER" "$IMG" && docker compose up -d "$SVC"; } 2
   back; status error "update to $VER failed, previous image back: $(printf '%s' "$out" | tail -1)"; exit 1
 fi
 
+# Disk: each version is ~1.6 GB. Once the outcome is known, remove the other images of this repository
+# (previous versions, the one rolled back). An image used by another container (a test instance, even
+# stopped) is refused by 'docker image rm' and kept. Never after a pull alone: that image waits for its install.
+prune() {
+  local keep; keep=$(docker inspect -f '{{.Image}}' "$(container)" 2>/dev/null)
+  [ -n "$keep" ] || return 0
+  docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$REPO" | while read -r ref id; do
+    [ "$id" = "$keep" ] && continue
+    [[ "$ref" == *:"<none>" ]] && ref=$id
+    docker image rm "$ref" >/dev/null 2>&1 || true
+  done
+}
+
 # the new container must stay running 40 s in a row within 120 s (a crash loop restarts it: StartedAt changes)
 ok=0
 for _ in $(seq 1 24); do
@@ -74,7 +87,8 @@ for _ in $(seq 1 24); do
   up=$(( $(date +%s) - $(date -d "$started" +%s 2>/dev/null || date +%s) ))
   if [ "$up" -ge 40 ]; then ok=1; break; fi
 done
-if [ "$ok" = 1 ]; then status done; exit 0; fi
+if [ "$ok" = 1 ]; then status done; prune; exit 0; fi
 back
 status rolledback "v$VER did not stay up, previous image back"
+prune
 exit 5
