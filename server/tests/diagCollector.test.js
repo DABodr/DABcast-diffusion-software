@@ -36,6 +36,8 @@ test('/proc and /sys parsers', () => {
   assert.equal(throttleText(0x5), 'under-voltage, throttled');
   assert.equal(fillMs(8640, 48), 1440);
   assert.equal(fillMs(-1, 48), null);
+  assert.equal(fillMs(18446744073709551615, 88), null);   // odr-dabmux 'no measure yet' (SIZE_MAX) while NoData
+  assert.equal(fillMs(20064, 88), 1824);
 });
 
 test('log lines → events (underruns come from the counters, not from the log)', () => {

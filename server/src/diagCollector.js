@@ -149,8 +149,10 @@ export function throttleText(v) {
   return bits.filter(([b]) => v & b).map(([, t]) => t).join(', ');
 }
 
-// odr-dabmux fill (bytes) → ms of audio: bytes × 8 / kbit/s
-export const fillMs = (bytes, kbps) => (Number.isFinite(bytes) && bytes >= 0 && kbps > 0 ? bytes * 8 / kbps : null);
+// odr-dabmux fill (bytes) → ms of audio: bytes × 8 / kbit/s. Before its first data an input reports
+// min_fill = SIZE_MAX (2^64 − 1, 'no measure yet'): anything above 1e9 bytes is not a fill → null
+// (was 1.7e18 ms in the export and a false 'sudden buffer drop' hint at the first real value).
+export const fillMs = (bytes, kbps) => (Number.isFinite(bytes) && bytes >= 0 && bytes <= 1e9 && kbps > 0 ? bytes * 8 / kbps : null);
 
 // log line → diagnostic event (or null). Underruns come from the dabmux counters, not from the log.
 export function classifyLogEvent({ level, scope, message }) {
