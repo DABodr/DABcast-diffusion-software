@@ -2,7 +2,7 @@
 
 One image for amd64 and arm64 (Raspberry Pi OS 64-bit), based on Debian 13 "trixie":
 Node.js 24 + the DABcast server and web page + the ODR-mmbTools from the Debian archive
-(`odr-dabmux`, `odr-audioenc` from *non-free*, `odr-padenc`, `odr-dabmod`), dablin, ffmpeg,
+(`odr-dabmux`, `odr-padenc`, `odr-dabmod` from *trixie-backports*, `odr-audioenc` from *non-free*), dablin, ffmpeg,
 srt-tools, ImageMagick, GStreamer / VLC decoders, SoapySDR + HackRF.
 
 Published with each release as `ghcr.io/dabodr/dabcast:<version>` and `:latest`.

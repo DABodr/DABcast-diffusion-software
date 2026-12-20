@@ -20,11 +20,16 @@ LABEL org.opencontainers.image.title="DABcast" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later" \
       org.opencontainers.image.version="${DABCAST_VERSION}"
 
-# odr-audioenc is in Debian 'non-free' (fdk-aac): enable it, as install-tools.sh does on trixie
+# odr-audioenc is in Debian 'non-free' (fdk-aac): enable it, as install-tools.sh does on trixie.
+# odr-dabmux / odr-padenc / odr-dabmod from trixie-backports (newer than trixie: dabmux 5.5, padenc 3.1,
+# dabmod 3.2); only these three are taken from there (-t), everything else stays on trixie.
 RUN sed -i 's/^Components: main$/Components: main non-free/' /etc/apt/sources.list.d/debian.sources \
+ && printf 'Types: deb\nURIs: http://deb.debian.org/debian\nSuites: trixie-backports\nComponents: main\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
+      > /etc/apt/sources.list.d/backports.sources \
  && apt-get update \
+ && apt-get install -y --no-install-recommends -t trixie-backports odr-dabmux odr-padenc odr-dabmod \
  && apt-get install -y --no-install-recommends \
-      odr-dabmux odr-audioenc odr-padenc odr-dabmod \
+      odr-audioenc \
       dablin ffmpeg srt-tools imagemagick \
       gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad \
       gstreamer1.0-plugins-ugly gstreamer1.0-libav \
@@ -45,8 +50,9 @@ COPY data/mot/F001 /opt/dabcast/defaults/mot/F001
 
 ENV NODE_ENV=production \
     DABCAST_DOCKER=1 \
-    DABCAST_DATA_DIR=/var/lib/dabcast \
-    PORT=9090
+    DABCAST_DATA_DIR=/var/lib/dabcast
+# No PORT here: DABcast listens on 9090 by default and the port stays changeable from its settings
+# (a PORT variable locks it; set one in the compose file only to force a port)
 
 VOLUME ["/var/lib/dabcast"]
 EXPOSE 9090
