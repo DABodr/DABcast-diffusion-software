@@ -19,6 +19,14 @@ services:
       # PORT: 9090                             # web interface port (8080 is often lighttpd)
     volumes:
       - ./data:/var/lib/dabcast                # settings, presets, logos, logs: everything to back up
+      # Hardware: sound cards (ALSA input) and USB SDRs (HackRF, LimeSDR, BladeRF…), also when plugged in
+      # after the container started. A machine without them (VPS) still starts: Docker creates empty folders.
+      # No hardware access wanted: remove the two /dev lines and the device_cgroup_rules block below.
+      - /dev/snd:/dev/snd
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules:
+      - 'c 116:* rmw'                          # sound cards (ALSA)
+      - 'c 189:* rmw'                          # USB devices (SDR)
     # odr-dabmux / odr-dabmod ask for real-time priority (fewer dropouts on a busy machine, e.g. a Pi)
     cap_add:
       - SYS_NICE
@@ -26,7 +34,3 @@ services:
       rtprio: 99
     # DABcast stops the ODR chain cleanly on SIGTERM (odr-dabmod releases the SDR): give it time
     stop_grace_period: 20s
-    # Uncomment what this machine uses:
-    # devices:
-    #   - /dev/snd:/dev/snd                    # sound card input (ALSA)
-    #   - /dev/bus/usb:/dev/bus/usb            # HackRF / other USB SDR (local modulator)

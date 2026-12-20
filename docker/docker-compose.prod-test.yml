@@ -26,13 +26,13 @@ services:
       TZ: Europe/Paris
     volumes:
       - ./data:/var/lib/dabcast
+      - /dev/snd:/dev/snd                      # sound cards and USB SDRs, also plugged in later
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules: ['c 116:* rmw', 'c 189:* rmw']
     cap_add: [SYS_NICE]
     ulimits:
       rtprio: 99
     stop_grace_period: 20s
-    # devices:
-    #   - /dev/snd:/dev/snd
-    #   - /dev/bus/usb:/dev/bus/usb
 
   dabcast-test:
     # the version to try, e.g. DABCAST_TEST_TAG=1.29.0, or a local build: docker build -t dabcast:pr .

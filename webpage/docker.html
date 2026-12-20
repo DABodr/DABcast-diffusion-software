@@ -74,15 +74,16 @@ docker compose up -d
         </div>
 
         <div class="install-block">
-          <div class="install-label">3. Optional — sound card or USB SDR (HackRF, LimeSDR…)</div>
-          <pre><code># In docker-compose.yml, uncomment the devices you use, then: docker compose up -d
-    devices:
-      - /dev/snd:/dev/snd            # sound card input (ALSA)
-      - /dev/bus/usb:/dev/bus/usb    # HackRF / other USB SDR</code></pre>
+          <div class="install-label">Sound card and USB SDR (HackRF, LimeSDR…) — ready by default</div>
+          <pre><code># The compose file gives the container the sound cards and USB SDRs, also when plugged in after the start.
+# A machine without them (VPS) starts the same. No hardware wanted: remove these lines from docker-compose.yml
+      - /dev/snd:/dev/snd
+      - /dev/bus/usb:/dev/bus/usb
+    device_cgroup_rules: [...]</code></pre>
         </div>
 
         <div class="install-block">
-          <div class="install-label">4. Optional — update from the web page</div>
+          <div class="install-label">3. Optional — update from the web page</div>
           <pre><code># Once, from the folder of docker-compose.yml
 curl -fsSLO https://raw.githubusercontent.com/DABodr/DABcast-diffusion-software/main/docker/install-updater.sh
 sudo bash install-updater.sh          # sudo bash install-updater.sh --remove   to take it away</code></pre>

@@ -65,7 +65,8 @@ Read the warning at the top of the file: turn the transmitter outputs OFF in the
 
 - `network_mode: host` (production): EDI / ZMQ / ETI outputs, SRT listeners, AES67 multicast and the
   ODR tools' local ports behave exactly as with the .deb.
-- Sound card / SDR: uncomment `devices:` (`/dev/snd`, `/dev/bus/usb`).
+- Sound cards and USB SDRs are available by default (`/dev/snd`, `/dev/bus/usb` mounted + `device_cgroup_rules`),
+  also when plugged in after the start; a machine without them still starts. Remove those lines to give no hardware access.
 - Real-time priority of odr-dabmux / odr-dabmod: `cap_add: SYS_NICE` + `ulimits: rtprio: 99`.
 - Stop: `tini` is PID 1, DABcast receives SIGTERM and stops the ODR chain cleanly (`stop_grace_period: 20s`).
 - Not available in the container: *Restart DABcast* from the page (use `docker compose restart`),
