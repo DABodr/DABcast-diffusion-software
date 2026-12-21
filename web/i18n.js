@@ -1,31 +1,40 @@
-// DABcast — interface language (English / French). Display only: the English text written by
-// index.html / app.js / login.js is the key of i18n-fr.js; a text with no translation stays in English.
-// Language: ?lang=fr|en (kept in localStorage 'dabcast.lang'), else the browser's language.
-// Never translated: user content (station names, DLS, logs, stream titles…) and server messages.
+// DABcast — interface language. Display only: the English text written by index.html / app.js / login.js
+// is the key of web/i18n-<code>.js; a text with no translation stays in English.
+// Language: ?lang=<code> (kept in localStorage 'dabcast.lang'), else the first browser language in LANGS.
+// Never translated: user content (station names, DLS, logs, stream titles…), the log, ODR tools' output.
+// New language: tools/i18n/README.md (dictionary web/i18n-<code>.js + one line in LANGS).
 (() => {
+  // Languages offered (code → own name). 'en' = the interface as written, no dictionary.
+  const LANGS = { en: 'English', fr: 'Français' };
   const q = new URLSearchParams(location.search).get('lang');
-  if (q === 'fr' || q === 'en') localStorage.setItem('dabcast.lang', q);
-  const lang = localStorage.getItem('dabcast.lang') || ((navigator.language || '').slice(0, 2) === 'fr' ? 'fr' : 'en');
+  if (LANGS[q]) localStorage.setItem('dabcast.lang', q);
+  const saved = localStorage.getItem('dabcast.lang');
+  const browser = (navigator.languages?.length ? navigator.languages : [navigator.language || ''])
+    .map((l) => String(l).slice(0, 2).toLowerCase()).find((c) => LANGS[c]);
+  const lang = LANGS[saved] ? saved : (browser || 'en');
 
-  // Settings dialog: language selector (works in both languages)
+  // Settings dialog: language selector, built from LANGS (works in every language)
   const bindSelect = () => {
     const sel = document.getElementById('s_lang');
     if (!sel) return;
+    sel.innerHTML = '';
+    for (const [code, name] of Object.entries(LANGS)) sel.add(new Option(name, code));
     sel.value = lang;
     sel.addEventListener('change', () => { localStorage.setItem('dabcast.lang', sel.value); location.reload(); });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindSelect); else bindSelect();
 
-  window.DABCAST_I18N = { lang, start: () => {}, t: (s) => s };
-  if (lang !== 'fr') return;
-  document.documentElement.lang = 'fr';
+  window.DABCAST_I18N = { lang, langs: LANGS, start: () => {}, t: (s) => s };
+  if (lang === 'en') return;
+  document.documentElement.lang = lang;
 
   // Elements holding user content or raw server text: left as they are
   const SKIP = 'script, style, pre, textarea, code, [translate="no"], .ps, .dls-text, .stream-title, .spi-ps, .sl-name, .sl-dls, '
     + '.pl-name, .pl-dls, .pl-meta, .lv-name, .svc-actbar-name, .meta-live-dls, .sys-ver, [data-pl], .pending-head b, #logoManageServiceName';
   const ATTRS = ['title', 'placeholder', 'aria-label', 'data-detail'];
 
-  window.DABCAST_I18N.start = (FR) => {
+  // Called by the dictionary file: start(dictionary, { same: [...], patterns: (tr, dict) => [[regexp, replacement], …] })
+  window.DABCAST_I18N.start = (FR, opts = {}) => {
     // Patterns: '{0} s ago' → /^(.*?) s ago$/, tried only when the text holds its longest fixed part
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const TPL = [];
@@ -39,22 +48,6 @@
       TPL.push({ re, anchor, order, fr, glued: /\}\{/.test(en) });   // '{1}{2}': split point ambiguous
     }
     TPL.sort((a, b) => b.anchor.length - a.anchor.length);
-    // Hand-written patterns (texts built from several pieces)
-    const RX = [
-      [/^(.*) \| (\d+) transmitters?: (.*)$/, (m, a, n, l) => `${a} | ${n} émetteur${n > 1 ? 's' : ''} : ${l}`],
-      [/^enabled \/ (\d+)$/, 'actifs / $1'],
-      [/^running \/ (\d+)$/, 'en marche / $1'],
-      [/^Disk ([\d.]+ G) free$/, 'Disque $1 libres'],
-      [/^([\d.]+) GB free$/, '$1 Go libres'],
-      [/^DLS text · (\d+) cover art$/, 'texte DLS · $1 pochettes'],
-      [/^healthy · (\d+) glitching · (\d+) no audio$/, 'sains · $1 instables · $2 sans son'],
-      [/^(\d+) warning · (\d+) error · (\d+) mux input$/, '$1 alerte · $2 erreur · $3 entrée mux'],
-      [/^Start mux at boot · (ON|OFF)$/, 'Démarrage auto · $1'],
-      [/^buffer (.*)$/, (m, v) => `tampon ${tr(v)}`],
-      [/^Language (0x[0-9A-F]{2} - .*)$/, (m, l) => `Langue ${FR[l] || l}`],
-      [/^([A-Za-z. ]{1,24}): (.*)$/, (m, k, v) => { const tk = FR[k] ?? k; const tv = tr(v); return tk !== k || tv !== v ? `${tk} : ${tv}` : m; }],   // stat card details "Title: value · sub"
-      [/^(.+) \(([^()]+)\)$/, (m, k, u) => (FR[k] !== undefined ? `${FR[k]} (${u})` : m)],   // chart title + unit
-    ];
     const tpl = (s) => {
       for (const t of TPL) {
         if (!s.includes(t.anchor)) continue;
@@ -91,6 +84,8 @@
       if (r === undefined) { if (memo.size > 20000) memo.clear(); r = tr0(s); memo.set(s, r); }
       return r;
     };
+    // Hand-written patterns of the language file (texts built from several pieces), given tr() and the dictionary
+    const RX = typeof opts.patterns === 'function' ? opts.patterns(tr, FR) : [];
     // Multi-line messages (confirm / alert / titles): line by line when the whole text is not known
     const trMsg = (s) => {
       if (typeof s !== 'string') return s;
@@ -145,5 +140,5 @@
     };
     if (document.body) run(); else document.addEventListener('DOMContentLoaded', run);
   };
-  document.write('<script src="i18n-fr.js"></script>');
+  document.write(`<script src="i18n-${lang}.js"></script>`);   // parser-blocking on purpose: no English flash
 })();

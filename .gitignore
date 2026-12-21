@@ -19,6 +19,7 @@ DLPLUS_INTEGRATION.md
 # Node dependencies
 /node_modules/
 /server/node_modules/
+/tools/i18n/node_modules/
 
 # Local settings (machine-specific)
 /data/settings.json

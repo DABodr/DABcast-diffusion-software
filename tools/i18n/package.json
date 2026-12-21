@@ -1,0 +1,13 @@
+{
+  "name": "dabcast-i18n-tools",
+  "private": true,
+  "type": "module",
+  "description": "Translation tools of the DABcast interface (not shipped: development only)",
+  "scripts": {
+    "status": "node i18n.mjs status"
+  },
+  "devDependencies": {
+    "acorn": "^8.15.0",
+    "acorn-walk": "^8.3.4"
+  }
+}

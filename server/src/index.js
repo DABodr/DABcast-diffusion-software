@@ -148,9 +148,15 @@ function issueSession(req, res, { remember = false } = {}) {
 }
 
 // Public login assets. The main application and every sensitive asset remain protected.
-for (const filename of ['login.html', 'login.css', 'login.js', 'i18n.js', 'i18n-fr.js', 'logodab.png', 'favicon.png']) {
+for (const filename of ['login.html', 'login.css', 'login.js', 'i18n.js', 'logodab.png', 'favicon.png']) {
   app.get(`/${filename}`, (req, res) => res.sendFile(path.resolve(webDir, filename), { headers: { 'Cache-Control': 'no-cache' } }));
 }
+// Interface dictionaries (web/i18n-<code>.js, one per language): public too, the login page is translated.
+app.get(/^\/i18n-([a-z]{2})\.js$/, (req, res, next) => {
+  const file = path.resolve(webDir, `i18n-${req.params[0]}.js`);
+  if (!fs.existsSync(file)) return next();
+  res.sendFile(file, { headers: { 'Cache-Control': 'no-cache' } });
+});
 
 app.get('/api/auth/session', (req, res) => {
   const session = getRequestSession(req);
