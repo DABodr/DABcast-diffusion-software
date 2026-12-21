@@ -74,6 +74,11 @@ npx esbuild "$WEB_DIR/login.js" \
   --minify \
   --outfile="$DIST_DIR/web/login.js"
 
+# Interface language (engine + French dictionary)
+for f in i18n.js i18n-fr.js; do
+  npx esbuild "$WEB_DIR/$f" --minify --outfile="$DIST_DIR/web/$f"
+done
+
 # Minify style.css
 npx esbuild "$WEB_DIR/style.css" \
   --minify \

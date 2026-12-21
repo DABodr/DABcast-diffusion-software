@@ -1066,7 +1066,7 @@ function render() {
             return on.length ? `${on.length} transmitter${on.length > 1 ? 's' : ''}: ${on.map((o) => o.name).join(', ')}` : 'no transmitter output';
           })()
           : 'USRP1';   // legacy mode, no longer offered (still started for an old configuration)
-  $('#muxSubtitle').textContent = `${ip} | ${out}`;
+  $('#muxSubtitle').textContent = $('#muxSubtitle').title = `${ip} | ${out}`;   // cut with … on a computer (style.css): whole text on hover
 
   // capacity hint (CU)
   const cap = STATE.preset.capacity || { totalCu: 0, maxCu: 864 };
@@ -1386,7 +1386,7 @@ function showSvcInfo(svc) {
   const tags = direct ? directMeta(svc) : dlplusParts(rt, rt.currentDls || '');
   const sections = [
     ['Identity', [['PS8', svc.identity?.ps8], ['PS16', svc.identity?.ps16], ['PI', `0x${svc.id}`], ['PTY', opt('#f_pty', svc.identity?.pty ?? 10)], ['Language', opt('#f_lang', svc.identity?.languageHex || '0x0F')]]],
-    ['DAB coding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', svc.audio?.codec || 'HE-AAC v1'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
+    ['Encoding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', svc.audio?.codec || 'HE-AAC v1'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
       ['Channels', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'], ['Sample rate', `${(svc.audio?.sampleRateHz ?? 48000) / 1000} kHz`], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
     ['Source', direct ? [['Input', `${svc.input.mode} (external encoder)`]]
       : [['Input', svc.input?.mode || '—'], ['Main', svc.input?.uri || '—'], ['Backup', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
@@ -4587,7 +4587,10 @@ let aboutTimer = null;
 function renderAboutGrid(grid, info) {
   const row = (l, v) => `<span class="about-label">${esc(l)}</span><span class="about-value">${esc(v)}</span>`;
   let html = '';
-  html += row('Available memory', info.memAvailableMb != null ? `${info.memAvailableMb} MB` : 'N/A');
+  const memTotal = SYS_LOAD?.memTotalMb;   // used / total, as the RAM of the System card
+  const gb = (mb) => (mb / 1024).toFixed(1);
+  html += memTotal && info.memAvailableMb != null ? row('Memory used', `${gb(memTotal - info.memAvailableMb)} / ${gb(memTotal)} GB`)
+    : row('Available memory', info.memAvailableMb != null ? `${gb(info.memAvailableMb)} GB` : 'N/A');
   html += row('CPU', info.cpuLoadPct != null ? `${info.cpuLoadPct} %` : 'N/A');
   // same reading as the System card of the header: used and free (the bare "93 %" read as free space)
   const freeGb = SYS_LOAD?.disk?.freeGb;

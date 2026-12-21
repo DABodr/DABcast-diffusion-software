@@ -148,7 +148,7 @@ function issueSession(req, res, { remember = false } = {}) {
 }
 
 // Public login assets. The main application and every sensitive asset remain protected.
-for (const filename of ['login.html', 'login.css', 'login.js', 'logodab.png', 'favicon.png']) {
+for (const filename of ['login.html', 'login.css', 'login.js', 'i18n.js', 'i18n-fr.js', 'logodab.png', 'favicon.png']) {
   app.get(`/${filename}`, (req, res) => res.sendFile(path.resolve(webDir, filename), { headers: { 'Cache-Control': 'no-cache' } }));
 }
 
