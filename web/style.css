@@ -1384,6 +1384,8 @@ dialog.mux-inline:focus { outline: none; }
 .top svg.i.solid { fill: currentColor; stroke: none; }
 .top .actions { gap: 6px; }
 @media (min-width: 821px) { .top { column-gap: 12px; } }
+/* Brand subtitle: never wider than with 2 outputs — a longer list (3 transmitters…) pushed the tool bar to a second line */
+@media (min-width: 821px) { .top .brand { min-width: 0; } .top .brand .subtitle { max-width: 310px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } }
 .top .tools { display: flex; align-items: center; gap: 1px; padding: 2px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg2); }
 .top .tool { display: inline-flex; align-items: center; gap: 5px; padding: 6px 6px; border: 0; border-radius: 7px; background: transparent; color: var(--muted); font: 500 12px/1 inherit; font-family: inherit; cursor: pointer; white-space: nowrap; position: relative; }
 .top .tool:hover:not(:disabled) { background: var(--surface2); color: var(--text); }

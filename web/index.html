@@ -588,7 +588,7 @@
             </div>
           </div>
           <div class="meta-card" data-fold="coding">
-            <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">DAB coding <span class="meta-fold-sum" id="metaSumCoding"></span></div>
+            <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Encoding <span class="meta-fold-sum" id="metaSumCoding"></span></div>
             <div class="grid3">
               <label>
                 <span>Bitrate (kbps)</span>
@@ -1513,6 +1513,16 @@
           </div>
         </div>
       </div>
+      <div class="meta-card" id="langCard">
+        <div class="meta-card-title">Language</div>
+        <div class="grid2">
+          <label>
+            <span class="lbl-row">Interface language</span>
+            <select id="s_lang" translate="no"><option value="en">English</option><option value="fr">Français</option></select>
+          </label>
+        </div>
+        <p class="meta-help">Kept in this browser. Station names, texts on air and server messages are not translated.</p>
+      </div>
       <div class="meta-card" id="webPortCard">
         <div class="meta-card-title">Web server</div>
         <div class="grid2">
@@ -1753,6 +1763,7 @@
     </form>
   </dialog>
 
+  <script src="i18n.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
