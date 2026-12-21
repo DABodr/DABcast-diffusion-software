@@ -14,6 +14,11 @@ services:
     # Host network: the transmitter outputs (EDI / ZMQ / ETI towards EasyDAB or a modulator), SRT listeners,
     # AES67 multicast and the ODR tools' ports work as with the .deb, nothing to publish one by one.
     network_mode: host
+    # Machine on Wi-Fi or slow to get its network at boot: Docker copies the host's /etc/resolv.conf when it
+    # starts the container; copied before the network is up it holds no DNS server and the container cannot
+    # resolve names until it is recreated (Sys. info: 'Cannot reach GitHub: DNS error'). Fixed DNS servers avoid it
+    # (keep yours first if your stream addresses use local names):
+    # dns: [1.1.1.1, 9.9.9.9]
     environment:
       TZ: Europe/Paris                         # schedules (reports, automatic Start, EPG) use local time
       # PORT: 9090                             # web interface port (8080 is often lighttpd)
