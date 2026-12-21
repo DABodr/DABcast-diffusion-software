@@ -113,6 +113,7 @@ docker compose up -d</code></pre>
             <h3>Good to know</h3>
             <ul>
               <li><strong>Host network</strong>: EDI / ZMQ / ETI outputs, SRT and AES67 work exactly as with the .deb.</li>
+              <li><strong>No DNS after a reboot</strong> (Sys. info: <em>Cannot reach GitHub: DNS error</em>): the machine was not on its network yet (Wi-Fi) when Docker started the container. Uncomment <code>dns:</code> in <code>docker-compose.yml</code>, then <code>docker compose up -d</code>.</li>
               <li><strong>One at a time</strong>: the .deb and the container use the same ports (9090, odr-dabmux, outputs).</li>
               <li><strong>Pin a version</strong> (e.g. <code>ghcr.io/dabodr/dabcast:1.29.0</code> instead of <code>:latest</code>) to choose when to change. Tools that update containers without warning are not advised on a transmitter on air.</li>
             </ul>

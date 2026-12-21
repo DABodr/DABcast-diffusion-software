@@ -58,3 +58,13 @@ export function healthAfterUpdate({ wasOnAir, before, after }) {
   if (after.running < before.running) return { ok: false, reason: `${after.running} service(s) running instead of ${before.running}` };
   return { ok: true, reason: `back on air, ${after.running} service(s) running` };
 }
+
+// What start-up does with the multiplex. marker = resume-after-update.json written by the update:
+// { keepOff: true } = the mux was stopped when the update began → left off this once, even with autoStart
+// (a mux stopped on purpose for work on the transmitter came back on air after an update); other marker =
+// it was ON AIR → back on air even without autoStart; no marker = autoStart as before.
+export function startupMuxAction({ autoStart, marker }) {
+  if (marker?.keepOff) return autoStart ? 'keep-off' : null;
+  if (marker) return 'resume';
+  return autoStart ? 'autostart' : null;
+}

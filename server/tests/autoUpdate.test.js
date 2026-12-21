@@ -1,7 +1,7 @@
 // Automatic updates (autoUpdate.js): settings, time / day / once a day, version choice (delay, skip list), health check.
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, compareVersions } from '../src/autoUpdate.js';
+import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, compareVersions, startupMuxAction } from '../src/autoUpdate.js';
 
 const cfg = (o = {}) => normalizeAutoUpdate({ enabled: true, time: '02:00', days: [1, 2, 3, 4, 5, 6, 7], delayDays: 3, ...o });
 
@@ -38,5 +38,20 @@ describe('automatic updates', () => {
     assert.ok(healthAfterUpdate({ wasOnAir: true, before: { running: 10 }, after: { muxRunning: true, running: 10 } }).ok);
     assert.ok(!healthAfterUpdate({ wasOnAir: true, before: { running: 10 }, after: { muxRunning: false, running: 0 } }).ok);
     assert.match(healthAfterUpdate({ wasOnAir: true, before: { running: 10 }, after: { muxRunning: true, running: 8 } }).reason, /8 service/);
+  });
+});
+
+describe('start-up after an update (startupMuxAction)', () => {
+  it('mux stopped before the update stays off, even with autoStart', () => {
+    assert.equal(startupMuxAction({ autoStart: true, marker: { keepOff: true } }), 'keep-off');
+    assert.equal(startupMuxAction({ autoStart: false, marker: { keepOff: true } }), null);
+  });
+  it('ON AIR before the update: back on air whatever autoStart says', () => {
+    assert.equal(startupMuxAction({ autoStart: false, marker: { version: '1.30.1' } }), 'resume');
+    assert.equal(startupMuxAction({ autoStart: true, marker: { version: '1.30.1' } }), 'resume');
+  });
+  it('no update (reboot, power cut): autoStart as before', () => {
+    assert.equal(startupMuxAction({ autoStart: true, marker: null }), 'autostart');
+    assert.equal(startupMuxAction({ autoStart: false, marker: null }), null);
   });
 });

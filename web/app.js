@@ -1942,6 +1942,7 @@ let refreshAbort = null;
 async function checkForUpdate() {
   try {
     const data = await api('/api/update/check');
+    if (!data?.latestVersion && data?.error) { _updateInfo = { error: data.error }; return; }   // Sys. info shows why
     if (!data?.latestVersion || !STATE?.appVersion) return;
     const toNums = s => s.replace(/^v/, '').split('.').map(Number);
     const latest = toNums(data.latestVersion);
@@ -4658,7 +4659,9 @@ function renderAboutUpdateRow(container) {
     container.innerHTML = '';
     return;
   }
-  if (_updateInfo.updateAvailable) {
+  if (_updateInfo.error) {
+    container.innerHTML = `<span class="about-update-badge error" title="${esc(_updateInfo.error)}">⚠ ${esc(_updateInfo.error)}</span>`;
+  } else if (_updateInfo.updateAvailable) {
     container.innerHTML = `<button type="button" class="about-update-badge new" id="btnAboutUpdate">↑ v${esc(_updateInfo.latestVersion)} available — click to ${_updateInfo.docker ? 'see how to update' : 'update'}</button>`;
     container.querySelector('#btnAboutUpdate')?.addEventListener('click', () => {
       dlgAbout.close();
@@ -4810,6 +4813,9 @@ $('#btnCheckUpdate')?.addEventListener('click', async () => {
       _updateInfo = { updateAvailable: newer, latestVersion: data.latestVersion, releaseUrl: data.releaseUrl, releaseNotes: data.releaseNotes || null, docker: !!data.docker };
       renderAboutUpdateRow(row);
       render();
+    } else if (data?.error) {
+      _updateInfo = { error: data.error };
+      renderAboutUpdateRow(row);
     }
   } catch (_) {
     if (row) row.innerHTML = '<span class="about-update-badge error">Check failed</span>';

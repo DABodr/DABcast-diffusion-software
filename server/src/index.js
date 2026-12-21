@@ -39,7 +39,7 @@ import { systemReport } from './systemCheck.js';
 import { muxNetOut } from './muxNetOut.js';
 import { createDiagCollector } from './diagCollector.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
-import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS } from './autoUpdate.js';
+import { normalizeAutoUpdate, isDue, dayKey, pickVersion, healthAfterUpdate, AUTO_UPDATE_CHECK_MS, startupMuxAction } from './autoUpdate.js';
 import { parseAudioFormat, formatAudioLine } from './audioFormat.js';
 import { createDockerUpdater } from './dockerUpdate.js';
 import {
@@ -2962,7 +2962,7 @@ async function loadReleaseInfo(force = false) {
         signal: AbortSignal.timeout(8000)
       }
     );
-    if (!r.ok) return { latestVersion: null, releaseUrl: null, assets: [] };
+    if (!r.ok) return { latestVersion: null, releaseUrl: null, assets: [], error: `GitHub answered HTTP ${r.status}${r.status === 403 || r.status === 429 ? ' (too many requests from this address, try again later)' : ''}` };
     const data = await r.json();
     // Prefer proper release assets; fall back to .deb links embedded in the release body
     let assets = (data.assets || []).map(a => ({ name: a.name, url: a.browser_download_url, size: a.size || 0 }));
@@ -3013,8 +3013,12 @@ const dockerFields = () => ({ docker: dockerNoUpdater(), dockerUpdater: IN_DOCKE
 app.get('/api/update/check', async (req, res) => {
   try {
     res.json({ ...(await loadReleaseInfo(Boolean(req.query.force))), ...dockerFields() });
-  } catch (_) {
-    res.json({ latestVersion: null, releaseUrl: null, assets: [], ...dockerFields() });
+  } catch (e) {
+    // shown instead of 'Up to date' (a container without DNS showed 'Up to date' and never offered updates)
+    const code = e?.cause?.code || e?.name || '';
+    const why = /EAI_AGAIN|ENOTFOUND/.test(code) ? 'DNS error, the server cannot resolve names'
+      : code === 'TimeoutError' ? 'no answer within 8 s' : (code || String(e?.message || e));
+    res.json({ latestVersion: null, releaseUrl: null, assets: [], error: `Cannot reach GitHub: ${why}`, ...dockerFields() });
   }
 });
 
@@ -3067,16 +3071,21 @@ function startUpdate(version, { assetName, onFail } = {}) {
       await state.stopMux();
       stopped = true;
       _updateState = { ..._updateState, status: prefetched ? 'installing' : 'downloading' };
-    } else logger.line('update', `Downloading and installing ${asset.name} (v${version})...`);
+    } else {
+      writeResumeMarker(version, true);   // stopped on purpose: Start mux at boot is not applied after this restart
+      logger.line('update', `Downloading and installing ${asset.name} (v${version})...`);
+    }
     await runHelper([version], { stage: prefetched ? 'install' : 'download' });
     _updateState = { ..._updateState, status: 'restarting' };
     logger.line('update', 'Update installed, service restarting...');
     // the package restarts the service; if this process is still alive a minute later, nothing restarted it
     if (stopped) setTimeout(() => resumeAfterUpdate('service not restarted after the update'), 60000).unref?.();
+    else setTimeout(() => takeResumeMarker(), 60000).unref?.();   // still alive: nothing restarted, drop the marker
   })().catch(err => {
     logger.line('update', `Update failed${err.stage === 'download' ? ' (download, nothing installed)' : ''}: ${err.message || err}`, 'ERROR');
     _updateState = { status: 'error', progress: 0, error: String(err.message || err), version: null };
     if (stopped) resumeAfterUpdate('update failed');   // back on air at once, on the current version
+    else takeResumeMarker();   // mux off before: drop the 'keep off' marker (a later restart applies autoStart again)
     onFail?.(err);
   });
 }
@@ -3084,8 +3093,8 @@ function startUpdate(version, { assetName, onFail } = {}) {
 // Resume marker (data/runtime/resume-after-update.json): written before an update stops the mux ON AIR,
 // read and deleted at start-up (or when the update fails) to put the multiplex back on air.
 const resumeMarkerPath = () => path.join(dataDir, 'runtime', 'resume-after-update.json');
-function writeResumeMarker(version) {
-  try { writeJson(resumeMarkerPath(), { at: new Date().toISOString(), version }); } catch (e) { logger.line('update', `resume marker not written: ${e.message}`, 'WARN'); }
+function writeResumeMarker(version, keepOff = false) {
+  try { writeJson(resumeMarkerPath(), { at: new Date().toISOString(), version, ...(keepOff ? { keepOff: true } : {}) }); } catch (e) { logger.line('update', `resume marker not written: ${e.message}`, 'WARN'); }
 }
 function takeResumeMarker() {
   try {
@@ -3095,7 +3104,8 @@ function takeResumeMarker() {
   } catch { return null; }
 }
 async function resumeAfterUpdate(reason) {
-  if (!takeResumeMarker() || state.muxRunning) return;
+  const m = takeResumeMarker();
+  if (!m || m.keepOff || state.muxRunning) return;
   try {
     refreshSpiCarousel('resume');
     await state.startMux();
@@ -3271,9 +3281,13 @@ const server = app.listen(listenPort, listenHost, () => {
   logger.line('web', `WebUI on http://${listenHost}:${listenPort}`);
 
   // An update stopped the mux ON AIR: back on air after the restart, even without autoStart
-  const resume = takeResumeMarker();
+  // A mux stopped before the update stays stopped this once, even with Start mux at boot ON
+  const marker = takeResumeMarker();
+  const action = startupMuxAction({ autoStart: settings.autoStart, marker });
+  const resume = action === 'resume' ? marker : null;
   if (resume) logger.line('update', `Restarted after the update to v${resume.version}: the multiplex goes back on air`);
-  if (settings.autoStart || resume) {
+  if (action === 'keep-off') logger.line('update', `Restarted after the update to v${marker.version}: the multiplex was stopped before the update, it stays stopped (Start mux at boot applies again at the next restart)`);
+  if (action === 'autostart' || action === 'resume') {
     // Small delay to let the event loop settle before spawning ODR processes
     setTimeout(async () => {
       try {
