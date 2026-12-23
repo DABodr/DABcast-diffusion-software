@@ -160,7 +160,7 @@
             <span>EDI listen port</span>
             <input id="m_edi_port" type="number" min="1024" max="65535" />
           </label>
-          <label class="edi-only check-row">
+          <label class="edi-only check-row" title="PFT / FEC protect EDI over UDP. This output is TCP, where nothing is lost: enable it only if the transmitter needs it (GatesAir). A digris-edi-tcp-converter writes every PFT fragment as an ERROR line in its log.">
             <input type="checkbox" id="m_edi_pft" />
             Enable PFT (GatesAir compatibility)
           </label>

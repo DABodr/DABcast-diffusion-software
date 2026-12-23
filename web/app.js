@@ -2745,15 +2745,18 @@ function netField(o, i, key, label, attrs = '') {
   return `<label class="net-inline"><span>${label}</span><input data-net="${i}" data-key="${key}" value="${esc(String(v))}" ${attrs} /></label>`;
 }
 // help line of an output (also refreshed alone while its port is typed: a full redraw put the caret of the
-// number field back at the start)
+// number field back at the start). One <span> per sentence: each one is a key of the translation
+// (i18n), a single text of several sentences glued together was matched by the wrong pattern.
 function netHelp(o) {
   const isEdi = o.type === 'edi-udp' || o.type === 'edi-tcp';
-  const shared = isEdi
-    ? ' PFT / FEC and the TIST offset are shared by all outputs that use them (one value per multiplex in odr-dabmux).'
-    : (o.type === 'zmq' && o.allowMetadata ? ' TIST offset: buffer delay read by the EasyDAB V2 when timestamps are sent (2 s), shared by all outputs that use it.' : '');
-  return (o.type === 'edi-srt' ? `${NET_HELP[o.type]} The transmitter calls srt://${serverHost()}:${o.port} — from the Internet: this site's public IP, with UDP port ${o.port} forwarded to this server.`
-    : o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr' ? NET_HELP[o.type] : `${NET_HELP[o.type]} Address: ${serverHost()}:${o.port}`)
-    + (o.type === 'edi-srt' ? ' TIST offset: shared by all outputs that use it.' : shared);
+  const parts = [NET_HELP[o.type]];
+  if (o.type === 'edi-srt') parts.push(`The transmitter calls srt://${serverHost()}:${o.port} — from the Internet: this site's public IP, with UDP port ${o.port} forwarded to this server.`);
+  else if (!(o.type === 'edi-udp' || o.type === 'hackrf' || o.type === 'sdr')) parts.push(`Address: ${serverHost()}:${o.port}`);
+  if (o.type === 'edi-srt') parts.push('TIST offset: shared by all outputs that use it.');
+  else if (isEdi) parts.push('PFT / FEC and the TIST offset are shared by all outputs that use them (one value per multiplex in odr-dabmux).');
+  else if (o.type === 'zmq' && o.allowMetadata) parts.push('TIST offset: buffer delay read by the EasyDAB V2 when timestamps are sent (2 s), shared by all outputs that use it.');
+  if (o.type === 'edi-tcp') parts.push('PFT / FEC protect EDI over UDP; over TCP nothing is lost: leave them off when only TCP outputs use them (a digris-edi-tcp-converter writes every PFT fragment as an ERROR line in its log).');
+  return parts.map((p) => `<span>${esc(p)}</span>`).join(' ');
 }
 // one line shown in the header of a folded output
 function netSummary(o) {
@@ -2858,7 +2861,7 @@ function renderNetOutputs() {
         <button type="button" class="btn btn-mini" data-net-del="${i}" title="Remove this output">✕</button>
       </div>
       <div class="net-fields">${fields}</div>
-      <div class="net-help">${esc(netHelp(o))}</div>
+      <div class="net-help">${netHelp(o)}</div>
     </div>`;
   }).join('');
 }
@@ -2894,7 +2897,7 @@ $('#netOutputs')?.addEventListener('input', (e) => {
   }
   if (k === 'port') {   // help address follows, the field itself is not redrawn (caret kept)
     const h = el.closest('.net-row')?.querySelector(':scope > .net-help');
-    if (h) h.textContent = netHelp(o);
+    if (h) h.innerHTML = netHelp(o);
   }
   if (k === 'destination') {   // multicast fields follow
     const pos = el.selectionStart;
