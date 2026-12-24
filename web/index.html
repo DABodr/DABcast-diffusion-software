@@ -287,6 +287,7 @@
               <button id="btnExportAllServices" class="btn btn-mini">Export all services (.zip)</button>
             </div>
           </details>
+          <button id="btnBulk" class="btn btn-mini" title="Change the bitrate, protection, codec, sample rate or PAD of several services at once">Bulk edit…</button>
           <button id="btnAdd" class="btn btn-primary">+ Add<span class="add-word"> service</span></button>
         </div>
       </div>
@@ -358,6 +359,38 @@
     <button type="button" class="btn btn-sm" data-bar-act="del">Del</button>
   </div>
   <!-- phones: details of the selected row (columns hidden on a small screen), opened by "?" in the bar -->
+  <!-- several services edited at once (bitrate, protection, codec, sample rate, PAD): PATCH each, as the service form -->
+  <dialog id="dlgBulk" class="modal">
+    <form method="dialog" class="modal-body">
+      <div class="modal-head">
+        <div><div class="modal-title">Edit several services</div>
+          <div class="modal-sub">Only the settings you tick are applied, to the services ticked below.</div></div>
+        <button class="icon" value="cancel" aria-label="Close">✕</button>
+      </div>
+      <div class="bulk-set">
+        <label class="bulk-card"><span><input type="checkbox" id="bk_br_on" /> Bitrate</span><select id="bk_br"></select></label>
+        <label class="bulk-card"><span><input type="checkbox" id="bk_prot_on" /> Protection</span><select id="bk_prot"><option value="1">EEP 1 (strongest)</option><option value="2">EEP 2</option><option value="3" selected>EEP 3</option><option value="4">EEP 4 (weakest)</option></select></label>
+        <label class="bulk-card"><span><input type="checkbox" id="bk_codec_on" /> Codec</span><select id="bk_codec"><option value="HE-AAC v1 (SBR)">HE-AAC v1 (SBR)</option><option value="HE-AAC v2 (PS)">HE-AAC v2 (PS)</option><option value="AAC-LC">AAC-LC</option></select></label>
+        <label class="bulk-card"><span title="Sample rate"><input type="checkbox" id="bk_sr_on" /> Rate</span><select id="bk_sr"><option value="48000">48 kHz</option><option value="32000">32 kHz</option></select></label>
+        <label class="bulk-card"><span><input type="checkbox" id="bk_pad_on" /> PAD size</span><input id="bk_pad" type="number" min="0" max="196" step="1" value="58" /></label>
+      </div>
+      <div class="bulk-head"><b>Services</b> <span class="muted" id="bulkCount"></span><span class="spacer"></span>
+        <button type="button" class="btn btn-sm" id="bulkAll">All</button><button type="button" class="btn btn-sm" id="bulkNone">None</button></div>
+      <div class="bulk-wrap"><table class="bulk-table">
+        <thead><tr><th></th><th>Service</th><th>Source</th><th>Bitrate</th><th>Protection</th><th>Codec</th><th title="Sample rate">Rate</th><th>PAD</th></tr></thead>
+        <tbody id="bulkRows"></tbody>
+      </table></div>
+      <p class="muted bulk-note">In orange: the value after the change. ZMQ / EDI direct inputs take the bitrate and the protection only: their external encoder chooses the rest.</p>
+      <div id="bulkSum" class="bulk-sum"></div>
+      <div class="modal-actions">
+        <button class="btn" value="cancel">Cancel</button>
+        <span class="spacer"></span>
+        <button type="button" class="btn hidden" id="bulkLater">Apply later</button>
+        <button type="button" class="btn btn-primary" id="bulkApply">Apply</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- ON AIR: changes of .mux fields saved 'for the next multiplex restart' (appState._pendingMux) -->
   <dialog id="dlgPendingMux" class="modal">
     <form method="dialog" class="modal-body">
