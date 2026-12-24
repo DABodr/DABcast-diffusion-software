@@ -1020,7 +1020,7 @@ function render() {
     pwdBanner.classList.toggle('hidden', !locked_pwd);
   }
 
-  const lockableButtons = ['btnStop','btnAdd','btnMux','btnSpi','btnLevels','btnPlayer','btnLogs','btnTelegram',
+  const lockableButtons = ['btnStop','btnAdd','btnBulk','btnMux','btnSpi','btnLevels','btnPlayer','btnLogs','btnTelegram',
     'btnExportConfig','btnImportAll','btnExportService','btnImportService','btnExportAllServices','btnDablin'];
   for (const id of lockableButtons) {
     const el = document.getElementById(id);
@@ -2611,6 +2611,136 @@ $('#btnPendingApply')?.addEventListener('click', async () => {
   } catch (err) { showToast(`Multiplex restart FAILED — press Start: ${err.message || err}`); }
   await refresh();
 });
+
+// Edit several services (dlgBulk): the settings ticked are sent to each service ticked with the same PATCH as the
+// service form (ON AIR: Restart now = Stop → PATCH → Start, Apply later = deferMux). Values shown = the service as
+// it will be after the restart (changes waiting included). Display / client only: nothing new on the server.
+// [key of the bk_ fields, preset path, value read from the field, applies to a ZMQ / EDI direct input, default]
+const BULK_FIELDS = [
+  ['br', 'dab.bitrateKbps', Number, true, 88],
+  ['prot', 'dab.protectionLevel', Number, true, 3],
+  ['codec', 'audio.codec', String, false, 'HE-AAC v1 (SBR)'],
+  ['sr', 'audio.sampleRateHz', Number, false, 48000],
+  ['pad', 'dab.padSize', Number, false, 58]
+];
+const BULK_SRC = { GSTREAMER: 'GStreamer', VLC: 'VLC', ALSA: 'Sound card', AES67: 'AES67', ZMQ: 'ZMQ direct', EDI: 'EDI direct' };
+let _bulkSel = new Set();   // services ticked, only while the window is open
+const bulkDirect = (s) => ['ZMQ', 'EDI'].includes(String(s.input?.mode || '').toUpperCase());
+function bulkPlan() {
+  const set = {};
+  for (const [k, p, read] of BULK_FIELDS) if ($(`#bk_${k}_on`)?.checked) set[p] = read($(`#bk_${k}`).value);
+  return [...(STATE?.preset?.services || [])].sort((a, b) => plannedOrderOf(a) - plannedOrderOf(b)).map((s0) => {
+    const s = withPendingMux(s0);
+    const cur = {}, next = {};
+    for (const [, p, , direct, def] of BULK_FIELDS) {
+      cur[p] = pathGet(s, p) ?? def;
+      next[p] = _bulkSel.has(s0.id) && p in set && (direct || !bulkDirect(s0)) ? set[p] : cur[p];
+    }
+    const changed = BULK_FIELDS.some(([, p]) => next[p] !== cur[p]);
+    const cuNow = plannedCuOf(s0);
+    const cuNext = changed ? estimateCu(next['dab.bitrateKbps'], next['dab.protectionLevel'], s.dab?.eepMode || 'A') : cuNow;
+    return { s0, s, cur, next, changed, cuNow, cuNext, on: plannedOn(s0) };
+  });
+}
+function renderBulk() {
+  const rows = bulkPlan();
+  const fmt = (r, p, show) => (r.cur[p] === r.next[p] ? esc(show(r.cur[p])) : `<span class="bulk-old">${esc(show(r.cur[p]))}</span> → <b class="bulk-new">${esc(show(r.next[p]))}</b>`);
+  const kbps = (v) => `${v} kbps`, eep = (v) => `EEP ${v}`, khz = (v) => `${Number(v) / 1000} kHz`, same = (v) => String(v);
+  $('#bulkRows').innerHTML = rows.map((r) => {
+    const d = bulkDirect(r.s0);
+    return `<tr class="${_bulkSel.has(r.s0.id) ? '' : 'bulk-off'}"><td><input type="checkbox" data-bulk-id="${esc(r.s0.id)}" ${_bulkSel.has(r.s0.id) ? 'checked' : ''} aria-label="${esc(r.s0.identity?.ps8 || r.s0.id)}" /></td>
+      <td><b>${esc(r.s0.identity?.ps8 || r.s0.id)}</b>${r.on ? '' : ' <span class="muted">OFF</span>'}</td>
+      <td class="muted">${esc(BULK_SRC[String(r.s0.input?.mode || '').toUpperCase()] || r.s0.input?.mode || '—')}</td>
+      <td>${fmt(r, 'dab.bitrateKbps', kbps)}</td><td>${fmt(r, 'dab.protectionLevel', eep)}</td>
+      <td>${d ? '—' : fmt(r, 'audio.codec', (v) => String(v).replace(/\s*\(.*\)$/, ''))}</td>
+      <td>${d ? '—' : fmt(r, 'audio.sampleRateHz', khz)}</td><td>${d ? '—' : fmt(r, 'dab.padSize', same)}</td></tr>`;
+  }).join('');
+  $('#bulkCount').textContent = `${_bulkSel.size} of ${rows.length}`;
+  const cap = STATE.preset?.capacity || { maxCu: 864, dataCu: 0 };
+  const before = plannedTotalCu();
+  const after = rows.reduce((a, r) => a + (r.on ? r.cuNext : 0), 0) + (cap.dataCu || 0);
+  const changed = rows.filter((r) => r.changed);
+  const over = after > (cap.maxCu || 864);
+  const notes = [];
+  if (over) notes.push(['bad', `Capacity exceeded: ${after} / ${cap.maxCu || 864} CU. Lower the bitrate or untick services.`]);
+  const pad = changed.filter((r) => !bulkDirect(r.s0) && lowBitratePadWarning(r.next['dab.bitrateKbps'], r.next['audio.codec'], r.next['audio.codec'] === 'HE-AAC v2 (PS)' ? 2 : Number(r.s.audio?.channels ?? 2)));
+  if (pad.length) notes.push(['warn', `No PAD at this bitrate (no DLS, no slides): ${pad.map((r) => r.s0.identity?.ps8 || r.s0.id).join(', ')}`]);
+  const v2 = changed.filter((r) => !bulkDirect(r.s0) && r.next['audio.codec'] === 'HE-AAC v2 (PS)' && r.next['dab.bitrateKbps'] > 64);
+  if (v2.length) notes.push(['warn', `HE-AAC v2 is meant for low bitrates: above 64 kbps HE-AAC v1 usually sounds better (${v2.map((r) => r.s0.identity?.ps8 || r.s0.id).join(', ')})`]);
+  const dir = changed.filter((r) => bulkDirect(r.s0) && r.next['dab.bitrateKbps'] !== r.cur['dab.bitrateKbps']);
+  if (dir.length) notes.push(['warn', `Set the same bitrate in the external encoder of: ${dir.map((r) => r.s0.identity?.ps8 || r.s0.id).join(', ')}`]);
+  if (!notes.length) notes.push(changed.length ? ['ok', 'Nothing to check.'] : ['idle', 'Nothing changes: tick a setting and services.']);
+  const onAir = !!STATE.muxRunning;
+  $('#bulkSum').innerHTML = `<div class="bulk-cap ${over ? 'bad' : ''}">Capacity: ${before} → <b>${after}</b> / ${cap.maxCu || 864} CU</div>
+    <div>Services changed: <b>${changed.length}</b></div>
+    ${notes.map(([k, t]) => `<div class="bulk-${k}">${esc(t)}</div>`).join('')}
+    ${onAir && changed.length ? '<div class="bulk-warn">ON AIR: these settings need a multiplex restart (all services off air for a few seconds), or wait for the next one.</div>' : ''}`;
+  const block = over || !changed.length;
+  $('#bulkApply').disabled = block;
+  $('#bulkApply').textContent = onAir ? 'Apply and restart' : 'Apply';
+  $('#bulkLater').classList.toggle('hidden', !onAir);
+  $('#bulkLater').disabled = block;
+  for (const [k] of BULK_FIELDS) { const el = $(`#bk_${k}`); if (el) el.disabled = !$(`#bk_${k}_on`).checked; }
+}
+$('#btnBulk')?.addEventListener('click', () => {
+  if (!STATE?.preset?.services?.length) { showToast('No service yet'); return; }
+  // nothing ticked at opening; the fields start from the first service (as it will be after the restart)
+  const first = withPendingMux(STATE.preset.services[0]);
+  for (const [k, p, , , def] of BULK_FIELDS) { $(`#bk_${k}_on`).checked = false; $(`#bk_${k}`).value = String(pathGet(first, p) ?? def); }
+  fillBitrates($('#bk_br'), STATE.allowedBitratesKbps || [], Number(first.dab?.bitrateKbps) || 88);
+  _bulkSel = new Set(STATE.preset.services.map((s) => s.id));
+  renderBulk();
+  $('#dlgBulk').showModal();
+});
+$('#dlgBulk')?.addEventListener('change', (e) => {
+  const id = e.target.dataset?.bulkId;
+  if (id) { if (e.target.checked) _bulkSel.add(id); else _bulkSel.delete(id); }
+  renderBulk();
+});
+$('#bk_pad')?.addEventListener('input', renderBulk);
+$('#bulkAll')?.addEventListener('click', () => { _bulkSel = new Set((STATE.preset?.services || []).map((s) => s.id)); renderBulk(); });
+$('#bulkNone')?.addEventListener('click', () => { _bulkSel = new Set(); renderBulk(); });
+async function bulkApply(later) {
+  // services whose capacity goes down first: each saved step stays within the multiplex
+  const rows = bulkPlan().filter((r) => r.changed).sort((a, b) => (a.cuNext - a.cuNow) - (b.cuNext - b.cuNow));
+  if (!rows.length) return;
+  const onAir = !!STATE.muxRunning;
+  if (onAir && !later && !confirm('Apply and restart the multiplex now?\nALL services go off air for a few seconds.')) return;
+  const body = (r) => {
+    const b = {};
+    for (const [, p] of BULK_FIELDS) {
+      if (r.next[p] === r.cur[p]) continue;
+      const [a, c] = p.split('.');
+      (b[a] ||= {})[c] = r.next[p];
+    }
+    if (b.audio?.codec === 'HE-AAC v2 (PS)') b.audio.channels = 2;   // HE-AAC v2 = stereo (refused in mono)
+    if (onAir && later) b.deferMux = true;
+    return b;
+  };
+  $('#bulkApply').disabled = true; $('#bulkLater').disabled = true;
+  const failed = [];
+  const save = async () => {
+    for (const r of rows) {
+      try { await api(`/api/services/${encodeURIComponent(r.s0.id)}`, { method: 'PATCH', body: JSON.stringify(body(r)) }); }
+      catch (err) { failed.push(`${r.s0.identity?.ps8 || r.s0.id}: ${err.message || err}`); }
+    }
+  };
+  try {
+    if (onAir && !later) {
+      await api('/api/mux/stop', { method: 'POST', body: '{}' });
+      await save();
+      try { await api('/api/mux/start', { method: 'POST', body: '{}' }); }
+      catch (err) { failed.unshift(`Multiplex restart FAILED — press Start: ${err.message || err}`); }
+    } else await save();
+  } catch (err) { failed.unshift(err.message || String(err)); }
+  $('#dlgBulk').close();
+  await refresh();
+  const ok = rows.length - failed.filter((f) => !f.startsWith('Multiplex')).length;
+  if (failed.length) alert(`${ok} of ${rows.length} services changed.\n\n${failed.join('\n')}`);
+  else showToast(onAir && later ? `${ok} services saved — applied at the next multiplex restart` : `${ok} services changed`, 'success');
+}
+$('#bulkApply')?.addEventListener('click', () => bulkApply(false));
+$('#bulkLater')?.addEventListener('click', () => bulkApply(true));
 
 // 'Start mux at boot' button of the summary line: settings.autoStart, saved at once (PATCH, no restart)
 function renderAutoStartBtn() {
