@@ -1951,6 +1951,30 @@ app.get('/api/mux/stats', async (req, res) => {
   res.json(await fetchMuxStats());
 });
 
+// Level bars of the services table, faster than /api/state (app.js polls it every 0.5 s while ON AIR and the
+// page is visible): the odr-audioenc levels already kept in memory (rt.audioLevels), nothing read nor computed.
+// Read-only. ZMQ / EDI direct inputs are not here (their peaks come from /api/mux/stats, as before).
+// rt.audioLevels keeps the last level line of odr-audioenc: an encoder that stopped (stream down, buffer empty)
+// or stopped writing levels left the bars frozen on it. Each level line is a new object: one not replaced for
+// LEVELS_STALE_MS, or whose encoder is not running, is sent as 0 (stale: true).
+const LEVELS_STALE_MS = 1500;
+const _levelsSeenAt = new Map();   // service id → { ref, at }
+app.get('/api/levels', (req, res) => {
+  const levels = {};
+  if (state.muxRunning) {
+    const now = Date.now();
+    for (const svc of state.preset?.services || []) {
+      const lv = state.serviceRuntime.get(svc.id)?.audioLevels;
+      if (!lv) continue;
+      const seen = _levelsSeenAt.get(svc.id);
+      if (!seen || seen.ref !== lv) _levelsSeenAt.set(svc.id, { ref: lv, at: now });
+      const stale = (seen && seen.ref === lv && now - seen.at > LEVELS_STALE_MS) || !pm.isRunning(`svc:${svc.id}:audioenc`);
+      levels[svc.id] = stale ? { left: 0, right: 0, clipLeft: false, clipRight: false, mono: lv.mono, stale: true } : lv;
+    }
+  }
+  res.json({ muxRunning: state.muxRunning, levels });
+});
+
 // Sys. info › Advanced diagnostics (diagCollector.js): history in RAM, read-only. System every 1 s, radios
 // every 2 s through fetchMuxStats() (same cache as /api/mux/stats), CPU of the ODR processes by known PID.
 const diag = createDiagCollector({
