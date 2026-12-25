@@ -810,20 +810,125 @@ function suggestGain(curGain, st, target) {
   return Math.max(-20, Math.min(20, g));
 }
 
-function vuMeter(audioLevels) {
-  const l = audioLevels?.left ?? 0;
-  const r = audioLevels?.right ?? 0;
-  const cl = audioLevels?.clipLeft;
-  const cr = audioLevels?.clipRight;
-  const pctL = Math.round((l / 6) * 100);
-  const clsL = cl ? 'vu-fill clip' : l >= 5 ? 'vu-fill hot' : 'vu-fill';
-  if (audioLevels?.mono) {
-    return `<div class="vu"><div class="vu-row"><span class="vu-label">M</span><div class="vu-track"><div class="${clsL}" style="width:${pctL}%"></div></div></div></div>`;
-  }
-  const pctR = Math.round((r / 6) * 100);
-  const clsR = cr ? 'vu-fill clip' : r >= 5 ? 'vu-fill hot' : 'vu-fill';
-  return `<div class="vu"><div class="vu-row"><span class="vu-label">L</span><div class="vu-track"><div class="${clsL}" style="width:${pctL}%"></div></div></div><div class="vu-row"><span class="vu-label">R</span><div class="vu-track"><div class="${clsR}" style="width:${pctR}%"></div></div></div></div>`;
+// Level meters of the services table: vuMeter() writes the structure only (same HTML whatever the level, so
+// render() never rewrites the cell); the levels go to METER and a 10 Hz timer draws them with meter ballistics:
+// instant rise, slow fall (METER_FALL), peak segment held METER_HOLD_MS then falling, clipping kept red 2 s.
+// Page only: nothing more asked to the server.
+const METER = new Map();   // `${id}:0|1` → { target, disp, peak, peakAt, clipUntil, drawn }
+const METER_FALL = 3;      // level units (0-6) per second: full scale → 0 in 2 s
+const METER_PEAK_FALL = 2;
+const METER_HOLD_MS = 1500;
+function meterTarget(id, levels) {
+  const now = Date.now();
+  [[levels?.left, levels?.clipLeft], [levels?.right, levels?.clipRight]].forEach(([v, clip], ch) => {
+    const k = `${id}:${ch}`;
+    const m = METER.get(k) || { target: 0, disp: 0, peak: 0, peakAt: 0, clipUntil: 0, drawn: '' };
+    m.target = Math.max(0, Math.min(6, Number(v) || 0));
+    if (clip) { m.clipUntil = now + 2000; m.clipAt = now; }
+    METER.set(k, m);
+  });
 }
+function vuMeter(audioLevels, id) {
+  if (id) meterTarget(id, audioLevels);
+  const row = (label, ch) => `<div class="vu-row"><span class="vu-label">${label}</span><div class="vu-cvbox"><canvas class="vu-cv" data-ch="${ch}" width="0" height="0"></canvas></div></div>`;
+  return `<div class="vu">${audioLevels?.mono ? row('M', 0) : row('L', 0) + row('R', 1)}</div>`;
+}
+// drawn in a canvas: no style / class change in the page (an inline style change made Chrome recompute the
+// style of the whole page at every frame, through a :has([style…]) rule of style.css)
+const METER_COLORS = { off: '#262c3a', blue: '#3d8fe6', yellow: '#f1c40f', orange: '#f39c12', red: '#e74c3c', silent: '#4a3a14' };
+// clipping LED (last 3 px of each channel) lit for METER_CLIP_LED_MS after the last clipping; silence = the
+// unlit segments drawn amber once the service sends no level for METER_SILENCE_MS (both channels at 0)
+const METER_CLIP_LED_MS = 10000;
+const METER_SILENCE_MS = 10000;
+const METER_SILENCE_GRACE_MS = 30000;   // after Start: buffers filling (anti-dropout buffer up to 20 s)
+const METER_SIL = new Map();             // id → time since which every channel is at 0
+function meterDraw(cv, m, n, p, clip, led, silent) {
+  const ctx = cv.getContext('2d');
+  const dpr = cv.width / (m.tw || 1);
+  const total = Math.max(1, Math.floor((m.tw - 5 + 1) / 4));   // 5 px kept for the clipping LED
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < total; i++) {
+    const f = (i + 0.5) / total;
+    const lit = i < n || i === p - 1;
+    // 3 zones as broadcast peak meters: blue, yellow (the top 2 of odr-audioenc's 6 steps), red only on clipping
+    ctx.fillStyle = !lit ? (silent ? METER_COLORS.silent : METER_COLORS.off) : f < 0.66 ? METER_COLORS.blue : clip && f >= 0.83 ? METER_COLORS.red : METER_COLORS.yellow;
+    ctx.fillRect(Math.round(i * 4 * dpr), 0, Math.round(3 * dpr), cv.height);
+  }
+  ctx.fillStyle = led ? METER_COLORS.red : METER_COLORS.off;
+  ctx.fillRect(Math.round((m.tw - 3) * dpr), 0, Math.round(3 * dpr), cv.height);
+}
+let _meterLast = Date.now(), _meterTwAt = 0;
+setInterval(() => {
+  const now = Date.now();
+  const dt = Math.min(0.5, (now - _meterLast) / 1000);
+  _meterLast = now;
+  if (document.hidden || !METER.size) return;
+  const cells = new Map();
+  for (const td of svcTableBody.querySelectorAll('tr[data-service-id] td.col-level')) cells.set(td.parentElement.dataset.serviceId, td);
+  const remeasure = now - _meterTwAt > 2000;   // canvas widths read again every 2 s (column width follows the table)
+  if (remeasure) _meterTwAt = now;
+  // silence per service: every channel at 0 for METER_SILENCE_MS, ON AIR past the start-up, service ON —
+  // whatever its encoder status (running on silence, stopped, restarting: no sound on air either way);
+  // a ZMQ / EDI direct input only once it sent a level (an encoder may send none: not silence)
+  const silentIds = new Set();
+  for (const [id, td] of cells) {
+    const svc = STATE?.preset?.services?.find((x) => x.id === id);
+    const zero = !(METER.get(`${id}:0`)?.target > 0) && !(METER.get(`${id}:1`)?.target > 0);
+    if (!zero) METER_SIL.delete(id); else if (!METER_SIL.has(id)) METER_SIL.set(id, now);
+    const watched = STATE?.muxRunning && now - (STATE.muxSinceMs || 0) > METER_SILENCE_GRACE_MS && svc?.enabled !== false
+      && (!isDirectId(id) || _levelsSeen.has(id));
+    if (watched && zero && now - METER_SIL.get(id) >= METER_SILENCE_MS) silentIds.add(id);
+    const c0 = METER.get(`${id}:0`)?.clipAt || 0, c1 = METER.get(`${id}:1`)?.clipAt || 0;
+    const tip = silentIds.has(id) ? `No audio since ${new Date(METER_SIL.get(id)).toLocaleTimeString()}`
+      : Math.max(c0, c1) && now - Math.max(c0, c1) < METER_CLIP_LED_MS ? `Clipping at ${new Date(Math.max(c0, c1)).toLocaleTimeString()}` : '';
+    if ((td._tip || '') !== tip) { td._tip = tip; td.title = tip; }   // changes only when the state changes
+  }
+  for (const [k, m] of METER) {
+    const [id, ch] = [k.slice(0, k.lastIndexOf(':')), k.slice(k.lastIndexOf(':') + 1)];
+    const td = cells.get(id);
+    if (!td) { METER.delete(k); METER_SIL.delete(id); continue; }
+    m.disp = m.target >= m.disp ? m.target : Math.max(m.target, m.disp - METER_FALL * dt);
+    if (m.disp >= m.peak) { m.peak = m.disp; m.peakAt = now; }
+    else if (now - m.peakAt > METER_HOLD_MS) m.peak = Math.max(m.disp, m.peak - METER_PEAK_FALL * dt);
+    const clip = now < m.clipUntil;
+    const cv = td.querySelector(`.vu-cv[data-ch="${ch}"]`);
+    if (!cv) continue;
+    if (cv !== m.cv || remeasure) {
+      const w = cv.clientWidth || 0, dpr = window.devicePixelRatio || 1;
+      if (cv !== m.cv || w !== m.tw) { m.cv = cv; m.tw = w; m.drawn = ''; cv.width = Math.round(w * dpr); cv.height = Math.round(7 * dpr); }
+    }
+    // whole segments (4 px: 3 lit + 1 gap)
+    const seg = (v) => Math.ceil(((v / 6) * m.tw) / 4 - 0.01);
+    const n = seg(m.disp), p = seg(m.peak);
+    const led = Boolean(m.clipAt) && now - m.clipAt < METER_CLIP_LED_MS;
+    const silent = silentIds.has(id);
+    const key = `${n}|${p}|${clip}|${led}|${silent}|${m.tw}`;
+    if (key === m.drawn || !m.tw) continue;
+    m.drawn = key;
+    meterDraw(cv, m, n, p, clip, led, silent);
+  }
+}, 100);
+
+// Level bars every 0.5 s (/api/levels: odr-audioenc levels kept by the server) while ON AIR and the page is
+// visible; /api/state still brings them every 2.5 s. Encoder services only: ZMQ / EDI direct inputs keep
+// the dabmux peaks of /api/mux/stats. The levels go to the meters (meterTarget), the cell is not rewritten.
+let FAST_LEVELS = null, _fastLvBusy = false;
+function fastLevelOf(svc) {
+  return (FAST_LEVELS && Date.now() - FAST_LEVELS.at < 2000 && FAST_LEVELS.levels[svc.id]) || svc.runtime?.audioLevels;
+}
+setInterval(async () => {
+  if (_fastLvBusy || document.hidden || !STATE?.muxRunning) return;
+  _fastLvBusy = true;
+  try {
+    const r = await api('/api/levels');
+    FAST_LEVELS = { at: Date.now(), levels: r.levels || {} };
+    if (!r.muxRunning) return;
+    for (const svc of STATE.preset.services) {
+      if (['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase())) continue;
+      meterTarget(svc.id, fastLevelOf(svc));
+    }
+  } catch { /* next tick */ } finally { _fastLvBusy = false; }
+}, 500);
 
 function normalizePiValue(pi) {
   const trimmed = String(pi || '').trim();
@@ -1246,9 +1351,9 @@ function render() {
       // ZMQ/EDI direct (external encoder): no main/backup stream, even if old URLs are still stored
       ['col-main', streamDot(activeIsMain, !isDirectInput && Boolean(svc.input?.uri), on && svc.enabled !== false, (isWarning || dotWarn) && activeIsMain, isWarning ? undefined : dotTitle)],
       ['col-bkp', streamDot(activeIsBackup, !isDirectInput && Boolean(backupUri), backupDown, (isWarning || dotWarn) && activeIsBackup, isWarning ? undefined : dotTitle)],
-      ['', vuMeter(!STATE.muxRunning ? null
+      ['col-level', vuMeter(!STATE.muxRunning ? null
         : ['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase()) ? muxPeakLevels(MUX_STATS?.inputs?.[svc.id])
-        : svc.runtime?.audioLevels)],
+        : fastLevelOf(svc), svc.id)],
       // ZMQ/EDI direct: DLS / DL+ travel in the external encoder's PAD — DABcast's own DLS is not broadcast;
       // the text shown is the one decoded from the multiplex output (/api/direct/meta)
       ['muted col-dls', (isDirectInput
@@ -1315,6 +1420,9 @@ function render() {
 
     orderedRows.push(tr);
   }
+  // SPI data service (page SPI/EPG) shown as one grey row after the stations: display only
+  const spiTr = spiTableRow();
+  if (spiTr) orderedRows.push(spiTr);
 
   // Remove deleted service rows
   for (const stale of oldRows.values()) stale.remove();
@@ -1553,6 +1661,39 @@ document.addEventListener('click', (e) => {   // a tap anywhere else (bubble inc
   const b = document.getElementById('dlsBubble');
   if (b && !b.hidden && !e.target.closest('.dls-mark')) b.hidden = true;   // the bubble itself too
 });
+
+// SPI data service row (logos / programme guide): shown while it is in the multiplex (capacity.dataCu > 0),
+// not draggable, not selectable; bitrate / protection read once from /api/spi when the CU change
+let _spiTr = null, _spiInfo = null, _spiInfoCu = null;
+function spiTableRow() {
+  const cu = STATE?.preset?.capacity?.dataCu || 0;
+  if (!cu || VIEW.q.trim()) return null;
+  if (_spiInfoCu !== cu) {
+    _spiInfoCu = cu;
+    api('/api/spi').then((r) => { _spiInfo = r.settings; render(); }).catch(() => {});
+  }
+  const e = STATE.settings?.ensemble || {};
+  const hex = (v, n, d) => String(v || d).replace(/^0x/i, '').padStart(n, '0').slice(-n).toUpperCase();
+  const sid = `${hex(e.eccHex, 2, 'E1')}${hex(e.idHex, 4, '0')}F1`;
+  const dash = '<span class="muted">—</span>';
+  const cells = [
+    ['', '<span class="pill spi-pill" title="Data service: station logos and programme guide (SPI)">DATA</span>'],
+    ['', `<div class="ps">SPI <span class="muted show-mobile spi-mob">logos · guide</span></div><div class="muted">${esc(`${e.shortlabel || 'DAB'} SPI`.slice(0, 16))}</div>`],
+    ['col-pid hide-mobile', `<span title="Data service SId">${sid}</span>`],
+    ['col-pty hide-mobile', dash], ['col-lang hide-mobile', dash],
+    ['col-bitrate', _spiInfo ? `${_spiInfo.bitrate} kbps` : dash],
+    ['col-cu', String(cu)],
+    ['col-prot', _spiInfo ? esc(String(_spiInfo.protection)) : dash],
+    ['col-codec', '<span title="Packet mode, MOT (SPI user application)">Data</span>'],
+    ['col-ch', dash], ['col-sr', dash], ['col-pad', dash], ['col-port', dash], ['col-main', ''], ['col-bkp', ''], ['', ''],
+    ['muted col-dls', '<span class="spi-dls hide-mobile">Logos · programme guide</span>'], ['col-dlplus', ''], ['muted sls-cell', ''],
+    ['row-actions col-actions', '<button class="btn btn-mini" data-act="spi" title="Open the SPI / EPG page">SPI/EPG…</button>'],
+  ];
+  const html = cells.map(([cls, h]) => `<td${cls ? ` class="${cls}"` : ''}>${h}</td>`).join('');
+  if (!_spiTr) { _spiTr = document.createElement('tr'); _spiTr.className = 'spi-row'; }
+  if (_spiTr._last !== html) { _spiTr.innerHTML = html; _spiTr._last = html; }
+  return _spiTr;
+}
 
 // Drag & drop for service reordering
 function setupDragAndDrop() {
@@ -3917,6 +4058,42 @@ function plServerDbs() {
   }
   return found ? [Math.max(PL_DB_FLOOR - 1, l), Math.max(PL_DB_FLOOR - 1, r)] : null;
 }
+// Player meter: LED segments in a canvas (as the services table), -60…0 dBFS, 3 zones as broadcast peak meters:
+// blue below -20, yellow to -3, red above (the -3 dBFS margin of the Levels page); peak hold = one lit segment. Drawn only when
+// a segment changes: style / text changes at every frame made the page lay out and repaint ~60 times a second.
+const PL_VU = { L: { key: '' }, R: { key: '' } };
+function plVuDraw(ch, pct, peakPct) {
+  const cv = $(`#plVuCv${ch}`);
+  const st = PL_VU[ch];
+  if (!cv) return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  // window closed / minimised (stop from the mini player): no size, nothing drawn — kept for when it shows
+  // again (plVuObserver), else the canvas kept its last picture (full bar with the player stopped)
+  if (!w || !h) { st.want = [pct, peakPct]; st.key = ''; return; }
+  st.want = null;
+  if (st.w !== w || st.h !== h || st.dpr !== dpr) { st.w = w; st.h = h; st.dpr = dpr; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); st.key = ''; }
+  const pitch = 5, total = Math.max(1, Math.floor((w + 1) / pitch));
+  const n = Math.ceil((pct / 100) * total - 0.01);
+  const pk = peakPct < 0 ? -1 : Math.max(0, Math.ceil((peakPct / 100) * total - 0.01) - 1);
+  const key = `${n}|${pk}|${total}`;
+  if (key === st.key) return;
+  st.key = key;
+  const ctx = cv.getContext('2d');
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let i = 0; i < total; i++) {
+    const db = PL_DB_FLOOR * (1 - (i + 0.5) / total);   // centre of the segment, dBFS
+    const lit = i < n || i === pk;
+    ctx.fillStyle = !lit ? METER_COLORS.off : db < -20 ? METER_COLORS.blue : db < -3 ? METER_COLORS.yellow : METER_COLORS.red;
+    ctx.fillRect(Math.round(i * pitch * dpr), 0, Math.round((pitch - 1) * dpr), cv.height);
+  }
+}
+const plVuObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+  for (const e of entries) {
+    const ch = e.target.id === 'plVuCvR' ? 'R' : 'L';
+    if (PL_VU[ch].want && e.contentRect.width > 0) plVuDraw(ch, ...PL_VU[ch].want);
+  }
+}) : null;
+['L', 'R'].forEach((ch) => { const cv = $(`#plVuCv${ch}`); if (cv) plVuObserver?.observe(cv); });
 function plMeterLoop() {
   PL.raf = 0;
   if (!PL.playing || !dlgPlayer.open) return;
@@ -3940,19 +4117,20 @@ function plMeterLoop() {
     if (db >= p.hold || now - p.at > 1500) { p.hold = db; p.at = now; }   // 1.5 s peak hold
     const pct = (x) => Math.min(100, Math.max(0, (x - PL_DB_FLOOR) / -PL_DB_FLOOR * 100));
     const ch = i ? 'R' : 'L';
-    $(`#plVuMask${ch}`).style.width = `${100 - pct(p.v)}%`;
-    const pk = $(`#plVuPeak${ch}`);
-    pk.style.left = `calc(${pct(p.hold)}% - 2px)`;
-    pk.style.opacity = p.hold > PL_DB_FLOOR ? '1' : '0';
-    pk.style.background = p.hold >= -1 ? 'var(--red)' : '#fff';
-    $(`#plVuDb${ch}`).textContent = p.hold > PL_DB_FLOOR ? `${p.hold.toFixed(1)}` : '—';
+    if (now - (PL_VU[ch].at || 0) >= 33) { PL_VU[ch].at = now; plVuDraw(ch, pct(p.v), p.hold > PL_DB_FLOOR ? pct(p.hold) : -1); }   // 30 images/s
+    // the dB figure 10 times a second (text = page layout: at every frame it cost more than the bars)
+    if (now - (PL.dbAt?.[i] || 0) >= 100) {
+      (PL.dbAt ||= [0, 0])[i] = now;
+      const t = p.hold > PL_DB_FLOOR ? `${p.hold.toFixed(1)}` : '—';
+      const el = $(`#plVuDb${ch}`);
+      if (el.textContent !== t) el.textContent = t;
+    }
   });
   PL.raf = requestAnimationFrame(plMeterLoop);
 }
 function plResetMeters() {
   for (const ch of ['L', 'R']) {
-    $(`#plVuMask${ch}`).style.width = '100%';
-    $(`#plVuPeak${ch}`).style.opacity = '0';
+    plVuDraw(ch, 0, -1);
     $(`#plVuDb${ch}`).textContent = '—';
   }
   PL.peaks.forEach((p) => { p.v = -99; p.hold = -99; p.at = 0; });
@@ -6321,6 +6499,7 @@ svcTableBody.addEventListener('click', async (e) => {
     const id = btn.dataset.id;
     const svc = STATE.preset.services.find((s) => s.id === id);
 
+    if (act === 'spi') { $('#btnSpi')?.click(); return; }   // SPI data service row
     if (act === 'edit') {
       openDialogFor(svc);
     }
