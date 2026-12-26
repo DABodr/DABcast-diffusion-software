@@ -30,7 +30,7 @@
 
   // Elements holding user content or raw server text: left as they are
   const SKIP = 'script, style, pre, textarea, code, [translate="no"], .ps, .dls-text, .stream-title, .spi-ps, .sl-name, .sl-dls, '
-    + '.pl-name, .pl-dls, .pl-meta, .lv-name, .svc-actbar-name, .meta-live-dls, .sys-ver, [data-pl], .pending-head b, #logoManageServiceName';
+    + '.pl-name, .pl-dls, .pl-meta, .lv-name > span:first-child, .svc-actbar-name, .meta-live-dls, .sys-ver, [data-pl], .pending-head b, #logoManageServiceName';
   const ATTRS = ['title', 'placeholder', 'aria-label', 'data-detail', 'data-l'];
 
   // Called by the dictionary file: start(dictionary, { same: [...], patterns: (tr, dict) => [[regexp, replacement], …] })

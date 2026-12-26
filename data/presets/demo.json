@@ -4,12 +4,12 @@
   "services": [
     {
       "id": "F001",
-      "enabled": false,
+      "enabled": true,
       "identity": {
         "pi": "0xF001",
         "serviceIdHex": "0xF001",
-        "ps8": "DABcast",
-        "ps16": "DABcast Demo",
+        "ps8": "Radio 1",
+        "ps16": "Demo Radio 1",
         "languageHex": "0x0F",
         "pty": 14
       },
@@ -76,6 +76,87 @@
       },
       "ui": {
         "order": 1
+      },
+      "dlplus": {
+        "enabled": true,
+        "offsetMode": "bytes",
+        "maxLen": 128
+      }
+    },
+    {
+      "id": "F002",
+      "enabled": true,
+      "identity": {
+        "pi": "0xF002",
+        "serviceIdHex": "0xF002",
+        "ps8": "Radio 2",
+        "ps16": "Demo Radio 2",
+        "languageHex": "0x0F",
+        "pty": 24
+      },
+      "dab": {
+        "bitrateKbps": 88,
+        "protectionLevel": 3,
+        "eepMode": "A",
+        "padSize": 40
+      },
+      "input": {
+        "mode": "GSTREAMER",
+        "uri": "http://relay.publicdomainradio.org/jazz_swing.mp3",
+        "backupUri": "",
+        "zmqBuffer": 80,
+        "zmqPrebuffering": 40,
+        "encoderBufferMs": 200,
+        "dropoutBufferSec": 15
+      },
+      "audio": {
+        "channels": 2,
+        "sampleRateHz": 48000,
+        "gainDb": 0,
+        "codec": "HE-AAC v1 (SBR)"
+      },
+      "pad": {
+        "enabled": true,
+        "fifoName": "F002",
+        "dlsFile": "F002.dls",
+        "slideDir": "slide",
+        "motDir": "./data/mot/F002",
+        "sls": {
+          "enabled": true,
+          "logoPath": null
+        }
+      },
+      "network": {
+        "ediOutputTcp": {
+          "host": "127.0.0.1",
+          "port": 9002
+        }
+      },
+      "watchdog": {
+        "enabled": true,
+        "silenceThresholdSec": 10,
+        "warningThresholdSec": 5,
+        "switchToBackupOnSilence": true,
+        "returnToMainAfterSec": 60
+      },
+      "metadata": {
+        "mode": "STREAM",
+        "intervalSec": 10,
+        "url": "",
+        "artistKey": "artist",
+        "titleKey": "title",
+        "slsKey": "slide",
+        "defaultDls": "Public Domain Jazz - via DABcast",
+        "logoRotateSec": 20,
+        "slsUrl": null,
+        "slsBackColor": "",
+        "slsFontColor": "",
+        "defaultDlsAllowed": true,
+        "defaultSlsAllowed": true,
+        "dlsIncluded": true
+      },
+      "ui": {
+        "order": 2
       },
       "dlplus": {
         "enabled": true,

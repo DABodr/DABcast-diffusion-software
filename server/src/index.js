@@ -2019,9 +2019,9 @@ app.get('/api/player/stream', (req, res) => {
     .sort((a, b) => (a.ui?.order ?? 0) - (b.ui?.order ?? 0));
   const idx = sorted.findIndex((s) => s.id === String(req.query.id || ''));
   if (idx < 0) return res.status(404).json({ error: 'Service not on air' });
-  if (!acquireListenerSlot()) return res.status(429).json({ error: `Player busy (max ${PLAYER_MAX_LISTENERS} listeners)` });
-  const port = Number(state.settings?.dabmux?.easyDabOutput?.netPort) || 9901;
   const key = String(req.query.k || '').slice(0, 40);
+  if (!acquireListenerSlot(key)) return res.status(429).json({ error: `Player busy (max ${PLAYER_MAX_LISTENERS} listeners)` });
+  const port = Number(state.settings?.dabmux?.easyDabOutput?.netPort) || 9901;
   streamService({ port, subchId: idx + 1, dabPlus: true, key, req, res, log: (m, l) => logger.line('web', m, l) });
 });
 // Server-side meter of a playing stream (for browsers that cannot analyse it, e.g. iOS Safari)

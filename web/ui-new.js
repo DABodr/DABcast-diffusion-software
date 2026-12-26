@@ -216,6 +216,7 @@
   }
   // unsaved changes: fields typed by the user on the pages that have a Save button; any successful save clears it
   document.addEventListener('input', (e) => {
+    if (e.target.matches(':autofill')) return;   // filled by the browser (saved password), not typed
     if (e.isTrusted && page && e.target.closest('#dlgMux, #dlgTelegram, #dlgAuth, #epgEdit')) setDirty(true);
   }, true);
   // same for the buttons and drag & drop that change a list (outputs, guide lines): only when the list did change
@@ -307,7 +308,13 @@
   // ── Layout: built once, then only what differs between a computer and a phone is moved ──
   document.body.classList.add('ui-new');
   nav.append(btnOverview, btnServices, btnMultiplex, ...NAV_ORDER.map(byId).filter(Boolean), btnDiag, navFoot);
-  navFoot.append(...FOOT_ORDER.map(byId).filter(Boolean));
+  // discreet, computers only (phones: About window)
+  const coffee = el('a', 'nx-coffee', `${icon('<path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10.5h1.5a2.75 2.75 0 0 1 0 5.5H17M8.5 3v2.5M12.5 3v2.5"/>')}<span class="nx-label">Buy me a coffee</span>`);
+  coffee.href = 'https://buymeacoffee.com/dabodr';
+  coffee.target = '_blank';
+  coffee.rel = 'noopener';
+  coffee.title = 'DABcast is free: support its development';
+  navFoot.append(coffee, ...FOOT_ORDER.map(byId).filter(Boolean));
   center.append(byId('pwdBanner'), strip, pagesBox, main);
   overviewDlg.firstElementChild.append(rings, byId('statsRow'), byId('statDetail'), cuCard, txCard);
   for (const { dlg } of Object.values(PAGES)) if (dlg.id !== 'dlgMux') { dlg.classList.add('nx-page'); pagesBox.append(dlg); }

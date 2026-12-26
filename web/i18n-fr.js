@@ -203,7 +203,8 @@ DABCAST_I18N.start({
   "▶ Listen": "▶ Écouter",
   "▶ Play": "▶ Écouter",
   "◀ Prev": "◀ Préc.",
-  "☕ Buy me a coffee": "☕ M’offrir un café",
+  "Buy me a coffee": "M’offrir un café",
+  "DABcast is free: support its development": "DABcast est gratuit : soutenir son développement",
   "♪ {0} — searching on iTunes / Deezer…": "♪ {0} — recherche sur iTunes / Deezer…",
   "⚠ {0} — not an audio stream?": "⚠ {0} — pas un flux audio ?",
   "⚠ {0} — server full (stream exists)": "⚠ {0} — serveur plein (le flux existe)",
@@ -1302,7 +1303,7 @@ DABCAST_I18N.start({
   "Picture URL cleared — press OK to save": "URL d’image effacée — appuyez sur OK pour enregistrer",
   "Play this station": "Écouter cette station",
   "Player": "Écoute",
-  "Player already in use on another device or tab (max {0} listeners, an iPhone can count as two): stop it there first": "Lecteur déjà utilisé sur un autre appareil ou onglet (max {0} écoutes, un iPhone peut compter pour deux) : arrêtez-le d’abord là-bas",
+  "Player already in use on another device or tab (max {0} listeners): stop it there first": "Lecteur déjà utilisé sur un autre appareil ou onglet (max {0} écoutes) : arrêtez-le d’abord là-bas",
   "Player busy (max {0} listeners)": "Lecteur occupé (max {0} auditeurs)",
   "Player not available in {0} mode": "Lecteur indisponible en mode {0}",
   "Player of the backup stream": "Lecteur du flux de secours",
@@ -1594,6 +1595,11 @@ DABCAST_I18N.start({
   "Su": "Di",
   "Sudden buffer drop at {0}: possible stream interruption.": "Chute brutale du tampon à {0} : coupure du flux possible.",
   "Suggestion": "Conseil",
+  "Suggested gain": "Gain conseillé",
+  "no gain change needed": "aucun changement de gain nécessaire",
+  "{0}: gain {1} → {2} dB applied, heard in a few seconds": "{0} : gain {1} → {2} dB appliqué, audible dans quelques secondes",
+  "{0}: gain {1} → {2} dB saved — applies when its encoder restarts": "{0} : gain {1} → {2} dB enregistré — appliqué au redémarrage de son encodeur",
+  "{0} gain(s) applied, heard in a few seconds": "{0} gain(s) appliqué(s), audible(s) dans quelques secondes",
   "Sun": "Dim",
   "Support": "Soutenir",
   "SVG is not supported by odr-padenc (JPEG / PNG only)": "Le SVG n’est pas pris en charge par odr-padenc (JPEG / PNG seulement)",
@@ -2341,6 +2347,7 @@ DABCAST_I18N.start({
     [/^([A-Za-z. ]{1,24}): (.*)$/, (m, k, v) => { const tk = D[k] ?? k; const tv = tr(v); return tk !== k || tv !== v ? `${tk} : ${tv}` : m; }],
     [/^([A-Za-z0-9 /-]{2,40}):$/, (m, k) => (D[k] !== undefined ? `${D[k]} :` : m)],   // 'Bitrate:' followed by its value
     [/^(?:\| )?(Artist|Title|Cover): ?$/, (m, k) => `${m.startsWith('|') ? '| ' : ''}${D[k] ?? k} :`],   // Test JSON result
+    [/^(\([+−][\d.]+\)) (— .*)$/, (m, g, r) => `${g} ${tr(r)}`],   // Levels: '(−5) — encoder clipping'
     [/^\/ (\d+) CU after the restart$/, '/ $1 CU après le redémarrage'],
     [/^(.+) \(([^()]+)\)$/, (m, k, u) => (D[k] !== undefined || D[u] !== undefined ? `${D[k] ?? k} (${tr(u)})` : m)],
   ],

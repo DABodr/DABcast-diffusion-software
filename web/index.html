@@ -24,6 +24,8 @@
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17.2h.01"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5.5v13L9 12zM5 5.5h2.4v13H5z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5.5v13L15 12zM16.6 5.5H19v13h-2.4z"/></symbol>
   </svg>
   <header class="top">
     <div class="brand">
@@ -272,9 +274,9 @@
             <img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" id="mpArt" alt="" />
             <span class="mp-text"><b id="mpName"></b><span id="mpDls"></span></span>
           </button>
-          <button type="button" class="btn btn-sm mp-step" id="mpPrev" title="Previous station" aria-label="Previous station">⏮</button>
-          <button type="button" class="btn btn-sm mp-stop" id="mpStop" title="Stop the player" aria-label="Stop the player">■</button>
-          <button type="button" class="btn btn-sm mp-step" id="mpNext" title="Next station" aria-label="Next station">⏭</button>
+          <button type="button" class="btn btn-sm mp-step" id="mpPrev" title="Previous station" aria-label="Previous station"><svg class="i solid" aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button type="button" class="btn btn-sm mp-stop" id="mpStop" title="Stop the player" aria-label="Stop the player"><svg class="i solid" aria-hidden="true"><use href="#i-stop"/></svg></button>
+          <button type="button" class="btn btn-sm mp-step" id="mpNext" title="Next station" aria-label="Next station"><svg class="i solid" aria-hidden="true"><use href="#i-next"/></svg></button>
         </div>
         <div class="row">
           <details class="menu" id="ioMenu">
@@ -1386,7 +1388,7 @@
         <span class="about-label">Source code</span><span class="about-value"><a href="https://github.com/DABodr/DABcast-diffusion-software" target="_blank" rel="noopener">GitHub</a></span>
         <span class="about-label">Website</span><span class="about-value"><a href="https://dabodr.github.io/DABcast-diffusion-software/" target="_blank" rel="noopener">dabodr.github.io</a></span>
         <span class="about-label">Contact</span><span class="about-value"><a href="https://github.com/DABodr/DABcast-diffusion-software/issues" target="_blank" rel="noopener">Bug reports &amp; questions (GitHub Issues)</a></span>
-        <span class="about-label">Support</span><span class="about-value"><a href="https://buymeacoffee.com/dabodr" target="_blank" rel="noopener">☕ Buy me a coffee</a></span>
+        <span class="about-label">Support</span><span class="about-value"><a href="https://buymeacoffee.com/dabodr" target="_blank" rel="noopener"><svg class="i about-cup" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10.5h1.5a2.75 2.75 0 0 1 0 5.5H17M8.5 3v2.5M12.5 3v2.5"/></svg>Buy me a coffee</a></span>
       </div>
       </div>
       <div>
@@ -1541,11 +1543,11 @@
           </label>
           <label>
             <span>New password</span>
-            <input id="a_pass" type="password" required minlength="10" />
+            <input id="a_pass" type="password" autocomplete="new-password" required minlength="10" />
           </label>
           <label>
             <span>Confirm password</span>
-            <input id="a_pass2" type="password" required minlength="10" />
+            <input id="a_pass2" type="password" autocomplete="new-password" required minlength="10" />
           </label>
           <div class="settings-btn-cell">
             <button type="button" class="btn btn-success" id="btnAuthSave">Save account</button>
