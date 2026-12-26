@@ -31,7 +31,7 @@
   // Elements holding user content or raw server text: left as they are
   const SKIP = 'script, style, pre, textarea, code, [translate="no"], .ps, .dls-text, .stream-title, .spi-ps, .sl-name, .sl-dls, '
     + '.pl-name, .pl-dls, .pl-meta, .lv-name, .svc-actbar-name, .meta-live-dls, .sys-ver, [data-pl], .pending-head b, #logoManageServiceName';
-  const ATTRS = ['title', 'placeholder', 'aria-label', 'data-detail'];
+  const ATTRS = ['title', 'placeholder', 'aria-label', 'data-detail', 'data-l'];
 
   // Called by the dictionary file: start(dictionary, { same: [...], patterns: (tr, dict) => [[regexp, replacement], …] })
   window.DABCAST_I18N.start = (FR, opts = {}) => {
@@ -92,6 +92,9 @@
       const t = s.trim(); const f = tr(t);
       if (f !== t) return s.replace(t, f);
       if (!s.includes('\n')) return s;
+      const one = t.replace(/\s+/g, ' ');   // question on several lines: one text in the dictionary
+      const g = tr(one);
+      if (g !== one) return g;
       return s.split('\n').map((l) => { const lt = l.trim(); return lt ? l.replace(lt, tr(lt)) : l; }).join('\n');
     };
     window.DABCAST_I18N.t = trMsg;

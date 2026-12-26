@@ -6,6 +6,7 @@
   <title>DAB WebUI</title>
   <link rel="icon" type="image/png" href="favicon.png?v=2" />
   <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="ui-new.css" />
 </head>
 <body>
   <!-- header icons (drawn for DABcast, no external font / library: works offline) -->
@@ -174,8 +175,7 @@
           </label>
           <div class="network-only span2" id="netOutputsBox">
             <div class="net-head">
-              <span class="net-title">Transmitter outputs</span>
-              <span class="muted net-sub">each output feeds one transmitter, modulator or converter</span>
+              <span class="net-title">Transmitter outputs <button type="button" class="info-btn" data-info-for="#netOutputsBox .net-hint" title="Each output feeds one transmitter, modulator or converter." aria-label="Each output feeds one transmitter, modulator or converter.">ⓘ</button></span>
               <div class="spacer"></div>
               <select id="netAddType" aria-label="Type of the output to add">
                 <option value="edi-udp">EDI/UDP — commercial modulator (mux sends)</option>
@@ -188,6 +188,7 @@
               </select>
               <button type="button" class="btn btn-sm btn-primary" id="netAdd">+ Add</button>
             </div>
+            <p class="meta-help info-text net-hint">Each output feeds one transmitter, modulator or converter.</p>
             <div id="netOutputs"></div>
             <!-- shared values (one per multiplex in odr-dabmux): edited in the output blocks that use them -->
             <div class="hidden" aria-hidden="true">
@@ -268,7 +269,7 @@
              Computer: in this header line; phones: fixed bar at the bottom of the screen -->
         <div class="mini-player hidden" id="miniPlayer" role="region" aria-label="Player">
           <button type="button" class="mp-main" id="mpOpen" title="Open the player">
-            <img id="mpArt" alt="" />
+            <img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" id="mpArt" alt="" />
             <span class="mp-text"><b id="mpName"></b><span id="mpDls"></span></span>
           </button>
           <button type="button" class="btn btn-sm mp-step" id="mpPrev" title="Previous station" aria-label="Previous station">⏮</button>
@@ -1377,6 +1378,8 @@
         </div>
         <button class="icon" value="cancel" aria-label="Close">✕</button>
       </div>
+      <div class="legal-cols">
+      <div>
       <img src="dabcast-logo.png" class="legal-logo" alt="DABcast — DAB+ broadcast manager for ODR-mmbTools" />
       <div class="about-grid legal-grid">
         <span class="about-label">Created by</span><span class="about-value">Aurélien Picart</span>
@@ -1385,17 +1388,20 @@
         <span class="about-label">Contact</span><span class="about-value"><a href="https://github.com/DABodr/DABcast-diffusion-software/issues" target="_blank" rel="noopener">Bug reports &amp; questions (GitHub Issues)</a></span>
         <span class="about-label">Support</span><span class="about-value"><a href="https://buymeacoffee.com/dabodr" target="_blank" rel="noopener">☕ Buy me a coffee</a></span>
       </div>
-      <hr class="about-sep legal-sep">
+      </div>
+      <div>
       <div class="legal-title">License</div>
       <p class="legal-text">DABcast is free software under the <b>GNU Affero General Public License v3</b> (or any later version).
-        You may use, study, modify and redistribute it, commercial use included. A modified version that is distributed
-        or made available over a network must be released under the same license, with its source code.
-        DABcast comes with no warranty.<br>
+        <span>You may use, study, modify and redistribute it, commercial use included.</span>
+        <span>A modified version that is distributed or made available over a network must be released under the same license, with its source code.</span>
+        <span>DABcast comes with no warranty.</span><br>
         Copyright © 2026 Aurélien Picart (DABodr). <a href="https://github.com/DABodr/DABcast-diffusion-software/blob/main/LICENSE" target="_blank" rel="noopener">Full license text</a></p>
       <div class="legal-title">Third-party software</div>
       <p class="legal-text">DABcast drives the <a href="https://www.opendigitalradio.org/" target="_blank" rel="noopener">ODR-mmbTools</a>, installed separately and run as independent programs:
         ODR-DabMux, ODR-AudioEnc and ODR-PadEnc (GPL v2), ODR-DabMod (GPL v3). The DABcast license does not change the rights the GPL grants on these tools.<br>
         Node.js packages: express, morgan, nanoid, archiver, jose (MIT), bcryptjs (BSD 3-Clause).</p>
+      </div>
+      </div>
       <div class="modal-actions">
         <div class="spacer"></div>
         <button value="cancel" class="btn">Close</button>
@@ -1604,111 +1610,119 @@
         </div>
         <button class="icon" value="cancel" aria-label="Close">&#10005;</button>
       </div>
-      <div class="seg al-tabs" id="alTabs" role="tablist">
-        <button type="button" class="seg-btn" data-al="telegram" role="tab">Telegram <span class="al-dot" id="alDotTelegram"></span></button>
-        <button type="button" class="seg-btn" data-al="webhook" role="tab">Webhook <span class="al-dot" id="alDotWebhook"></span></button>
-        <button type="button" class="seg-btn" data-al="report" role="tab">Report <span class="al-dot" id="alDotReport"></span></button>
+      <div class="lv-tabs al-tabs" id="alTabs" role="tablist">
+        <button type="button" class="lv-tab" data-al="telegram" role="tab">Telegram <span class="al-dot" id="alDotTelegram"></span></button>
+        <button type="button" class="lv-tab" data-al="webhook" role="tab">Webhook <span class="al-dot" id="alDotWebhook"></span></button>
+        <button type="button" class="lv-tab" data-al="report" role="tab">Report <span class="al-dot" id="alDotReport"></span></button>
       </div>
 
       <div id="alTelegram">
-      <div class="alert hidden" id="telegramError"></div>
-      <div id="telegramStatus" class="info-status"></div>
-
-      <div class="grid2 tg-grid">
-        <label class="check-row span2">
-          <input type="checkbox" id="tg_enabled" />
-          Enable Telegram notifications
-        </label>
-
-        <div class="tg-section span2">Bot</div>
-        <label class="span2">
-          <span>Bot token</span>
-          <div style="display:flex;gap:4px;align-items:center;">
-            <input id="tg_token" type="password" autocomplete="new-password" placeholder="123456789:token provided by BotFather" style="flex:1;" />
-            <button type="button" id="btnToggleTelegramToken" class="btn btn-sm" title="Show/hide" style="min-width:32px;padding:4px 6px;">&#128065;</button>
+        <div class="alert hidden" id="telegramError"></div>
+        <div class="meta-card al-switch">
+          <label class="check-row"><input type="checkbox" id="tg_enabled" /> Enable Telegram notifications</label>
+          <div id="telegramStatus" class="info-status"></div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-card-title">Connection</div>
+          <div class="grid2 tg-grid">
+            <label>
+              <span>Bot token</span>
+              <div class="al-token">
+                <input id="tg_token" type="password" autocomplete="new-password" placeholder="123456789:token provided by BotFather" />
+                <button type="button" id="btnToggleTelegramToken" class="btn btn-sm" title="Show/hide">&#128065;</button>
+              </div>
+              <small class="muted" id="telegramTokenHint">Leave blank to keep the saved token.</small>
+            </label>
+            <label>
+              <span>Chat ID</span>
+              <input id="tg_chat_id" placeholder="-1001234567890" />
+            </label>
           </div>
-          <small class="muted" id="telegramTokenHint">Leave blank to keep the saved token.</small>
-        </label>
-        <label>
-          <span>Chat ID</span>
-          <input id="tg_chat_id" placeholder="-1001234567890" />
-        </label>
-        <label>
-          <span>Minimum level</span>
-          <select id="tg_min_level">
-            <option value="ERROR">Errors only</option>
-            <option value="WARN">Warnings and errors</option>
-            <option value="INFO">Information, warnings and errors</option>
-            <option value="DEBUG">All logs (very verbose)</option>
-          </select>
-        </label>
-        <label class="check-row span2">
-          <input type="checkbox" id="tg_silent" />
-          Send without notification sound
-        </label>
-
-        <div class="tg-section span2">When the problem is over <span class="muted">— ✅ RESOLVED message, sent whatever the minimum level</span></div>
-        <label class="check-row tg-recovery" title="SDR / HackRF sending frames again after 'stalled' / 'chain broken'; EasyDAB, modulator or converter connected again to its ZMQ, EDI/TCP or ETI/TCP output after 'disconnected' (EDI/UDP: no feedback from the transmitter)">
-          <input type="checkbox" id="tg_recovery_outputs" />
-          <span>Transmitter output back<small class="muted">SDR / HackRF transmitting again, EasyDAB / modulator reconnected</small></span>
-        </label>
-        <label class="check-row tg-recovery" title="After an encoder crash: running again (30 s stable), or back on its main stream after a failover to the backup">
-          <input type="checkbox" id="tg_recovery_services" />
-          <span>Service back on air<small class="muted">encoder running again, back on the main stream</small></span>
-        </label>
-      </div>
-
-      <div class="modal-actions">
-        <button type="button" class="btn" id="btnTelegramTest">Send test</button>
-        <div class="spacer"></div>
-        <button type="button" class="btn" data-action="telegram-cancel">Cancel</button>
-        <button type="button" class="btn btn-success" id="btnTelegramSave">Save</button>
-      </div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-card-title">Messages sent</div>
+          <div class="grid2 tg-grid">
+            <label>
+              <span>Minimum level</span>
+              <select id="tg_min_level">
+                <option value="ERROR">Errors only</option>
+                <option value="WARN">Warnings and errors</option>
+                <option value="INFO">Information, warnings and errors</option>
+                <option value="DEBUG">All logs (very verbose)</option>
+              </select>
+            </label>
+            <label class="check-row al-beside">
+              <input type="checkbox" id="tg_silent" />
+              Send without notification sound
+            </label>
+            <div class="tg-section span2">When the problem is over <span class="muted">— ✅ RESOLVED message, sent whatever the minimum level</span></div>
+            <label class="check-row tg-recovery" title="SDR / HackRF sending frames again after 'stalled' / 'chain broken'; EasyDAB, modulator or converter connected again to its ZMQ, EDI/TCP or ETI/TCP output after 'disconnected' (EDI/UDP: no feedback from the transmitter)">
+              <input type="checkbox" id="tg_recovery_outputs" />
+              <span>Transmitter output back<small class="muted">SDR / HackRF transmitting again, EasyDAB / modulator reconnected</small></span>
+            </label>
+            <label class="check-row tg-recovery" title="After an encoder crash: running again (30 s stable), or back on its main stream after a failover to the backup">
+              <input type="checkbox" id="tg_recovery_services" />
+              <span>Service back on air<small class="muted">encoder running again, back on the main stream</small></span>
+            </label>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn" id="btnTelegramTest">Send test</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn" data-action="telegram-cancel">Cancel</button>
+          <button type="button" class="btn btn-success" id="btnTelegramSave">Save</button>
+        </div>
       </div>
 
       <div id="alWebhook" class="hidden">
         <div class="alert hidden" id="webhookError"></div>
-        <div id="webhookStatus" class="info-status"></div>
-        <div class="grid2 tg-grid">
-          <label class="check-row span2">
-            <input type="checkbox" id="wh_enabled" />
-            Enable webhook notifications
-          </label>
-          <label>
-            <span>Send to</span>
-            <select id="wh_format">
-              <option value="ntfy">ntfy — phone notifications</option>
-              <option value="discord">Discord</option>
-              <option value="slack">Slack / Mattermost / Google Chat</option>
-              <option value="gotify">Gotify</option>
-              <option value="json">Other (JSON: Home Assistant, n8n…)</option>
-            </select>
-          </label>
-          <label>
-            <span>Minimum level</span>
-            <select id="wh_min_level">
-              <option value="ERROR">Errors only</option>
-              <option value="WARN">Warnings and errors</option>
-              <option value="INFO">Information, warnings and errors</option>
-              <option value="DEBUG">All logs (very verbose)</option>
-            </select>
-          </label>
-          <label class="span2">
-            <span>Address</span>
-            <input id="wh_url" type="text" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/your-secret-topic" />
-            <small class="muted" id="webhookUrlHint">No address saved.</small>
-          </label>
-          <p class="meta-help span2" id="webhookHelp"></p>
-
-          <div class="tg-section span2">When the problem is over <span class="muted">— ✅ RESOLVED message, sent whatever the minimum level</span></div>
-          <label class="check-row tg-recovery">
-            <input type="checkbox" id="wh_recovery_outputs" />
-            <span>Transmitter output back<small class="muted">SDR / HackRF transmitting again, EasyDAB / modulator reconnected</small></span>
-          </label>
-          <label class="check-row tg-recovery">
-            <input type="checkbox" id="wh_recovery_services" />
-            <span>Service back on air<small class="muted">encoder running again, back on the main stream</small></span>
-          </label>
+        <div class="meta-card al-switch">
+          <label class="check-row"><input type="checkbox" id="wh_enabled" /> Enable webhook notifications</label>
+          <div id="webhookStatus" class="info-status"></div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-card-title">Connection</div>
+          <div class="grid2 tg-grid">
+            <label>
+              <span>Send to</span>
+              <select id="wh_format">
+                <option value="ntfy">ntfy — phone notifications</option>
+                <option value="discord">Discord</option>
+                <option value="slack">Slack / Mattermost / Google Chat</option>
+                <option value="gotify">Gotify</option>
+                <option value="json">Other (JSON: Home Assistant, n8n…)</option>
+              </select>
+            </label>
+            <label>
+              <span>Address</span>
+              <input id="wh_url" type="text" autocomplete="off" spellcheck="false" placeholder="https://ntfy.sh/your-secret-topic" />
+              <small class="muted" id="webhookUrlHint">No address saved.</small>
+            </label>
+            <p class="meta-help span2" id="webhookHelp"></p>
+          </div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-card-title">Messages sent</div>
+          <div class="grid2 tg-grid">
+            <label>
+              <span>Minimum level</span>
+              <select id="wh_min_level">
+                <option value="ERROR">Errors only</option>
+                <option value="WARN">Warnings and errors</option>
+                <option value="INFO">Information, warnings and errors</option>
+                <option value="DEBUG">All logs (very verbose)</option>
+              </select>
+            </label>
+            <div class="tg-section span2">When the problem is over <span class="muted">— ✅ RESOLVED message, sent whatever the minimum level</span></div>
+            <label class="check-row tg-recovery">
+              <input type="checkbox" id="wh_recovery_outputs" />
+              <span>Transmitter output back<small class="muted">SDR / HackRF transmitting again, EasyDAB / modulator reconnected</small></span>
+            </label>
+            <label class="check-row tg-recovery">
+              <input type="checkbox" id="wh_recovery_services" />
+              <span>Service back on air<small class="muted">encoder running again, back on the main stream</small></span>
+            </label>
+          </div>
         </div>
         <div class="modal-actions">
           <button type="button" class="btn" id="btnWebhookTest">Send test</button>
@@ -1720,28 +1734,37 @@
 
       <div id="alReport" class="hidden">
         <div class="alert hidden" id="reportError"></div>
-        <div id="reportStatus" class="info-status"></div>
-        <div class="grid2 tg-grid">
-          <label>
-            <span>Send a report</span>
-            <select id="rp_frequency">
-              <option value="off">Off</option>
-              <option value="daily">Every day</option>
-              <option value="weekly">Every week (Monday)</option>
-              <option value="monthly">Every month (on the 1st)</option>
-            </select>
-          </label>
-          <label>
-            <span>At</span>
-            <input id="rp_time" type="time" value="08:00" />
-          </label>
-          <p class="meta-help span2">A few lines in plain words about the period: encoder stops and stream switches per station (with their times), metadata and cover problems, multiplex starts / stops, transmitter errors, updates. Sent through the Telegram and webhook channels that are on, whatever their minimum level. Written by DABcast itself from its log: no AI, no external service.</p>
-          <pre class="rp-preview span2 hidden" id="rpPreview"></pre>
+        <div class="meta-card">
+          <div class="meta-card-title">Schedule <button type="button" class="info-btn" data-info-for="#alReport .rp-help" title="What the report contains" aria-label="What the report contains">ⓘ</button></div>
+          <p class="meta-help info-text rp-help">A few lines in plain words about the period: encoder stops and stream switches per station (with their times), metadata and cover problems, multiplex starts / stops, transmitter errors, updates. Sent through the Telegram and webhook channels that are on, whatever their minimum level. Written by DABcast itself from its log: no AI, no external service.</p>
+          <div id="reportStatus" class="info-status"></div>
+          <div class="grid2 tg-grid">
+            <label>
+              <span>Send a report</span>
+              <select id="rp_frequency">
+                <option value="off">Off</option>
+                <option value="daily">Every day</option>
+                <option value="weekly">Every week (Monday)</option>
+                <option value="monthly">Every month (on the 1st)</option>
+              </select>
+            </label>
+            <label>
+              <span>At</span>
+              <input id="rp_time" type="time" value="08:00" />
+            </label>
+          </div>
+        </div>
+        <div class="meta-card">
+          <div class="meta-card-title">Report now</div>
+          <div class="al-now">
+            <button type="button" class="btn" id="btnReportPreview">Preview</button>
+            <button type="button" class="btn" id="btnReportSend">Send report now</button>
+            <div class="spacer"></div>
+            <button type="button" class="btn btn-danger" id="btnReportClear" title="Removes the events the report is written from (data/logs/events.log). The log of the Log tab is not touched.">Clear history</button>
+          </div>
+          <pre class="rp-preview hidden" id="rpPreview"></pre>
         </div>
         <div class="modal-actions">
-          <button type="button" class="btn" id="btnReportPreview">Preview</button>
-          <button type="button" class="btn" id="btnReportSend">Send report now</button>
-          <button type="button" class="btn btn-danger" id="btnReportClear" title="Removes the events the report is written from (data/logs/events.log). The log of the Log tab is not touched.">Clear history</button>
           <div class="spacer"></div>
           <button type="button" class="btn" data-action="telegram-cancel">Cancel</button>
           <button type="button" class="btn btn-success" id="btnReportSave">Save</button>
@@ -1798,5 +1821,6 @@
 
   <script src="i18n.js"></script>
   <script src="app.js"></script>
+  <script src="ui-new.js"></script>
 </body>
 </html>

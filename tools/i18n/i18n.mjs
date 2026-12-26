@@ -66,7 +66,7 @@ function extract() {
     if (n.type === 'BinaryExpression' && n.operator === '+') { const l = tplText(n.left); const r = tplText(n.right); return [(l[0] ?? '{0}') + (r[0] ?? '{1}')]; }
     return [];
   };
-  for (const f of ['web/app.js', 'web/login.js']) {
+  for (const f of ['web/app.js', 'web/ui-new.js', 'web/login.js']) {
     const ast = acorn.parse(readFileSync(path.join(ROOT, f), 'utf8'), { ecmaVersion: 'latest', sourceType: 'script', locations: true, allowAwaitOutsideFunction: true });
     walk.full(ast, (n) => {
       if (n.type === 'Literal' || n.type === 'TemplateLiteral') for (const s of tplText(n)) segments(s, `${f}:${n.loc.start.line}`);
