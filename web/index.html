@@ -24,6 +24,8 @@
     <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.1-2.4 3.6M12 17.2h.01"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/></symbol>
     <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5.5v13L9 12zM5 5.5h2.4v13H5z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5.5v13L15 12zM16.6 5.5H19v13h-2.4z"/></symbol>
   </svg>
   <header class="top">
     <div class="brand">
@@ -272,9 +274,9 @@
             <img src="data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==" id="mpArt" alt="" />
             <span class="mp-text"><b id="mpName"></b><span id="mpDls"></span></span>
           </button>
-          <button type="button" class="btn btn-sm mp-step" id="mpPrev" title="Previous station" aria-label="Previous station">⏮</button>
-          <button type="button" class="btn btn-sm mp-stop" id="mpStop" title="Stop the player" aria-label="Stop the player">■</button>
-          <button type="button" class="btn btn-sm mp-step" id="mpNext" title="Next station" aria-label="Next station">⏭</button>
+          <button type="button" class="btn btn-sm mp-step" id="mpPrev" title="Previous station" aria-label="Previous station"><svg class="i solid" aria-hidden="true"><use href="#i-prev"/></svg></button>
+          <button type="button" class="btn btn-sm mp-stop" id="mpStop" title="Stop the player" aria-label="Stop the player"><svg class="i solid" aria-hidden="true"><use href="#i-stop"/></svg></button>
+          <button type="button" class="btn btn-sm mp-step" id="mpNext" title="Next station" aria-label="Next station"><svg class="i solid" aria-hidden="true"><use href="#i-next"/></svg></button>
         </div>
         <div class="row">
           <details class="menu" id="ioMenu">

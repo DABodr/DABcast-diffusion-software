@@ -11,10 +11,13 @@ DLPLUS_INTEGRATION.md
 # Generated MOT assets (local only)
 /data/mot/**
 !/data/mot/.gitkeep
-# example service slide shipped with the default preset (DABcast logo)
+# example service slides shipped with the default preset (Radio 1, Radio 2)
 !/data/mot/F001/
 !/data/mot/F001/slide/
 !/data/mot/F001/slide/logo.jpg
+!/data/mot/F002/
+!/data/mot/F002/slide/
+!/data/mot/F002/slide/logo.jpg
 
 # Node dependencies
 /node_modules/

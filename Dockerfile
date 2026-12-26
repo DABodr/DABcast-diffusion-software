@@ -41,6 +41,7 @@ COPY server/src ./src
 COPY web /opt/dabcast/web
 COPY data/presets/demo.json /opt/dabcast/defaults/demo.json
 COPY data/mot/F001 /opt/dabcast/defaults/mot/F001
+COPY data/mot/F002 /opt/dabcast/defaults/mot/F002
 
 # Version label last: an ARG declared before a RUN is part of its cache key, so the 900 MB
 # packages layer was rebuilt (and downloaded again by every installation) at each release.

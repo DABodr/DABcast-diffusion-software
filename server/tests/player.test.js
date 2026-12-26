@@ -1,7 +1,7 @@
 // Tests for the web player helpers (no process is spawned here)
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePcmFormat, findBin, missingPlayerTools, acquireListenerSlot, playerListeners, makeMeter, playerLevels, makePcmSanitizer, trimAligned, stopFfmpeg } from '../src/player.js';
+import { parsePcmFormat, findBin, missingPlayerTools, acquireListenerSlot, playerListeners, makeMeter, playerLevels, makePcmSanitizer, trimAligned, stopFfmpeg, streamService, PLAYER_MAX_LISTENERS } from '../src/player.js';
 
 describe('player — parsePcmFormat', () => {
   it('reads the PCM format printed by dablin', () => {
@@ -42,6 +42,52 @@ describe('player — tools and listeners', () => {
   it('starts with no listener and a free slot', () => {
     assert.equal(playerListeners(), 0);
     assert.equal(acquireListenerSlot(), true);
+  });
+});
+
+describe('player — one page = one listener', () => {
+  // counted synchronously, before dablin / the mux socket (closed port) end the stream
+  const open = (key) => {
+    const h = {};
+    const c = { ended: false, leave: () => h.close?.() };
+    const res = { headersSent: false, status: () => res, json: () => { c.ended = true; }, end: () => { c.ended = true; } };
+    streamService({ port: 1, subchId: 1, key, req: { on: (e, f) => { h[e] = f; } }, res, log: () => {} });
+    return c;
+  };
+
+  it('the two connections of an iPhone take one place; another page still gets in', () => {
+    const a = open('phone-1'), b = open('phone-1');
+    assert.equal(playerListeners(), 1);
+    assert.equal(acquireListenerSlot('pc-1'), true);
+    const c = open('pc-1');
+    assert.equal(playerListeners(), PLAYER_MAX_LISTENERS);
+    assert.equal(acquireListenerSlot('other-1'), false);
+    assert.equal(acquireListenerSlot('phone-1'), true);
+    a.leave();
+    assert.equal(playerListeners(), 2, 'the phone still has one connection');
+    b.leave(); c.leave();
+    assert.equal(playerListeners(), 0);
+  });
+
+  it('another station on the same page: never refused, the previous stream ends', () => {
+    const pc = open('pc-1'), a = open('phone-1'), b = open('phone-1');
+    assert.equal(acquireListenerSlot('phone-2'), true);
+    const n = open('phone-2');
+    assert.deepEqual([a.ended, b.ended, n.ended, pc.ended], [true, true, false, false]);
+    assert.equal(playerListeners(), 2);
+    n.leave(); pc.leave();
+    assert.equal(playerListeners(), 0);
+  });
+
+  it('connections of one listen are limited, and streams without a key count one each', () => {
+    const l = [open('phone-1'), open('phone-1'), open('phone-1')];
+    assert.equal(acquireListenerSlot('phone-1'), false);
+    l.forEach((c) => c.leave());
+    const x = open(''), y = open('');
+    assert.equal(playerListeners(), 2);
+    assert.equal(acquireListenerSlot(''), false);
+    x.leave(); y.leave();
+    assert.equal(playerListeners(), 0);
   });
 });
 

@@ -3856,7 +3856,7 @@ function renderMiniPlayer() {
   if (playing) plMediaSession(playing);
   if (!show) return;
   const btn = $('#mpStop');
-  btn.textContent = playing ? '■' : '▶';
+  btn.querySelector('use').setAttribute('href', playing ? '#i-stop' : '#i-play');   // drawn: phones show ⏮ ▶ ⏭ as emojis
   btn.title = playing ? 'Stop the player' : 'Play this station';
   btn.setAttribute('aria-label', btn.title);
   btn.dataset.pl = svc.id;
@@ -3966,7 +3966,7 @@ function plEnsureAudio() {
     const busy = await api('/api/player/info').then((i) => i.listeners >= i.maxListeners && i.maxListeners).catch(() => 0);
     if (PL.playing || PL.key !== key) return;
     if (busy && STATE?.muxRunning && STATE.muxSinceMs === since) {
-      const why = `Player already in use on another device or tab (max ${busy} listeners, an iPhone can count as two): stop it there first`;
+      const why = `Player already in use on another device or tab (max ${busy} listeners): stop it there first`;
       plStatus(why, true);
       if (!dlgPlayer.open) showToast(why, 'error');
       return;
@@ -4159,6 +4159,7 @@ function plResetMeters() {
   PL.peaks.forEach((p) => { p.v = -99; p.hold = -99; p.at = 0; });
   PL.lastDbs = null; PL.flatSince = 0; PL.lv = []; PL.lvSince = 0;
 }
+const PL_PAGE = Math.random().toString(36).slice(2, 12);
 function plPlay(id) {
   plEnsureAudio();
   PL.svcId = id || PL.svcId;
@@ -4171,7 +4172,7 @@ function plPlay(id) {
   PL.muxSince = STATE?.muxSinceMs;   // a later change = multiplex stopped / restarted (onFail: no error)
   plResetMeters();
   plStatus('Connecting… (the decoder needs a few seconds)');
-  PL.key = Math.random().toString(36).slice(2, 12);
+  PL.key = `${PL_PAGE}-${Math.random().toString(36).slice(2, 12)}`;   // this page = one listener for the server (player.js)
   PL.audio.src = `/api/player/stream?id=${encodeURIComponent(PL.svcId)}&k=${PL.key}`;
   PL.audio.load();
   plPrebuffer();

@@ -180,11 +180,13 @@ add your services, add a transmitter output in **Multiplex & modulator**, then *
 
 ### First configuration
 
-A new installation starts with **one example service, OFF**: public domain classical music from
-[Public Domain Radio](https://en.publicdomainproject.org/) (`http://relay.publicdomainradio.org/classical.mp3`),
-for tests. Turn it ON and press **Start** to hear a first multiplex, then replace its stream URL
+A new installation starts with **two example services**: public domain classical music (*Radio 1*,
+`http://relay.publicdomainradio.org/classical.mp3`) and jazz (*Radio 2*,
+`http://relay.publicdomainradio.org/jazz_swing.mp3`) from
+[Public Domain Radio](https://en.publicdomainproject.org/), for tests. Press **Start**
+to hear a first multiplex, then replace their stream URLs
 with yours (or add your own services) — use streams you have the rights to broadcast. Nothing is
-broadcast until a service is ON. Existing installations keep their configuration.
+broadcast until you press Start. Existing installations keep their configuration.
 
 MOT directories (DLS/SLS) are in `data/mot/*`.
 

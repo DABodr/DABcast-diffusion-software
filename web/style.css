@@ -651,7 +651,7 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .meta-live-label { font-size: 10px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
 .meta-live-dls { font-size: 14px; color: #fff; line-height: 1.35; overflow-wrap: anywhere; }
 .meta-live-dlplus { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: #fff; }
-.meta-live-dlplus .tag { display: inline-block; min-width: 46px; font-size: 10px; font-weight: 700; color: var(--green); }
+.meta-live-dlplus .tag { margin-right: 7px; font-size: 10px; font-weight: 700; color: var(--green); }
 .meta-live-status { font-size: 11px; color: var(--muted); line-height: 1.4; border-top: 1px solid var(--border); padding-top: 8px; }
 .meta-live-status.err { color: var(--yellow); }
 @media (max-width: 820px) {

@@ -27,7 +27,12 @@ export function stopFfmpeg(ff) {
 export const PLAYER_MAX_LISTENERS = 2;
 const FORMAT_TIMEOUT_MS = 15000;   // dablin must find the service and report its PCM format
 
-let listeners = 0;
+const MAX_CONNECTIONS = 3;   // per listener
+
+// A listener = one page of a browser, whatever its number of connections: an iPhone opens two for one listen
+// and used to take both places. The key of a stream is "<page>-<listen>" (app.js); no "-" = the key itself.
+const listeners = new Map();   // listener -> Set of its connections { key, close }
+export const listenerOf = (key) => String(key || '').split('-')[0];
 
 export function findBin(name) {
   for (const dir of String(process.env.PATH || '').split(':')) {
@@ -42,7 +47,7 @@ export function missingPlayerTools() {
   return ['dablin', 'ffmpeg'].filter((b) => !findBin(b));
 }
 
-export function playerListeners() { return listeners; }
+export function playerListeners() { return listeners.size; }
 
 // Write without back-pressure: a slow consumer (paused browser, busy CPU) loses data instead of
 // pausing the producer. Used for the mux monitoring socket, which is always read at full speed
@@ -152,9 +157,16 @@ export function parsePcmFormat(text) {
  * @param {function} o.log     (msg, level) => void
  */
 export function streamService({ port, subchId, dabPlus = true, key = '', req, res, log }) {
-  listeners++;
+  const who = listenerOf(key) || Symbol('listener');   // no key: counted on its own
+  const mine = listeners.get(who) || new Set();
+  // same page, another station: the previous stream ends now, without waiting for the browser to close it
+  for (const c of [...mine]) if (c.key !== key) c.close();
+  const me = { key, close: () => cleanup('station changed', true) };
+  mine.add(me);
+  listeners.set(who, mine);
   let done = false;
   let sock = null, dablin = null, ffmpeg = null, formatTimer = null;
+  const levels = [];
 
   // byte counters per stage: tell which step stalls (mux output → dablin → ffmpeg)
   const bytes = { eti: 0, pcm: 0, mp3: 0 };
@@ -165,10 +177,11 @@ export function streamService({ port, subchId, dabPlus = true, key = '', req, re
   const cleanup = (why, normal = false) => {
     if (done) return;
     done = true;
-    listeners--;
+    mine.delete(me);
+    if (!mine.size && listeners.get(who) === mine) listeners.delete(who);
     clearTimeout(formatTimer);
     clearInterval(stallTimer);
-    if (key) meters.delete(key);
+    if (key && meters.get(key) === levels) meters.delete(key);   // not those of the other connection of an iPhone
     try { sock?.destroy(); } catch { /* ignore */ }
     try { dablin?.kill('SIGTERM'); } catch { /* ignore */ }
     stopFfmpeg(ffmpeg);
@@ -239,7 +252,6 @@ export function streamService({ port, subchId, dabPlus = true, key = '', req, re
     });
     dablin.stdout.off('data', early);
     // meter sees exactly the PCM fed to ffmpeg, in the same order → same timeline as the MP3
-    const levels = [];
     const meter = makeMeter(fmt.rate, fmt.channels, levels, fmt);
     if (key) meters.set(key, levels);
     let invalidLogged = false;
@@ -268,6 +280,8 @@ export function streamService({ port, subchId, dabPlus = true, key = '', req, re
   dablin.stderr.on('data', onStderr);
 }
 
-export function acquireListenerSlot() {
-  return listeners < PLAYER_MAX_LISTENERS;
+export function acquireListenerSlot(key = '') {
+  const mine = listeners.get(listenerOf(key));
+  if (!mine) return listeners.size < PLAYER_MAX_LISTENERS;
+  return [...mine].filter((c) => c.key === key).length < MAX_CONNECTIONS;
 }
