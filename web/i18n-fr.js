@@ -203,7 +203,6 @@ DABCAST_I18N.start({
   "▶ Listen": "▶ Écouter",
   "▶ Play": "▶ Écouter",
   "◀ Prev": "◀ Préc.",
-  "☕ Buy me a coffee": "☕ M’offrir un café",
   "Buy me a coffee": "M’offrir un café",
   "DABcast is free: support its development": "DABcast est gratuit : soutenir son développement",
   "♪ {0} — searching on iTunes / Deezer…": "♪ {0} — recherche sur iTunes / Deezer…",

@@ -216,6 +216,7 @@
   }
   // unsaved changes: fields typed by the user on the pages that have a Save button; any successful save clears it
   document.addEventListener('input', (e) => {
+    if (e.target.matches(':autofill')) return;   // filled by the browser (saved password), not typed
     if (e.isTrusted && page && e.target.closest('#dlgMux, #dlgTelegram, #dlgAuth, #epgEdit')) setDirty(true);
   }, true);
   // same for the buttons and drag & drop that change a list (outputs, guide lines): only when the list did change

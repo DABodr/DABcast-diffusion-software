@@ -558,6 +558,7 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 /* "?" dialog: labels on one line, a long value ("Bug reports & questions") wraps instead (phones) */
 .legal-grid { grid-template-columns: auto minmax(0, 1fr); }
 .legal-grid .about-label { white-space: nowrap; }
+.about-cup { margin-right: 6px; vertical-align: -3px; color: #fff; }   /* white, not the link's blue */
 .modal-legal { width: min(920px, calc(100vw - 20px)); }
 .legal-cols { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 0 32px; align-items: center; }   /* wide rather than tall: no scrollbar on a small screen */
 .legal-cols .legal-title:first-child { margin-top: 0; }
