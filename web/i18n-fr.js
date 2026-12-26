@@ -1595,6 +1595,11 @@ DABCAST_I18N.start({
   "Su": "Di",
   "Sudden buffer drop at {0}: possible stream interruption.": "Chute brutale du tampon à {0} : coupure du flux possible.",
   "Suggestion": "Conseil",
+  "Suggested gain": "Gain conseillé",
+  "no gain change needed": "aucun changement de gain nécessaire",
+  "{0}: gain {1} → {2} dB applied, heard in a few seconds": "{0} : gain {1} → {2} dB appliqué, audible dans quelques secondes",
+  "{0}: gain {1} → {2} dB saved — applies when its encoder restarts": "{0} : gain {1} → {2} dB enregistré — appliqué au redémarrage de son encodeur",
+  "{0} gain(s) applied, heard in a few seconds": "{0} gain(s) appliqué(s), audible(s) dans quelques secondes",
   "Sun": "Dim",
   "Support": "Soutenir",
   "SVG is not supported by odr-padenc (JPEG / PNG only)": "Le SVG n’est pas pris en charge par odr-padenc (JPEG / PNG seulement)",
@@ -2342,6 +2347,7 @@ DABCAST_I18N.start({
     [/^([A-Za-z. ]{1,24}): (.*)$/, (m, k, v) => { const tk = D[k] ?? k; const tv = tr(v); return tk !== k || tv !== v ? `${tk} : ${tv}` : m; }],
     [/^([A-Za-z0-9 /-]{2,40}):$/, (m, k) => (D[k] !== undefined ? `${D[k]} :` : m)],   // 'Bitrate:' followed by its value
     [/^(?:\| )?(Artist|Title|Cover): ?$/, (m, k) => `${m.startsWith('|') ? '| ' : ''}${D[k] ?? k} :`],   // Test JSON result
+    [/^(\([+−][\d.]+\)) (— .*)$/, (m, g, r) => `${g} ${tr(r)}`],   // Levels: '(−5) — encoder clipping'
     [/^\/ (\d+) CU after the restart$/, '/ $1 CU après le redémarrage'],
     [/^(.+) \(([^()]+)\)$/, (m, k, u) => (D[k] !== undefined || D[u] !== undefined ? `${D[k] ?? k} (${tr(u)})` : m)],
   ],

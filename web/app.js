@@ -4390,21 +4390,21 @@ function renderLevels() {
       if (g === null) {
         sug = LEVEL_TARGET - st.median >= 1
           ? `<span class="buf-tag ok">OK</span> <span class="lv-note">below target, but peaks already near ${LEVEL_MAX_PEAK_DB} dBFS</span>`
-          : '<span class="buf-tag ok">OK</span>';
+          : '<span class="buf-tag ok">OK</span> <span class="lv-note">no gain change needed</span>';
       }
       else {
         _levelSuggestions.push({ id: svc.id, name: svc.identity?.ps8 || svc.id, from: gain, to: g });
-        sug = `<b>${g} dB</b> <span class="lv-note">(${g > gain ? '+' : '−'}${Math.abs(g - gain)})${st.clips ? ' — encoder clipping' : st.max > LEVEL_MAX_PEAK_DB ? ' — too close to 0 dBFS' : ''}</span>`;
+        sug = `<span class="lv-lbl">Suggested gain</span> <b>${g} dB</b> <span class="lv-note">(${g > gain ? '+' : '−'}${Math.abs(g - gain)})${st.clips ? ' — encoder clipping' : st.max > LEVEL_MAX_PEAK_DB ? ' — too close to 0 dBFS' : ''}</span>`;
         act = `<button type="button" class="btn btn-sm" data-act="lv-apply" data-id="${esc(svc.id)}" data-gain="${g}">Apply</button>`;
       }
     }
     const meas = st.n ? `${fmtDb(st.median)}` : '—';
     const tip = st.n ? `${st.n} samples over ${st.minutes.toFixed(1)} min · 95% of peaks below ${fmtDb(st.p95)} dBFS · highest peak ${fmtDb(st.max)} dBFS` : 'no audio measured yet';
     const clip = st.clips ? ` <span class="buf-tag err" title="odr-audioenc reported clipping ${st.clips}× in the window: crackles likely">CLIP ×${st.clips}</span>` : '';
-    return `<tr><td class="lv-name">${name}</td><td class="num" data-l="Typical peak" title="${esc(tip)}">${meas}</td><td class="num${st.n && (st.max > LEVEL_MAX_PEAK_DB || st.clips) ? ' lv-clip' : ''}" data-l="Max">${st.n ? fmtDb(st.max) : '—'}${clip}</td>`
+    return `<tr><td class="lv-name"><span>${name}</span>${clip}</td><td class="num" data-l="Typical peak" title="${esc(tip)}">${meas}</td><td class="num${st.n && (st.max > LEVEL_MAX_PEAK_DB || st.clips) ? ' lv-clip' : ''}" data-l="Max">${st.n ? fmtDb(st.max) : '—'}${clip}</td>`
       + `<td class="num" data-l="Gain">${direct ? '—' : `${gain} dB`}</td><td class="lv-sug">${sug}</td><td class="lv-act">${act}</td></tr>`;
   }).join('');
-  box.innerHTML = `<table class="lv-table"><thead><tr><th>Service</th><th class="num">Typical peak</th><th class="num">Max</th><th class="num">Gain</th><th>Suggestion</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
+  box.innerHTML = `<table class="lv-table lv-peaks"><thead><tr><th>Service</th><th class="num">Typical peak</th><th class="num">Max</th><th class="num">Gain</th><th>Suggestion</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
   $('#lvApplyAll').disabled = !_levelSuggestions.length;
 }
 function openLevels() {
@@ -4744,13 +4744,22 @@ $('#spiFile')?.addEventListener('change', () => {
 });
 $('#lvReset')?.addEventListener('click', () => { _levelSamples.clear(); renderLevels(); });
 const saveGain = (id, gainDb) => api(`/api/services/${id}`, { method: 'PATCH', body: JSON.stringify({ audio: { gainDb } }) });
+// Apply of one service: says which station changed (the player may be on another one) and that it takes a moment
+async function applyGain(id, to) {
+  const find = () => STATE.preset.services.find((s) => s.id === id);
+  const from = find()?.audio?.gainDb ?? 0;
+  await saveGain(id, to);
+  await refresh();
+  const svc = find(), name = svc?.identity?.ps8 || id;
+  if (svc?.runtime?.pendingRestart?.includes('gainDb')) showToast(`${name}: gain ${from} → ${to} dB saved — applies when its encoder restarts`, 'success');
+  else showToast(`${name}: gain ${from} → ${to} dB applied, heard in a few seconds`, 'success');
+}
 $('#lvTable')?.addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act="lv-apply"]');
   if (!btn) return;
   btn.disabled = true;
   try {
-    await saveGain(btn.dataset.id, Number(btn.dataset.gain));
-    await refresh();
+    await applyGain(btn.dataset.id, Number(btn.dataset.gain));
   } catch (err) {
     showToast(err.message || String(err));
   }
@@ -4766,6 +4775,7 @@ $('#lvApplyAll')?.addEventListener('click', async (e) => {
     try { await saveGain(x.id, x.to); } catch (err) { failed.push(`${x.name}: ${err.message || err}`); }
   }
   if (failed.length) showToast(`Not saved — ${failed.join(' · ')}`);
+  else showToast(`${list.length} gain(s) applied, heard in a few seconds`, 'success');
   await refresh();
   renderLevels();
 });
@@ -4862,11 +4872,11 @@ function renderLoudness() {
       const g = suggestLufsGain(gain, m, target);
       const lim = g.peak ? ` <span class="buf-tag err" title="True peak ${m.truePeak.toFixed(1)} dBTP: above ${LUFS_TP_CEILING} dBTP it crackles in receivers — lowered for the peaks, even below the target">TRUE PEAK</span>`
         : g.limited ? ' <span class="buf-tag warn" title="The true peak leaves no room for more gain: the station is as loud as its processing allows">LIMITED</span>' : '';
-      if (g.gain === null) sug = `<span class="buf-tag ok">OK</span>${lim}`;
+      if (g.gain === null) sug = `<span class="buf-tag ok">OK</span>${lim || ' <span class="lv-note">no gain change needed</span>'}`;
       else if (direct) sug = `<span class="lv-note">remote encoder — adjust at the source: ${g.gain > gain ? '+' : '−'}${Math.abs(g.gain - gain)} dB</span>`;
       else {
         _lufsSuggestions.push({ id: svc.id, name: svc.identity?.ps8 || svc.id, from: gain, to: g.gain });
-        sug = `<b>${g.gain} dB</b> <span class="lv-note">(${g.gain > gain ? '+' : '−'}${Math.abs(g.gain - gain)})</span>${lim}`;
+        sug = `<span class="lv-lbl">Suggested gain</span> <b>${g.gain} dB</b> <span class="lv-note">(${g.gain > gain ? '+' : '−'}${Math.abs(g.gain - gain)})</span>${lim}`;
         act = `<button type="button" class="btn btn-sm" data-act="lv-apply" data-id="${esc(svc.id)}" data-gain="${g.gain}">Apply</button>`;
       }
     }
@@ -4874,7 +4884,7 @@ function renderLoudness() {
     const tip = m ? `${m.seconds} s measured at ${m.gainDb} dB gain${m.shifted ? ` · shown at the current gain (${m.shifted > 0 ? '+' : ''}${m.shifted} dB)` : ''} · ${new Date(m.at).toLocaleTimeString()}` : '';
     const hot = m && Number.isFinite(m.truePeak) && m.truePeak > -0.5;
     const srcClip = hot && gain <= 0 ? ' <span class="buf-tag err" title="True peak at 0 dBTP without added gain: the source itself is probably clipped">SOURCE</span>' : '';
-    return `<tr><td class="lv-name">${name}</td><td class="num" data-l="LUFS" title="${esc(tip)}">${m ? `<b>${m.lufs.toFixed(1)}</b>` : '—'}</td>`
+    return `<tr><td class="lv-name"><span>${name}</span>${srcClip}</td><td class="num" data-l="LUFS" title="${esc(tip)}">${m ? `<b>${m.lufs.toFixed(1)}</b>` : '—'}</td>`
       + `<td class="num${hot ? ' lv-clip' : ''}" data-l="True peak">${m && Number.isFinite(m.truePeak) ? m.truePeak.toFixed(1) : '—'}${srcClip}</td>`
       + `<td class="num" data-l="LRA">${m && Number.isFinite(m.lra) ? m.lra.toFixed(1) : '—'}</td>`
       + `<td class="num" data-l="Gain">${direct ? '—' : `${gain} dB`}</td><td class="lv-sug">${sug}</td><td class="lv-act">${meas} ${act}</td></tr>`;
@@ -4900,7 +4910,7 @@ $('#lufsTable')?.addEventListener('click', async (e) => {
   if (b.dataset.act === 'lufs-measure') return lufsMeasure([b.dataset.id]);
   if (b.dataset.act !== 'lv-apply') return;
   b.disabled = true;
-  try { await saveGain(b.dataset.id, Number(b.dataset.gain)); await refresh(); } catch (err) { showToast(err.message || String(err)); }
+  try { await applyGain(b.dataset.id, Number(b.dataset.gain)); } catch (err) { showToast(err.message || String(err)); }
   renderLoudness();
 });
 $('#lufsApplyAll')?.addEventListener('click', async (e) => {
@@ -4911,6 +4921,7 @@ $('#lufsApplyAll')?.addEventListener('click', async (e) => {
   const failed = [];
   for (const x of list) { try { await saveGain(x.id, x.to); } catch (err) { failed.push(`${x.name}: ${err.message || err}`); } }
   if (failed.length) showToast(`Not saved — ${failed.join(' · ')}`);
+  else showToast(`${list.length} gain(s) applied, heard in a few seconds`, 'success');
   await refresh();
   renderLoudness();
 });
