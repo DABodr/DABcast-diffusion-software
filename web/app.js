@@ -1327,7 +1327,7 @@ function render() {
       ['', badge(status) + (STATE.muxRunning ? bufTag(MUX_STATS?.inputs?.[svc.id]) + pendingTag(svc.runtime) : '')
         // why the encoder keeps stopping (last error line of odr-audioenc), while it restarts in a loop
         + (STATE.muxRunning && (status === 'ERROR' || status === 'WARNING') && svc.runtime?.encLastError
-          ? `<div class="muted hide-mobile" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')
+          ? `<div class="muted hide-mobile enc-err" style="font-size:11px;max-width:220px;color:var(--red);" title="${esc(svc.runtime.encLastError)}">${esc(svc.runtime.encLastError.length > 70 ? `${svc.runtime.encLastError.slice(0, 70)}…` : svc.runtime.encLastError)}</div>` : '')
         // anti-dropout buffer level (input.dropoutBufferSec): orange when low, empty or the stream is down
         + (STATE.muxRunning && svc.runtime?.dropout
           ? `<div class="muted hide-mobile" style="font-size:11px;${dropoutWarn(svc.runtime.dropout) ? 'color:#f59e0b;' : ''}" title="Anti-dropout buffer: ${esc(dropoutText(svc.runtime.dropout))}">buffer ${svc.runtime.dropout.state === 'dry' ? 'empty' : `${svc.runtime.dropout.levelSec} s`}</div>` : '')],
