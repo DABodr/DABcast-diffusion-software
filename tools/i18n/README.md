@@ -33,7 +33,7 @@ cd tools/i18n && npm install      # acorn (JavaScript parser), development only
    - It writes `todo-es.tsv`, one text per line: `English<TAB><TAB>where it is · fr: French wording`.
    - The French wording is a hint: French words were chosen short for the services table and the header.
 2. **Translate the second column.**
-   - Keep `{0}`, `{1}`… as they are.
+   - Keep `{0}`, `{1}`… as they are. Only an English plural (`service{1}`) may be left out: `Dienst(e)`.
    - `=` keeps the English text on purpose (codes, product names).
    - Leave the column empty to translate later.
    - The file can go to a translator or to an AI, with these rules.
