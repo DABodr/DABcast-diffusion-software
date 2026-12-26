@@ -76,6 +76,11 @@ body.ui-new { --nx-line: #232838; background: var(--bg); }
 .nx-ring-s { color: var(--muted); font-size: 12px; }
 .ui-new #dlgOverview .stat-card:is([data-stat="Ensemble"], [data-stat="Capacity"], [data-stat="System"]) { display: none; }   /* in the title and the rings */
 .ui-new #dlgOverview .stats-row { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@container nx-center (max-width: 960px) {   /* laptop 1366: '132 / 864 CU' reached the edge of its card */
+  .nx-ring { gap: 9px; padding: 12px 8px; }
+  .nx-ring-g { width: 72px; height: 72px; }
+  .nx-ring-g b { font-size: 18px; }
+}
 @container nx-center (max-width: 860px) {
   .nx-ring { flex-direction: column; gap: 8px; text-align: center; }
   .ui-new #dlgOverview .stat-sub { white-space: normal; }

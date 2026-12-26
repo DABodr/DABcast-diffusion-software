@@ -2926,7 +2926,7 @@ function renderMuxSummary() {
   if (!tx) return;
   const outs = MUX_OUT?.outputs || [];
   const txHtml = outs.length
-    ? outs.map((o) => { const [cls, txt] = muxOutState(o, MUX_OUT.running); return `<span class="mux-pill ${cls}" title="${esc(txt)}"><i></i>${esc(o.name)}</span>`; }).join('')
+    ? outs.map((o) => { const [cls, txt] = muxOutState(o, MUX_OUT.running); return `<span class="mux-pill ${cls}" title="${esc(txt)}"><i></i><span translate="no">${esc(o.name)}</span></span>`; }).join('')
     : '<span class="muted">no transmitter output — click to add one</span>';
   if (tx._last !== txHtml) { tx.innerHTML = txHtml; tx._last = txHtml; }
 }
@@ -4974,9 +4974,10 @@ function renderMuxNet(el, net) {
   else html += row(mut('Off air: estimate per client'), '');
   for (const o of rows) {
     const name = conf(o)?.name;
+    const own = name ? `<span translate="no">${esc(name)} · </span>` : '';   // the user's own name: never translated
     if (conf(o)?.type === 'edi-srt') {   // the .mux only knows the local EDI/UDP leg to the relay: show the SRT port
       const srt = MUX_OUT?.outputs?.find((x) => x.id === o.id)?.srt;
-      const label = esc(`${name ? `${name} · ` : ''}EDI/SRT :${conf(o).port}`);
+      const label = own + esc(`EDI/SRT :${conf(o).port}`);
       const est = `≈ ${kb(o.estimateKbps)}`;
       if (!net.running) html += row(label, mut(est));
       else if (srt?.connected) html += row(label, mut(est), '', 'SRT: estimated (EDI with PFT; SRT headers and resent packets not included)');
@@ -4985,7 +4986,7 @@ function renderMuxNet(el, net) {
     }
     const kind = o.kind === 'edi' ? `EDI/${o.proto.toUpperCase()}` : o.kind === 'zmq' ? 'ZMQ' : o.monitor ? 'ETI monitor' : 'ETI/TCP';
     const where = o.proto === 'udp' ? ` →\u00a0${o.dest}:${o.port}` : `\u00a0:${o.port}`;
-    const label = esc(`${name ? `${name} · ` : ''}${kind}${where}`);
+    const label = own + esc(`${kind}${where}`);
     const est = `≈ ${kb(o.estimateKbps)}`;
     if (!net.running) { html += row(label, mut(est)); continue; }
     if (o.proto === 'udp') { html += row(label, o.local ? mut('local') : mut(est), '', o.local ? 'Sent to this PC only' : 'UDP: estimated'); continue; }
