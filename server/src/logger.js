@@ -47,7 +47,7 @@ export class FileLogger {
 
     // Anti-spam dedup for DEBUG and WARN (5s window)
     // and for ERROR in loop-based scopes (5-minute window)
-    const isLoopError = lvl === 'ERROR' && DEDUP_ERROR_SCOPES.has(scope);
+    const isLoopError = lvl === 'ERROR' && (DEDUP_ERROR_SCOPES.has(scope) || String(scope).endsWith(':meta'));
     if (lvl === 'DEBUG' || lvl === 'WARN' || isLoopError) {
       const window = isLoopError ? DEDUP_ERROR_WINDOW_MS : DEDUP_WINDOW_MS;
       const dedupKey = `${scope}|${this._msgSignature(msg)}`;

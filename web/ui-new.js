@@ -629,6 +629,10 @@
     [/^stream reconnected after/, 'info', 'Stream reconnected'],
     [/anti-dropout buffer/, 'warn', 'Stream down, anti-dropout buffer empty'],
     [/empty response from URL|json parse failed/, 'warn', 'Metadata: no answer from the address'],
+    [/logo download failed/, 'warn', 'Logo: download failed'],
+    [/cover \(web\) download failed/, 'warn', 'Cover (web): download failed'],
+    [/cover \(push\) download failed/, 'warn', 'Cover (push): download failed'],
+    [/cover (\(JSON\) )?download failed/, 'warn', 'Cover (JSON): download failed'],
     [/START SEQUENCE/, 'ok', 'Multiplex started'],
     [/STOP SEQUENCE/, 'info', 'Multiplex stopped'],
     [/^WebUI on /, 'info', 'DABcast started'],
@@ -646,6 +650,7 @@
       const [, iso, level, scope, raw] = m, t = Date.parse(iso);
       if (raw.startsWith('event journal started')) continue;   // marker for the report only
       if (scope.endsWith(':audioenc') && /^exit: code=/.test(raw)) continue;   // the watchdog says it: 'Encoder stopped'
+      if (scope === 'sls' && /download (failed|error) /.test(raw)) continue;   // before 2.1.2: address only, the station's own line follows
       const id = scope.startsWith('svc:') ? scope.split(':')[1] : '';
       if (only && id !== only) continue;
       const p = PHRASES.find(([re]) => re.test(raw));
@@ -674,7 +679,8 @@
       const d = new Date(e.t);
       let head = '';
       if (d.toDateString() !== day) { day = d.toDateString(); head = `<div class="nx-day" translate="no">${esc(d.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))}</div>`; }
-      const body = `<span class="nx-what"${e.plain ? ' translate="no"' : ''}>${esc(e.text)}</span>`;
+      const why = e.plain ? null : / download failed: (.+?)(?: \([^()]*\))?$/.exec(e.raw);   // reason (HTTP 404…), site in the tooltip
+      const body = `<span class="nx-what"${e.plain ? ' translate="no"' : ''}${why ? ` title="${esc(e.raw)}"` : ''}>${esc(e.text)}</span>${why ? `<span translate="no"> · ${esc(why[1])}</span>` : ''}`;
       return `${head}<div class="nx-ev"${!only && e.id && e.names.length === 1 ? ` data-svc="${esc(e.id)}"` : ''}><time>${d.toTimeString().slice(0, 5)}</time><i class="nx-dot ${e.cls}"></i><span>${e.name && !only ? `<b class="ps">${esc(e.names.slice(0, 3).join(', '))}${e.names.length > 3 ? ` +${e.names.length - 3}` : ''}</b> ` : ''}${body}${e.n > 1 ? ` <em>×${e.n}</em>` : ''}</span></div>`;
     }).join('') || '<p class="nx-none"><span>No event recorded</span></p>';
   }

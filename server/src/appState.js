@@ -1771,7 +1771,14 @@ export class AppState {
     }
   }
 
-  async _downloadImage(url, destPath, timeoutMs = 5000) {
+  // svc / what ('logo', 'cover (JSON)'…): named in the failure line; the address itself (often endless) is DEBUG only
+  async _downloadImage(url, destPath, svc, what, timeoutMs = 5000) {
+    const failed = (reason, level) => {
+      let host = '';
+      try { host = ` (${new URL(url).host})`; } catch { /* not an address */ }
+      this._logMeta(svc, 'err', `${what} download failed: ${reason}${host}`, level);
+      this._logMeta(svc, 'sls', `${what} address: ${url.slice(0, 500)}`, 'DEBUG');
+    };
     // Handle data: URLs (base64-encoded images from the frontend)
     const dataMatch = url.match(/^data:image\/(jpeg|jpg|png|webp);base64,(.+)$/i);
     if (dataMatch) {
@@ -1789,14 +1796,14 @@ export class AppState {
     try {
       const res = await fetch(url, { signal: ctrl.signal });
       if (!res.ok) {
-        this.logger.line('sls', `download failed ${url}: HTTP ${res.status}`, 'WARN');
         // a '?' that belongs to the file name, given unencoded by the metadata API (croonerradio.fr:
         // "o_que_sera?__tu_verras_.jpg" = 404, "%3F" = 200): one more try with it encoded. Only after a
         // 404, so a real query string that works is never changed; no '?' left = no further retry.
         if (res.status === 404 && url.includes('?') && /^https?:/i.test(url)) {
           clearTimeout(t);
-          return await this._downloadImage(url.replace(/\?/g, '%3F'), destPath, timeoutMs);
+          return await this._downloadImage(url.replace(/\?/g, '%3F'), destPath, svc, what, timeoutMs);
         }
+        failed(`HTTP ${res.status}`, 'WARN');
         return false;
       }
       // size limit while reading (a cover / logo is a few hundred kB): a huge or endless answer from a
@@ -1813,7 +1820,7 @@ export class AppState {
       fs.writeFileSync(destPath, Buffer.concat(chunks));
       return true;
     } catch (err) {
-      this.logger.line('sls', `download error ${url}: ${err.message}`, 'ERROR');
+      failed(err.name === 'AbortError' ? `no answer within ${timeoutMs / 1000} s` : err.cause?.code || err.message, 'ERROR');
       return false;
     } finally {
       clearTimeout(t);
@@ -1973,11 +1980,8 @@ export class AppState {
     // Download to a temp file first, then convert to logo.jpg (permanent station logo)
     this._logMeta(svc, 'sls', `download logo: ${slsUrl.slice(0, 120)}`);
     const tmpPath = path.resolve(slideDir, 'logo_tmp');
-    const ok = await this._downloadImage(slsUrl, tmpPath);
-    if (!ok) {
-      this._logMeta(svc, 'err', `logo download failed: ${slsUrl.slice(0, 120)}`, 'WARN');
-      return false;
-    }
+    const ok = await this._downloadImage(slsUrl, tmpPath, svc, 'logo');
+    if (!ok) return false;   // logged by _downloadImage
 
     const destPath = path.resolve(slideDir, 'logo.jpg');
     const converted = this._convertToSlide(tmpPath, destPath);
@@ -2061,7 +2065,7 @@ export class AppState {
       if (!r.url) { this._logMeta(svc, 'sls', `web cover: none found for "${key}"`); return; }
       if (rt.webCoverWanted !== key || !this.muxRunning) return;
       const tmpPath = path.resolve(motDirAbs, 'webcover_tmp');
-      const ok = await this._downloadImage(r.url, tmpPath);
+      const ok = await this._downloadImage(r.url, tmpPath, svc, 'cover (web)');
       // still the same song (sync check + sync conversion: no newer title in between)
       const converted = ok && rt.webCoverWanted === key && this._writeCover(tmpPath, coverPath, motDirAbs);
       try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
@@ -2320,14 +2324,14 @@ export class AppState {
                 const pushedImg = push && coverUrl.startsWith('push:') ? this._pushedCovers.get(svc.id) : null;
                 const ok = coverUrl.startsWith('push:')
                   ? Boolean(pushedImg && pushedImg.token === coverUrl && (() => { try { fs.writeFileSync(tmpPath, pushedImg.buf); return true; } catch { return false; } })())
-                  : await this._downloadImage(coverUrl, tmpPath);
+                  : await this._downloadImage(coverUrl, tmpPath, svc, `cover (${coverFrom ? 'web' : push ? 'push' : 'JSON'})`);
                 let converted = false;
                 if (ok) {
                   const coverDest = path.resolve(slideDir, 'cover.jpg');
                   converted = this._writeCover(tmpPath, coverDest, motDirAbs);
                   this._logMeta(svc, 'img', converted ? 'resize OK' : 'resize FAIL', converted ? undefined : 'WARN');
-                } else {
-                  this._logMeta(svc, 'err', 'cover download failed', 'WARN');
+                } else if (coverUrl.startsWith('push:')) {
+                  this._logMeta(svc, 'err', 'cover (push) could not be written', 'WARN');
                 }
                 try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
                 if (converted) {
