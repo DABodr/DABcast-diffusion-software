@@ -148,6 +148,11 @@ function addLangToEngine(code, name) {
 }
 const readTsv = (file) => readFileSync(file, 'utf8').split('\n').filter((l) => l.trim() && !l.startsWith('#'))
   .map((l) => l.split('\t')).filter((p) => p[0] !== undefined).map(([en, tr]) => [en, (tr ?? '').trim()]);
+// '{0} service{1}': {1} is the English plural -s, a language may leave it out (German 'Dienst(e)')
+const sameValues = (en, tr) => {
+  const a = placeholders(en).split(','); const b = placeholders(tr).split(',');
+  return b.every((x) => a.includes(x)) && a.every((x) => b.includes(x) || new RegExp(`[a-z]\\${x}`).test(en));
+};
 const placeholders = (s) => [...new Set(s.match(/\{\d+\}/g) || [])].sort().join();
 
 // ── 3. Commands ───────────────────────────────────────────────────────────────────────────────────────
@@ -195,8 +200,8 @@ if (cmd === 'status') {
   for (const [en, tr] of readTsv(file)) {
     if (!tr) continue;
     if (tr === '=') { L.same.push(en); delete L.dict[en]; kept++; continue; }
-    if (placeholders(en) !== placeholders(tr)) { bad.push(`${en} → ${tr}`); continue; }
-    L.dict[en] = tr; added++;
+    if (!sameValues(en, tr)) { bad.push(`${en} → ${tr}`); continue; }
+    L.dict[en] = tr; L.same = L.same.filter((k) => k !== en); added++;
   }
   writeLang(code, L, name);
   console.log(`${added} translations and ${kept} kept in English written to web/i18n-${code}.js`);
