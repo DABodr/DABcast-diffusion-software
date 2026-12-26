@@ -98,6 +98,11 @@ body.ui-new { --nx-line: #232838; background: var(--bg); }
 .ui-new dialog.nx-page { position: static; display: none; width: auto; max-width: none; height: auto; max-height: none; margin: 0; color: var(--text); overflow: visible; }
 .ui-new dialog.nx-page[open] { display: block; }
 .ui-new dialog.nx-page:focus { outline: none; }
+/* Service form: some tabs may scroll, others not — same width for all of them */
+@media (min-width: 821px) { .ui-new #dlgService { scrollbar-gutter: stable; } }
+/* Settings opened as a window (default password to change at the first start): a real window again */
+.ui-new dialog.nx-page:modal { position: fixed; inset: 0; width: min(720px, calc(100vw - 20px)); height: fit-content; max-height: calc(100dvh - 20px); margin: auto; overflow: auto; }
+.ui-new dialog.nx-page:modal > .modal-body { max-width: none; padding: 18px; border: 1px solid var(--nx-line); border-radius: 10px; background: var(--card); }
 .ui-new .nx-page > .modal-body { width: auto; max-width: 1280px; padding: 16px 18px 28px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
 .ui-new .nx-page:is(#dlgAuth, #dlgTelegram) > .modal-body { max-width: 820px; }
 .ui-new .nx-page > .modal-body > .modal-head .modal-title { font-size: 19px; }
@@ -129,6 +134,7 @@ body.ui-new { --nx-line: #232838; background: var(--bg); }
 .ui-new .svc-toolbar .svc-toolbar-hint:empty { display: none; }
 .ui-new .svc-toolbar .seg { display: none; }   /* Full / Compact: one view only */
 .ui-new .nx-cols { padding: 5px 11px; font-size: 12px; }
+.ui-new .mp-main img { flex: none; background: var(--surface3); }   /* the picture's place, before it arrives */
 .ui-new .top > .mini-player, .ui-new .top .mini-player { flex: 1 1 240px; max-width: 420px; margin: 0; height: 34px; background: var(--card); border-color: var(--nx-line); }
 .ui-new .top .actions { flex: 1 1 auto; flex-wrap: nowrap; }
 .ui-new .top .mini-player .mp-step, .ui-new .top .mini-player .mp-stop { height: 26px; border: 0; background: transparent; box-shadow: none; font-size: 12px; }
@@ -305,7 +311,7 @@ body.ui-new { --nx-line: #232838; background: var(--bg); }
   .ui-new #dlgOverview .stats-row { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .ui-new #dlgOverview .stat-card { grid-column: span 2; }
   .ui-new #dlgOverview .stat-card:is([data-stat="Metadata"], [data-stat="Alarms"]) { grid-column: span 3; }
-  .ui-new #dlgOverview .stat-title { font-size: 10px; }
+  .ui-new #dlgOverview .stat-title { font-size: 10px; line-height: 1.6; }
   .ui-new #dlgOverview .stat-val { font-size: 20px; }
   .ui-new #dlgOverview .stat-val-sm { font-size: 15px; }
   .ui-new #dlgOverview > .modal-body { padding: 14px 10px 0; }
@@ -436,6 +442,10 @@ body.ui-new { --nx-line: #232838; background: var(--bg); }
 
   /* pages */
   .ui-new .nx-page > .modal-body { padding: 14px 12px 20px; }
+  /* Multiplex: ID and ECC on one line, PS8 and PS16 on the next */
+  .ui-new .mux-row:has(#m_ens_id) { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 10px; align-items: end; }
+  .ui-new .mux-row:has(#m_ens_id) > label { min-width: 0; }
+  .ui-new .mux-row:has(#m_ens_id) :is(input, select) { width: 100%; box-sizing: border-box; }
   .ui-new .nx-page .logs { height: calc(100vh - var(--nx-top, 60px) - var(--nx-tabs) - 270px); }
   .ui-new .nx-page .spi-wrap { overflow-x: auto; }
   /* player: whole page on one screen — the slide takes the height left (108 to 280 px wide) */

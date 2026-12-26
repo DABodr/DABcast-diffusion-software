@@ -628,6 +628,8 @@ function showToast(msg, type = 'error') {
   el.className = `toast toast-${type}`;
   el.textContent = msg;
   document.body.appendChild(el);
+  // the messages still shown move up: one above the other, never on top of each other
+  for (const t of document.querySelectorAll('.toast')) if (t !== el) t.style.marginBottom = `${(parseFloat(t.style.marginBottom) || 0) + el.offsetHeight + 8}px`;
   setTimeout(() => el.classList.add('show'), 10);
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 400); }, 5000);
 }
@@ -2039,20 +2041,25 @@ function openDialogFor(service) {
 // Metadata tab (blocks unfolded) no longer leaves General / Audio with an empty area and OK off screen.
 function equalizeSvcTabs() {
   const panels = [...document.querySelectorAll('#dlgService .tabpanel')];
+  const top = $('#dlgService')?.scrollTop || 0;
   panels.forEach((p) => { p.style.minHeight = ''; });
-  const tallest = Math.max(...panels.map((p) => {
-    const hidden = p.classList.contains('hidden');
-    p.classList.remove('hidden');
-    const h = p.offsetHeight;
-    if (hidden) p.classList.add('hidden');
-    return h;
-  }));
   const dlg = $('#dlgService'), active = panels.find((p) => !p.classList.contains('hidden'));
+  // each tab measured alone: two shown together can bring a scroll bar, so other line breaks
+  const only = (x) => panels.forEach((p) => p.classList.toggle('hidden', p !== x));
+  const tallest = Math.max(...panels.map((p) => { only(p); return p.offsetHeight; }));
+  only(active);
   const chrome = dlg && active ? dlg.scrollHeight - active.offsetHeight : 0;   // title, tabs, buttons…
-  const fit = window.innerHeight - 40 - chrome;   // the dialog itself stops 38 px short of the screen (browser default)
+  let fit = tallest;
+  if (active) { active.style.minHeight = '9999px'; fit = dlg.offsetHeight - chrome; }   // tallest dialog this screen allows (measured: phones have their own limit)
   panels.forEach((p) => { p.style.minHeight = `${Math.max(0, Math.min(tallest, fit))}px`; });
+  if (dlg && dlg.scrollTop !== top) dlg.scrollTop = top;   // measuring must not move what is being read
 }
 window.addEventListener('resize', () => { if ($('#dlgService')?.open) equalizeSvcTabs(); });   // phone turned
+// a tab whose content changes size once open (texts translated just after the opening, a message, a field shown)
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(() => { if ($('#dlgService')?.open) equalizeSvcTabs(); });
+  document.querySelectorAll('#dlgService .tabpanel > *').forEach((n) => ro.observe(n));
+}
 $('#dlgLockHint')?.addEventListener('click', (e) => { e.currentTarget.classList.toggle('open'); equalizeSvcTabs(); });
 // ⓘ of a dialog title: shows / hides the explanation(s) it names (hidden again at each opening)
 document.addEventListener('click', (e) => {
@@ -3835,6 +3842,7 @@ function plNowPlaying(svc) {
 // goes on). Computer: always shown while ON AIR (Services header line), stopped = last / first station
 // with ▶. No animation (CPU on a Pi): text and picture only, updated with the page refresh.
 const MP_DESKTOP = window.matchMedia('(min-width: 821px)');
+const MP_NO_ART = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';   // transparent pixel
 function renderMiniPlayer() {
   updateActBar();   // phones: ▶ / ■ of the selected service follows the player
   const el = $('#miniPlayer');
@@ -3856,7 +3864,8 @@ function renderMiniPlayer() {
   $('#mpName').textContent = np.name;
   $('#mpDls').textContent = np.title ? [np.title, np.artist].filter(Boolean).join(' — ') : (np.dls || STATE?.settings?.ensemble?.label || '');
   const img = $('#mpArt');
-  if (np.art) { if (img.getAttribute('src') !== np.art) img.src = np.art; img.style.display = ''; } else img.style.display = 'none';
+  const art = np.art || MP_NO_ART;   // no picture yet: its place stays, the name does not move
+  if (img.getAttribute('src') !== art) img.src = art;
 }
 // ⏮ / ⏭ = previous / next station of the multiplex (same order as the station list), wraps around:
 // mini player buttons (computer) and lock screen arrows (Media Session)
@@ -3953,6 +3962,15 @@ function plEnsureAudio() {
     const key = PL.key;
     const since = PL.muxSince;
     plStop();
+    // refused because every listening place is taken: said at once (the wait below is for a multiplex restart)
+    const busy = await api('/api/player/info').then((i) => i.listeners >= i.maxListeners && i.maxListeners).catch(() => 0);
+    if (PL.playing || PL.key !== key) return;
+    if (busy && STATE?.muxRunning && STATE.muxSinceMs === since) {
+      const why = `Player already in use on another device or tab (max ${busy} listeners, an iPhone can count as two): stop it there first`;
+      plStatus(why, true);
+      if (!dlgPlayer.open) showToast(why, 'error');
+      return;
+    }
     // multiplex stopped or restarted (Stop / Start, change that restarts it): the stream ending is expected,
     // not a player failure — no red message. Waits for the next state polls (up to 6 s) to see it.
     plStatus('Stream interrupted…');

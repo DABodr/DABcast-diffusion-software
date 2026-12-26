@@ -1283,6 +1283,9 @@ dialog.mux-inline:focus { outline: none; }
 .svcinfo dd.svcinfo-url.open { display: block; }
 /* ⓘ beside a dialog title: shows / hides its explanation (read once, hidden by default) */
 .info-btn { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; padding: 0; margin-left: 6px; vertical-align: 2px; border: 1px solid var(--border); border-radius: 50%; background: transparent; color: var(--muted); font-size: 13px; font-weight: 400; line-height: 1; cursor: pointer; }
+/* the "i" is drawn (dot + bar): the ⓘ character brings its own circle, off centre in the button's one */
+.info-btn { box-sizing: border-box; font-size: 0; vertical-align: middle; }
+.info-btn::before { content: ''; width: 2px; height: 10px; background: linear-gradient(currentColor, currentColor) top / 2px 2px no-repeat, linear-gradient(currentColor, currentColor) bottom / 2px 6px no-repeat; }
 .info-btn:hover, .info-btn.active { color: var(--text); border-color: var(--blue, #3498db); }
 .info-text { display: none; }
 .info-text.open { display: block; }

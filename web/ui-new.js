@@ -2,18 +2,7 @@
 // It moves the existing elements of index.html (same ids, same handlers, same locks) into it: app.js stays
 // the only place that acts on the server. Phones (<= 820 px): same pages, with tabs at the bottom, a "More"
 // sheet, cards and a full screen service. Checklist of the redesign: tools/ui-redesign/CHECKLIST.md.
-// ?ui=old shows the previous layout in this browser tab (?ui=new goes back): for comparison until the release.
 (() => {
-  const KEY = 'dabcast.ui';
-  const asked = new URLSearchParams(location.search).get('ui');
-  let old = asked === 'old';
-  try {
-    if (asked === 'old') sessionStorage.setItem(KEY, 'old');
-    if (asked === 'new') sessionStorage.removeItem(KEY);
-    old = sessionStorage.getItem(KEY) === 'old';
-  } catch { /* storage blocked: the address decides */ }
-  if (old) return;
-
   const byId = (id) => document.getElementById(id);
   const el = (tag, cls, html) => {
     const n = document.createElement(tag);
@@ -165,7 +154,7 @@
   let dirty = false, muxSnap = '';
   const setDirty = (on) => { dirty = on; document.body.classList.toggle('nx-dirty', on); };
   let noAsk = false;   // opened by this script: the question about unsaved changes is already answered
-  const openPageByKey = (key) => { const p = PAGES[key]; noAsk = true; try { if (p.open) p.open(); else byId(p.btn).click(); } finally { noAsk = false; } };
+  const openPageByKey = (key) => { if (STATE?.mustChangePassword) return; const p = PAGES[key]; noAsk = true; try { if (p.open) p.open(); else byId(p.btn).click(); } finally { noAsk = false; } };
   const muxChanged = () => page === 'multiplex' && muxSnap !== JSON.stringify(muxDlgFieldValues());
   const mayLeave = () => !(dirty || muxChanged()) || confirm('Changes on this page are not saved: they will be lost. Leave the page?');
 
@@ -238,13 +227,7 @@
   }, true);
   byId('epgBack')?.addEventListener('click', () => setDirty(false));
   const appApi = window.api;
-  // development only (?update=test): shows a new version as available; nothing can be installed. Goes away with ?ui=old
-  const UPDATE_TEST = new URLSearchParams(location.search).get('update') === 'test';
   window.api = async function api(path, opts) {
-    if (UPDATE_TEST && path.startsWith('/api/update/')) {
-      if (path.startsWith('/api/update/check')) return { latestVersion: '1.33.0', releaseUrl: '', releaseNotes: 'Test: this version does not exist.' };
-      if (opts?.method && opts.method !== 'GET') throw new Error('Test display: nothing is installed.');
-    }
     const r = await appApi(path, opts);
     if (dirty && opts?.method && opts.method !== 'GET' && !/test|check|preview|detect|\/api\/mux\/|^\/api\/settings\{"autoStart":\w+\}$/.test(`${path}${opts.body || ''}`)) setDirty(false);
     return r;
@@ -489,7 +472,7 @@
     lv.ram = [setRing('ram', ram / L.memTotalMb * 100, Number.isFinite(ram) ? `${gb(ram)} / ${gb(L.memTotalMb)} GB` : '—', '', [80, 92]), pc(ram / L.memTotalMb * 100)];
     // little room left counts as much as the percentage
     lv.disk = [setRing('disk', d ? d.usedPct : NaN, d ? `${d.freeGb} GB free` : '—', d ? `/ ${d.totalGb} GB` : '', [90, d && d.freeGb < 2 ? 0 : 95]), pc(d?.usedPct)];
-    noteSys(ALARM_TEST || lv);
+    noteSys(lv);
     const card = byId('statsRow').querySelector('[data-stat="Ensemble"]');
     if (card) { setHtml(overviewDlg.querySelector('.nx-ens b'), esc(card.querySelector('.stat-val').textContent)); setHtml(overviewDlg.querySelector('.nx-ens span'), esc(`· ${card.querySelector('.stat-sub').textContent}`)); }
   }
@@ -570,8 +553,6 @@
   const SYS_HOLD_MS = 15000;
   const SYS = { cpu: ['CPU', 'High load', SYS_HOLD_MS], ram: ['Memory', 'Almost all used', SYS_HOLD_MS], disk: ['Disk', 'Almost full', 0], cap: ['Capacity', 'Exceeded', 0] };
   const sysSt = {};   // key → { cls shown, value, since: when the level left what is shown }
-  // development only (?alarms=test): the four alarms lit, nothing measured. Goes away with ?ui=old
-  const ALARM_TEST = new URLSearchParams(location.search).get('alarms') === 'test' && { cpu: ['bad', '96 %'], ram: ['warn', '84 %'], disk: ['bad', '97 %'], cap: ['bad', '900 / 864 CU', '104 %'] };
   function noteSys(lv) {
     for (const [k, [level, value, short]] of Object.entries(lv)) {
       const st = sysSt[k] ||= { cls: '', since: 0 };
@@ -580,7 +561,7 @@
       st.value = value; st.short = short || value;
       if (Boolean(cls) === Boolean(st.cls)) { st.cls = cls; st.since = 0; continue; }
       st.since ||= Date.now();
-      if (ALARM_TEST || Date.now() - st.since >= SYS[k][2]) { st.cls = cls; st.since = 0; }
+      if (Date.now() - st.since >= SYS[k][2]) { st.cls = cls; st.since = 0; }
     }
   }
   const sysAlarms = () => Object.keys(SYS).filter((k) => sysSt[k]?.cls).map((k) => ({ sys: k, name: SYS[k][0], cls: sysSt[k].cls, text: SYS[k][1], more: sysSt[k].value }));
