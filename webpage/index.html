@@ -46,6 +46,7 @@
         </div>
       </div>
       <nav>
+        <a href="#interface">Interface</a>
         <a href="#features">Features</a>
         <a href="docker.html">Docker</a>
         <a href="#download" class="btn-nav">Download</a>
@@ -81,8 +82,8 @@
           <span class="screenshot-url">http://192.168.1.50:9090</span>
         </div>
         <div class="screenshot-body screenshot-img-wrap">
-          <button type="button" class="screenshot-zoom" id="openScreenshot" aria-label="Enlarge the DABcast interface screenshot">
-            <img src="screenshot.png" alt="DABcast web interface" class="screenshot-img" />
+          <button type="button" class="screenshot-zoom" data-caption="Services: the page DABcast opens on" aria-label="Enlarge the DABcast interface screenshot">
+            <img src="screenshot.png" alt="DABcast web interface: services with their picture, current title, state and levels" class="screenshot-img" width="2880" height="1640" />
             <span class="screenshot-zoom-hint" aria-hidden="true">⌕ Click to enlarge</span>
           </button>
         </div>
@@ -91,9 +92,51 @@
 
     <dialog class="screenshot-lightbox" id="screenshotLightbox" aria-label="Enlarged DABcast interface screenshot">
       <button type="button" class="lightbox-close" id="closeScreenshot" aria-label="Close enlarged screenshot">&times;</button>
-      <img src="screenshot.png" alt="DABcast web interface — enlarged view" />
-      <div class="lightbox-caption">DABcast web interface <span>Press Esc or click outside to close</span></div>
+      <img id="lightboxImg" src="screenshot.png" alt="DABcast web interface — enlarged view" />
+      <div class="lightbox-caption"><b id="lightboxCaption">DABcast web interface</b> <span>Press Esc or click outside to close</span></div>
     </dialog>
+
+    <!-- Interface -->
+    <section class="shots" id="interface">
+      <div class="section-inner">
+        <h2>A new interface in version 2</h2>
+        <p class="shots-intro">Every station with its picture, current title, levels and state at a glance; alarms and recent events always in view; and a layout made for phones. Click a picture to enlarge it.</p>
+        <div class="shots-grid">
+          <figure class="shot">
+            <button type="button" class="screenshot-zoom" data-caption="Supervision: capacity, server load, transmitters" aria-label="Enlarge: Supervision: capacity, server load, transmitters">
+              <img src="shots/supervision.png" alt="DABcast supervision page: capacity, CPU, memory, disk, capacity map and transmitters" class="screenshot-img" width="2880" height="1280" loading="lazy" />
+            </button>
+            <figcaption>Supervision: capacity, server load, transmitters</figcaption>
+          </figure>
+          <figure class="shot">
+            <button type="button" class="screenshot-zoom" data-caption="Details of a service, next to the list" aria-label="Enlarge: Details of a service, next to the list">
+              <img src="shots/detail.png" alt="DABcast service details panel next to the services table" class="screenshot-img" width="2880" height="1720" loading="lazy" />
+            </button>
+            <figcaption>Details of a service, next to the list</figcaption>
+          </figure>
+          <figure class="shot">
+            <button type="button" class="screenshot-zoom" data-caption="Slides: what every station shows on air" aria-label="Enlarge: Slides: what every station shows on air">
+              <img src="shots/slides.png" alt="DABcast slides page: the slides on air of every station" class="screenshot-img" width="2880" height="1280" loading="lazy" />
+            </button>
+            <figcaption>Slides: what every station shows on air</figcaption>
+          </figure>
+          <div class="shots-phones">
+          <figure class="shot">
+            <button type="button" class="screenshot-zoom" data-caption="On a phone: the services" aria-label="Enlarge: On a phone: the services">
+              <img src="shots/phone-services.png" alt="DABcast on a phone: list of services" class="screenshot-img" width="780" height="1688" loading="lazy" />
+            </button>
+            <figcaption>On a phone: the services</figcaption>
+          </figure>
+          <figure class="shot">
+            <button type="button" class="screenshot-zoom" data-caption="On a phone: one service" aria-label="Enlarge: On a phone: one service">
+              <img src="shots/phone-service.png" alt="DABcast on a phone: one service" class="screenshot-img" width="780" height="1688" loading="lazy" />
+            </button>
+            <figcaption>On a phone: one service</figcaption>
+          </figure>
+          </div>
+        </div>
+      </div>
+    </section>
 
     <!-- Features -->
     <section class="features" id="features">
@@ -335,16 +378,20 @@ docker compose up -d
 
   <script>
     const screenshotLightbox = document.getElementById('screenshotLightbox');
-    const openScreenshot = document.getElementById('openScreenshot');
+    const lightboxImg = document.getElementById('lightboxImg');
     const closeScreenshot = document.getElementById('closeScreenshot');
 
-    openScreenshot?.addEventListener('click', () => {
+    document.querySelectorAll('.screenshot-zoom').forEach((button) => button.addEventListener('click', () => {
+      const img = button.querySelector('img');
       if (typeof screenshotLightbox?.showModal === 'function') {
+        lightboxImg.src = img.src;
+        lightboxImg.alt = img.alt;
+        document.getElementById('lightboxCaption').textContent = button.dataset.caption;
         screenshotLightbox.showModal();
       } else {
-        window.open('screenshot.png', '_blank', 'noopener');
+        window.open(img.src, '_blank', 'noopener');
       }
-    });
+    }));
 
     closeScreenshot?.addEventListener('click', () => screenshotLightbox.close());
     screenshotLightbox?.addEventListener('click', (event) => {
