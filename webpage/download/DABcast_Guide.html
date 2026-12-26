@@ -436,6 +436,10 @@
     <td>Clean dark-themed interface accessible from any device on your local network. No desktop environment required on the broadcast server.</td>
   </tr>
   <tr>
+    <td><strong>Six languages</strong></td>
+    <td>English, French, German, Spanish, Dutch and Italian: the browser's language by default, another one on the Settings page.</td>
+  </tr>
+  <tr>
     <td><strong>Integrated secure sign-in</strong></td>
     <td>DABcast sign-in page, signed private sessions, login rate limiting and automatic invalidation after credential changes. Account, password and web port on the Settings page; command-line reset for lost credentials.</td>
   </tr>
@@ -916,6 +920,7 @@ txgain=40</pre>
 <p>Click <strong>Settings</strong> in the menu:</p>
 <ul>
   <li><strong>Account:</strong> username and password (at least 10 characters, common passwords refused). Changing them signs out the other sessions.</li>
+  <li><strong>Language:</strong> English, Français, Deutsch, Español, Nederlands or Italiano. Until you choose one, DABcast follows the language of the browser. The choice is kept by the browser: each user can have their own. Station names, broadcast texts and the log are not translated.</li>
   <li><strong>Web server:</strong> the port of the web interface (9090 by default). <strong>Save &amp; restart</strong> checks the port first (1024–65535, not used by the broadcast chain or by another program), asks for confirmation, then restarts DABcast; the page reopens at the new address. <strong>ON AIR, the restart cuts the multiplex for about 10 s</strong> (it comes back on air if <em>Start mux at boot</em> is ticked). A <code>PORT=</code> line in <code>/etc/default/dabcast</code> takes precedence and locks the field.</li>
 </ul>
 
