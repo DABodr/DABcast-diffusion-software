@@ -668,6 +668,14 @@ function badge(status) {
   return `<span class="${cls}">${s}</span>`;
 }
 
+// Text written again only when it changes: the page is refreshed every 2.5 s, and writing the same (English)
+// text made the translation change it back each time — on an iPhone the scrolled page moved up and down.
+function setText(el, text) {
+  if (!el || el._text === text) return;
+  el._text = text;
+  el.textContent = text;
+}
+
 function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;','\'':'&#39;'}[c]));
 }
@@ -1066,7 +1074,10 @@ function renderStats(cap) {
   const bufOk = settled.filter((i) => i.state === 'Streaming' || (i.state === 'Unstable' && !i.recentGlitch) || i.noLevels).length;
   const bufBad = settled.filter((i) => i.state === 'NoData' || (i.state === 'Silence' && !i.noLevels)).length;
   const bufUnstable = settled.filter((i) => i.state === 'Unstable' && i.recentGlitch).length;
-  const alarms = warn + err + bufBad;
+  // ui-new.js: same list as its Active alarms panel (backup in use counted, one alarm per stopped service)
+  const nxList = window.nxAlarms?.();
+  const nxErr = nxList?.filter((a) => a.cls === 'err').length;
+  const alarms = nxList ? nxList.length : warn + err + bufBad;
   // data-detail: the card in one line, shown under the compact grid of phones when the card is tapped
   const plain = (h) => String(h).replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
   const card = (title, val, sub, valCls = '', tip = '', attrs = '') =>
@@ -1086,7 +1097,7 @@ function renderStats(cap) {
       STATE.muxRunning ? `DLS text · ${sls} cover art` : 'off air', STATE.muxRunning && dls === dlsBase.length ? 'cap-ok' : '',
       'DLS: enabled services currently sending a text (now playing or default text); ZMQ/EDI direct services send their own DLS and are not counted. Cover art: services currently sending a dynamic image (album cover from JSON/XML or SLS URL) — static logos are not counted.'),
     sysCard(card),
-    card('Alarms', `${alarms}`, alarms ? `${warn} warning · ${err} error · ${bufBad} mux input` : 'none', alarms ? (err ? 'cap-bad' : 'cap-warn') : 'cap-ok'),
+    card('Alarms', `${alarms}`, alarms ? (nxList ? `${alarms - nxErr} warning · ${nxErr} error` : `${warn} warning · ${err} error · ${bufBad} mux input`) : 'none', alarms ? ((nxList ? nxErr : err) ? 'cap-bad' : 'cap-warn') : 'cap-ok'),
   ].join('');
   if (el._last !== html) { el.innerHTML = html; el._last = html; }
   statDetailSync();
@@ -1136,7 +1147,7 @@ function render() {
   if (dablinBtn) dablinBtn.style.display = STATE.docker ? 'none' : '';
 
   // Display software name in title, config file name in subtitle
-  $('#muxName').textContent = 'DABcast';
+  setText($('#muxName'), 'DABcast');
   const verEl = $('#appVersion');
   if (verEl && STATE.appVersion) verEl.textContent = `v${STATE.appVersion}`;
   // Update browser tab title
@@ -1157,21 +1168,7 @@ function render() {
     sysBadge.classList.toggle('hidden', !_updateInfo?.updateAvailable);
     sysBadge.title = _updateInfo?.updateAvailable ? `Update available: v${_updateInfo.latestVersion}` : '';
   }
-  const tx = (STATE.settings.dabmux?.txMode || 'EASYDAB');
-  const ip = STATE.localIp || '127.0.0.1';
-  const out = (tx === 'EASYDAB')
-    ? `ZMQ: ${STATE.settings.dabmux.easyDabOutput?.ip || '0.0.0.0'}:${STATE.settings.dabmux.easyDabOutput?.port || 18081}`
-    : (tx === 'EDI')
-      ? `EDI TCP: ${STATE.settings.dabmux.ediTcpListenPort}`
-      : (tx === 'HACKRF')
-        ? `Block: ${STATE.settings.dabmux.hackrf?.dabBlock || '7A'} (${((DAB_FREQ_TABLE[STATE.settings.dabmux.hackrf?.dabBlock || '7A'] || 0) / 1e6).toFixed(3)} MHz)`
-        : (tx === 'NETWORK')
-          ? (() => {   // the active transmitter outputs, by name
-            const on = (STATE.settings.dabmux.outputs || []).filter((o) => o.enabled !== false);
-            return on.length ? `${on.length} transmitter${on.length > 1 ? 's' : ''}: ${on.map((o) => o.name).join(', ')}` : 'no transmitter output';
-          })()
-          : 'USRP1';   // legacy mode, no longer offered (still started for an old configuration)
-  $('#muxSubtitle').textContent = $('#muxSubtitle').title = `${ip} | ${out}`;   // cut with … on a computer (style.css): whole text on hover
+  setText($('#muxSubtitle'), `IP: ${STATE.localIp || '127.0.0.1'}`);   // the outputs are on the Supervision and Multiplex pages
 
   // capacity hint (CU)
   const cap = STATE.preset.capacity || { totalCu: 0, maxCu: 864 };
@@ -1222,7 +1219,7 @@ function render() {
 
   const isFail = STATE.muxStatus === 'fail';
   const onAir = $('#onAir');
-  onAir.textContent = isFail ? 'FAIL' : (on ? 'ON AIR' : 'OFF AIR');
+  setText(onAir, isFail ? 'FAIL' : (on ? 'ON AIR' : 'OFF AIR'));
   onAir.classList.toggle('on', on && !isFail);
   onAir.classList.toggle('fail', isFail);
 
@@ -1485,11 +1482,11 @@ function updateActBar() {
   }
 }
 // "?" of the bar: everything the phone table hides, for the selected service (read-only, built at opening)
-function showSvcInfo(svc) {
+function svcInfoHtml(svc) {
   const rt = svc.runtime || {};
   const opt = (sel, v) => document.querySelector(`${sel} option[value="${CSS.escape(String(v))}"]`)?.textContent || String(v ?? '—');
   const direct = ['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase());
-  const active = rt.activeUri ? (rt.activeUri === svc.input?.uri ? 'main' : rt.activeUri === svc.input?.backupUri ? 'backup' : rt.activeUri) : '—';
+  const active = rt.activeUri ? (rt.activeUri === svc.input?.uri ? 'Main stream' : rt.activeUri === svc.input?.backupUri ? 'Backup stream' : rt.activeUri) : '—';
   const dls = direct ? directMeta(svc)?.dls : rt.currentDls;
   const tags = direct ? directMeta(svc) : dlplusParts(rt, rt.currentDls || '');
   const sections = [
@@ -1497,15 +1494,18 @@ function showSvcInfo(svc) {
     ['Encoding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', svc.audio?.codec || 'HE-AAC v1'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
       ['Channels', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'], ['Sample rate', `${(svc.audio?.sampleRateHz ?? 48000) / 1000} kHz`], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
     ['Source', direct ? [['Input', `${svc.input.mode} (external encoder)`]]
-      : [['Input', svc.input?.mode || '—'], ['Main', svc.input?.uri || '—'], ['Backup', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
+      : [['Input', svc.input?.mode || '—'], ['Main stream', svc.input?.uri || '—'], ['Backup stream', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
     ['Now', [['Status', svc.enabled === false ? 'OFF (not in the multiplex)' : (rt.status || '—')], ['DLS', dls || '—'],
       ...(tags?.artist || tags?.title ? [['DL+', `${tags.artist || '—'} / ${tags.title || '—'}`]] : []), ...(rt.encLastError ? [['Last error', rt.encLastError]] : []),
       ...(STATE.muxRunning && rt.dropout ? [['Anti-dropout buffer', dropoutText(rt.dropout)]] : [])]],
   ];
+  return sections.map(([h, rows]) => `<div class="svcinfo-sec">${esc(h)}</div><dl class="svcinfo">${
+    rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${/^[a-z]+:\/\//i.test(String(v)) ? ' class="svcinfo-url" title="Tap: whole address"' : ''}>${esc(String(v ?? '—'))}</dd>`).join('')}</dl>`).join('');
+}
+function showSvcInfo(svc) {
   $('#svcInfoTitle').textContent = svc.identity?.ps8 || svc.id;
   $('#svcInfoSub').textContent = svc.identity?.ps16 || '';
-  $('#svcInfoBody').innerHTML = sections.map(([h, rows]) => `<div class="svcinfo-sec">${esc(h)}</div><dl class="svcinfo">${
-    rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd${/^[a-z]+:\/\//i.test(String(v)) ? ' class="svcinfo-url" title="Tap: whole address"' : ''}>${esc(String(v ?? '—'))}</dd>`).join('')}</dl>`).join('');
+  $('#svcInfoBody').innerHTML = svcInfoHtml(svc);
   $('#dlgSvcInfo').showModal();
 }
 $('#svcInfoBody')?.addEventListener('click', (e) => e.target.closest('.svcinfo-url')?.classList.toggle('open'));   // long stream address: 2 lines / all
@@ -2028,6 +2028,7 @@ function openDialogFor(service) {
   setActiveTab('general');
 
   dlg.showModal();
+  renderMetaLive();   // only drawn once the window is open: it showed the previous service until the next refresh
   equalizeSvcTabs();
   svcSnapshot = new Map();
   snapshotSvcForm();
@@ -2109,7 +2110,8 @@ function reloadIfNewVersion() {
   // The Multiplex panel is a <dialog> shown in the page (dlgMux.show()), often left open: it holds the
   // reload only while one of its fields is being edited (open, it blocked the reload after an update).
   const muxEditing = dlgMux?.open && dlgMux.contains(document.activeElement) && document.activeElement.matches('input, select, textarea');
-  if (v === loadedAppVersion || document.querySelector('dialog[open]:not(#dlgMux)') || muxEditing) return false;
+  // New interface (ui-new.js): a window shown as a page (.nx-page) holds it only with unsaved changes (body.nx-dirty)
+  if (v === loadedAppVersion || document.querySelector('dialog[open]:not(#dlgMux):not(.nx-page)') || muxEditing || document.body.classList.contains('nx-dirty')) return false;
   let done = null;
   try { done = sessionStorage.getItem('dabcastReloadedFor'); } catch { /* storage blocked */ }
   if (done === v) return false;   // already reloaded once for this version: never loop
@@ -2151,7 +2153,7 @@ async function start() {
     await api('/api/mux/start', { method: 'POST', body: '{}' });
   } catch (err) {
     const onAir = $('#onAir');
-    onAir.textContent = 'FAIL';
+    setText(onAir, 'FAIL');
     onAir.classList.remove('on');
     onAir.classList.add('fail');
     showToast(err.message || String(err));
@@ -2529,12 +2531,12 @@ const muxDlgFieldsChanged = () => Boolean(muxRestartSnapshot && STATE?.muxRunnin
 function updateMuxRestartWarn() {
   document.getElementById('muxRestartWarn')?.classList.toggle('hidden', !muxDlgFieldsChanged());
   const hint = document.getElementById('muxLockHint');   // the mux may have been started / stopped since the panel opened
-  if (hint) hint.textContent = STATE?.muxRunning ? 'ON AIR: changing ensemble or output settings restarts the multiplex on save' : '';
+  setText(hint, STATE?.muxRunning ? 'ON AIR: changing ensemble or output settings restarts the multiplex on save' : '');
 }
 
 function openMuxDialog() {
   const locked = STATE.muxRunning;
-  $('#muxLockHint').textContent = locked ? 'ON AIR: changing ensemble or output settings restarts the multiplex on save' : '';
+  setText($('#muxLockHint'), locked ? 'ON AIR: changing ensemble or output settings restarts the multiplex on save' : '');
   showMuxError('');
 
   // ensemble (afficher sans préfixe 0x)
@@ -2689,7 +2691,7 @@ function srtOutState(o) {
 // Orange banner on the Multiplex line: changes saved ON AIR, waiting for a multiplex restart
 function renderPendingMux() {
   const btn = $('#muxPendingBtn');
-  if (!btn) return;
+  if (!btn || !STATE) return;   // the outputs may answer before the first state
   const pend = STATE?.pendingMux || {};
   // each service that changes place counts as one change ('moved'); services = those with other changes
   const nMoved = Object.values(pend).some((ch) => 'ui.order' in ch) ? movedServices().length : 0;
@@ -2699,9 +2701,9 @@ function renderPendingMux() {
   const planned = plannedTotalCu(), max = STATE.preset?.capacity?.maxCu ?? 864;
   // over capacity (e.g. SPI bit rate raised after): the restart would keep the previous settings — said here, in red
   btn.classList.toggle('over', n > 0 && planned > max);
-  if (n) btn.textContent = planned > max
+  if (n) setText(btn, planned > max
     ? `⚠ ${n} change${n > 1 ? 's' : ''} waiting · ${planned} / ${max} CU after restart — TOO MUCH: they would not be applied, free some CU`
-    : `⚠ ${n} change${n > 1 ? 's' : ''}${nSvc ? ` (${nSvc} service${nSvc > 1 ? 's' : ''}${nMoved ? ` + ${nMoved} moved` : ''})` : nMoved ? ` (${nMoved} service${nMoved > 1 ? 's' : ''} moved)` : ''} waiting · ${planned} / ${max} CU after restart — restart the multiplex to apply`;
+    : `⚠ ${n} change${n > 1 ? 's' : ''}${nSvc ? ` (${nSvc} service${nSvc > 1 ? 's' : ''}${nMoved ? ` + ${nMoved} moved` : ''})` : nMoved ? ` (${nMoved} service${nMoved > 1 ? 's' : ''} moved)` : ''} waiting · ${planned} / ${max} CU after restart — restart the multiplex to apply`);
   if ($('#dlgPendingMux')?.open) renderPendingMuxList();
 }
 function renderPendingMuxList() {
@@ -2889,7 +2891,7 @@ function renderAutoStartBtn() {
   if (!b || b.disabled) return;
   const on = !!STATE?.settings?.autoStart;
   b.classList.toggle('on', on); b.classList.toggle('off', !on);
-  b.textContent = `Start mux at boot · ${on ? 'ON' : 'OFF'}`;
+  setText(b, `Start mux at boot · ${on ? 'ON' : 'OFF'}`);
   b.setAttribute('aria-pressed', String(on));
 }
 $('#muxAutoStartBtn')?.addEventListener('click', async (e) => {
@@ -2912,13 +2914,14 @@ function renderMuxSummary() {
   renderAutoStartBtn();
   const ens = STATE?.settings?.ensemble;
   const el = $('#muxSumEns');
-  if (el && ens) el.textContent = `${ens.label || ''} · ${ens.idHex || ''} · ECC ${String(ens.eccHex || '').replace(/^0x/i, '')}`;
+  if (ens) setText(el, `${ens.label || ''} · ${ens.idHex || ''} · ECC ${String(ens.eccHex || '').replace(/^0x/i, '')}`);
   const tx = $('#muxSumTx');
   if (!tx) return;
   const outs = MUX_OUT?.outputs || [];
-  tx.innerHTML = outs.length
+  const txHtml = outs.length
     ? outs.map((o) => { const [cls, txt] = muxOutState(o, MUX_OUT.running); return `<span class="mux-pill ${cls}" title="${esc(txt)}"><i></i>${esc(o.name)}</span>`; }).join('')
     : '<span class="muted">no transmitter output — click to add one</span>';
+  if (tx._last !== txHtml) { tx.innerHTML = txHtml; tx._last = txHtml; }
 }
 pollMuxOutputs();
 setInterval(pollMuxOutputs, 5000);
@@ -3345,8 +3348,8 @@ async function refreshNetStatus() {
     else if (!s) txt = 'not applied yet (save to apply)';
     else if (s.connected?.length) { txt = `${s.connected.length} connected: ${s.connected.join(', ')}`; cls = 'ok'; }
     else { txt = 'no transmitter connected'; cls = 'warn'; }
-    el.textContent = txt;
-    el.className = `net-status ${cls}`;
+    setText(el, txt);
+    if (el.className !== `net-status ${cls}`) el.className = `net-status ${cls}`;
   }
 }
 function netStartStatus() {
@@ -3604,7 +3607,7 @@ function renderMetaLive() {
   } else slideEl.textContent = '';
   // DLS and DL+
   const dls = rt.currentDls || '';
-  dlsEl.textContent = dls || '(empty)';
+  dlsEl.textContent = dls || (window.DABCAST_I18N?.t('(empty)') ?? '(empty)');   // user text: not translated by the page
   const dp = dlplusParts(rt, dls);
   if (dp) {
     dlpEl.innerHTML = `<div class="meta-live-dlp-on"><span class="pl-tag" title="DL+ active: artist and title tags sent with the DLS">DL+</span></div>${dp.artist ? `<div><span class="tag">ARTIST</span>${esc(dp.artist)}</div>` : ''}${dp.title ? `<div><span class="tag">TITLE</span>${esc(dp.title)}</div>` : ''}`;
@@ -4090,7 +4093,9 @@ function plVuDraw(ch, pct, peakPct) {
 const plVuObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
   for (const e of entries) {
     const ch = e.target.id === 'plVuCvR' ? 'R' : 'L';
-    if (PL_VU[ch].want && e.contentRect.width > 0) plVuDraw(ch, ...PL_VU[ch].want);
+    if (e.contentRect.width <= 0) continue;
+    if (PL_VU[ch].want) plVuDraw(ch, ...PL_VU[ch].want);
+    else if (!PL.playing) plVuDraw(ch, 0, -1);   // player stopped, never played: the unlit segments
   }
 }) : null;
 ['L', 'R'].forEach((ch) => { const cv = $(`#plVuCv${ch}`); if (cv) plVuObserver?.observe(cv); });
@@ -4301,7 +4306,7 @@ function slEveryShow() {
 }
 // wall tile size: s / m / l (l = the original size)
 function slSizeShow() {
-  const size = ['s', 'm'].includes(SL.size) ? SL.size : 'l';
+  const size = ['s', 'm', 'l'].includes(SL.size) ? SL.size : window.matchMedia('(max-width: 820px)').matches ? 's' : 'm';   // never chosen: small on phones
   $('#slWall')?.classList.toggle('sl-size-s', size === 's');
   $('#slWall')?.classList.toggle('sl-size-m', size === 'm');
   document.querySelectorAll('#slSize button').forEach((b) => {
@@ -4494,9 +4499,9 @@ function renderEpgList() {
     const f = e.fetch;
     const fetchNote = f ? (f.ok ? `<div class="spi-kb">fetched ${new Date(f.at).toLocaleString()}</div>` : `<div class="spi-kb sys-bad" title="${esc(f.error || '')}">fetch failed: ${esc((f.error || '').slice(0, 60))}</div>`) : '';
     return `<tr class="${svc.enabled ? '' : 'svc-off'}"><td class="spi-ps">${esc(svc.ps8)}</td><td>${EPG_SRC[e.source] || e.source}${fetchNote}</td>
-      <td>${e.now ? `<span class="t">${hm(e.now.start)}</span> ${esc(e.now.title)}` : '<span class="muted">—</span>'}</td>
-      <td>${e.next ? `<span class="t">${hm(e.next.start)}</span> ${esc(e.next.title)}` : '<span class="muted">—</span>'}</td>
-      <td class="num">${e.count || '—'}</td>
+      <td data-l="On air now">${e.now ? `<span class="t">${hm(e.now.start)}</span> ${esc(e.now.title)}` : '<span class="muted">—</span>'}</td>
+      <td data-l="Next">${e.next ? `<span class="t">${hm(e.next.start)}</span> ${esc(e.next.title)}` : '<span class="muted">—</span>'}</td>
+      <td class="num${e.count ? '' : ' none'}" data-l="Programmes">${e.count || '—'}</td>
       <td class="spi-act"><button type="button" class="btn btn-mini" data-epg="edit" data-id="${esc(svc.id)}">Edit</button></td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">No service.</td></tr>';
 }
@@ -4973,7 +4978,7 @@ function renderAboutUpdateRow(container) {
   if (_updateInfo.error) {
     container.innerHTML = `<span class="about-update-badge error" title="${esc(_updateInfo.error)}">⚠ ${esc(_updateInfo.error)}</span>`;
   } else if (_updateInfo.updateAvailable) {
-    container.innerHTML = `<button type="button" class="about-update-badge new" id="btnAboutUpdate">↑ v${esc(_updateInfo.latestVersion)} available — click to ${_updateInfo.docker ? 'see how to update' : 'update'}</button>`;
+    container.innerHTML = `<button type="button" class="about-update-badge new" id="btnAboutUpdate">${_updateInfo.docker ? `↑ v${esc(_updateInfo.latestVersion)} available — click to see how to update` : `↑ v${esc(_updateInfo.latestVersion)} available — click to update`}</button>`;
     container.querySelector('#btnAboutUpdate')?.addEventListener('click', () => {
       dlgAbout.close();
       showUpdateDialog();
@@ -5003,7 +5008,7 @@ function renderMuxStats(container, stats) {
   }
   html += '<div class="mux-stats-grid">';
   for (const inp of entries) {
-    html += `<span class="mux-stat-label" title="${esc(inp.name)}">${esc(inp.name)}</span>`;
+    html += `<span class="mux-stat-label" translate="no" title="${esc(inp.name)}">${esc(inp.name)}</span>`;
     html += `<span>${bufTag(inp, true)}</span>`;
     html += `<span class="mux-stat-pct">U ${inp.underruns ?? 0} · O ${inp.overruns ?? 0} · ${inp.peakLeft ?? '—'}/${inp.peakRight ?? '—'} dB</span>`;
   }
@@ -6076,6 +6081,15 @@ function backupAddedFailoverOn() {
 $('#f_backup').addEventListener('input', backupAddedFailoverOn);
 
 // ON AIR: restart only this service's encoder, on its saved main or backup stream (the mux keeps running)
+async function restartOnStream(svc, stream) {
+  if (stream === 'backup' && !svc.input?.backupUri) { showToast('No backup stream saved for this service', 'error'); return; }
+  if (!confirm(`Restart ${svc.identity?.ps8 || svc.id} on its ${stream} stream?\nOnly this service goes off air for a few seconds. Saved settings are used (save your changes first).`)) return;
+  try {
+    await api(`/api/services/${encodeURIComponent(svc.id)}/restart`, { method: 'POST', body: JSON.stringify({ stream }) });
+    showToast(`${svc.identity?.ps8 || svc.id}: encoder restarted on the ${stream} stream`, 'success');
+    refresh();
+  } catch (e) { showToast(`Restart failed: ${e.message}`, 'error'); }
+}
 for (const b of document.querySelectorAll('[data-restart]')) {
   b.addEventListener('click', async () => {
     const stream = b.dataset.restart;
@@ -6085,13 +6099,7 @@ for (const b of document.querySelectorAll('[data-restart]')) {
     if ($('#f_uri').value.trim() !== (svc.input?.uri || '') || $('#f_backup').value.trim() !== (svc.input?.backupUri || '')) {
       showToast('Stream URL changed but not saved: save your changes first, then restart', 'error'); return;
     }
-    if (stream === 'backup' && !svc.input?.backupUri) { showToast('No backup stream saved for this service', 'error'); return; }
-    if (!confirm(`Restart ${svc.identity?.ps8 || svc.id} on its ${stream} stream?\nOnly this service goes off air for a few seconds. Saved settings are used (save your changes first).`)) return;
-    try {
-      await api(`/api/services/${encodeURIComponent(svc.id)}/restart`, { method: 'POST', body: JSON.stringify({ stream }) });
-      showToast(`${svc.identity?.ps8 || svc.id}: encoder restarted on the ${stream} stream`, 'success');
-      refresh();
-    } catch (e) { showToast(`Restart failed: ${e.message}`, 'error'); }
+    await restartOnStream(svc, stream);
   });
 }
 $('#btnSwap').addEventListener('click', backupAddedFailoverOn);

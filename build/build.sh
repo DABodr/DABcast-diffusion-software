@@ -74,6 +74,15 @@ npx esbuild "$WEB_DIR/login.js" \
   --minify \
   --outfile="$DIST_DIR/web/login.js"
 
+# Layout of the interface (menu, pages, phone tabs), loaded after app.js. No --format / --bundle: both are
+# classic scripts, ui-new.js uses the top-level names of app.js, which must not be renamed
+npx esbuild "$WEB_DIR/ui-new.js" \
+  --minify \
+  --outfile="$DIST_DIR/web/ui-new.js"
+npx esbuild "$WEB_DIR/ui-new.css" \
+  --minify \
+  --outfile="$DIST_DIR/web/ui-new.css"
+
 # Interface languages (engine + one dictionary per language: web/i18n-<code>.js)
 for p in "$WEB_DIR"/i18n.js "$WEB_DIR"/i18n-*.js; do
   f=$(basename "$p")
