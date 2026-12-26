@@ -26,6 +26,7 @@ import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder } from './slideImage.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES, eventLinesSince } from './alertReport.js';
+import { pickLocalIp, plainIp } from './utils/netAddr.js';
 import { detectJsonKeys, parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
 import { SPI_SIZES, normalizeSpiSettings, spiLogosDir, spiSid, isSpiFileName, spiSourceLogo, makeSpiLogos, spiLogoInfo, deleteSpiLogos, buildSpiCarousel, spiGeneratorStatus, SPI_ENSEMBLE, importSpiLogos, exportSpiBundle, importSpiBundle, loadSpiWebUrls, saveSpiWebUrl, renameSpiService, noteSlideshowSpiLogos, followSlideshowSpiLogos } from './spi.js';
 import { EPG_SOURCES, loadEpgConfig, saveEpgEntry, readEpgCache, refreshEpgCache, epgProgrammes, xmltvChannels } from './spiEpg.js';
@@ -514,22 +515,26 @@ app.use('/data', (req, res, next) => {
   next();
 }, express.static(dataDir));
 
-// Compute LAN IP once at startup
-function getLocalIp() {
-  for (const ifaces of Object.values(os.networkInterfaces())) {
-    for (const iface of ifaces || []) {
-      if (!iface.internal && iface.family === 'IPv4') return iface.address;
-    }
-  }
-  return '127.0.0.1';
+// LAN address shown in the header, read again every minute (a card may come up after the start)
+let localIp = '127.0.0.1';
+async function refreshLocalIp() {
+  let route = '';
+  try { route = await readProcFile('/proc/net/route'); } catch { /* no route table: first card */ }
+  localIp = pickLocalIp(os.networkInterfaces(), route);
 }
-const localIp = getLocalIp();
+refreshLocalIp();
+setInterval(refreshLocalIp, 60_000).unref();
+// Address this page was opened with (always reachable), else the machine's own address
+function pageIp(req) {
+  const ip = plainIp(req.socket.localAddress);
+  return !ip.includes(':') && !ip.startsWith('127.') && ip ? ip : localIp;
+}
 
 // API
 app.get('/api/state', (req, res) => {
   res.json({
     ...state.getState(),
-    localIp,
+    localIp: pageIp(req),
     authUser: req.auth?.username || settings.auth.username,
     mustChangePassword: !!settings.auth.mustChangePassword,
     docker: process.env.DABCAST_DOCKER === '1',   // additive: the page hides what needs the server's desktop (Dablin window)
