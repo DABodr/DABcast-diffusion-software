@@ -852,20 +852,31 @@ const METER_CLIP_LED_MS = 10000;
 const METER_SILENCE_MS = 10000;
 const METER_SILENCE_GRACE_MS = 30000;   // after Start: buffers filling (anti-dropout buffer up to 20 s)
 const METER_SIL = new Map();             // id → time since which every channel is at 0
+// LED segments in whole screen pixels, all the same size: rounded one by one, a browser zoom or a scaled
+// screen (90 %, 125 %…) made gaps of uneven width, and a column of fractional width a stretched picture
+function ledPitch(cssPitch, dpr) {
+  const gap = Math.max(1, Math.round(dpr));
+  const pitch = Math.max(gap + 2, Math.round(cssPitch * dpr));
+  return { pitch, lit: pitch - gap };
+}
+function ledSize(cv, dpr) {   // screen pixels the canvas really covers: [width, height]
+  const b = cv.getBoundingClientRect();
+  return [Math.round(b.right * dpr) - Math.round(b.left * dpr), Math.round(b.bottom * dpr) - Math.round(b.top * dpr)];
+}
 function meterDraw(cv, m, n, p, clip, led, silent) {
   const ctx = cv.getContext('2d');
-  const dpr = cv.width / (m.tw || 1);
-  const total = Math.max(1, Math.floor((m.tw - 5 + 1) / 4));   // 5 px kept for the clipping LED
+  const { pitch, lit: segW } = ledPitch(4, m.dpr);
+  const total = Math.max(1, Math.floor((cv.width - pitch) / pitch));   // the last one is kept for the clipping LED
   ctx.clearRect(0, 0, cv.width, cv.height);
   for (let i = 0; i < total; i++) {
     const f = (i + 0.5) / total;
     const lit = i < n || i === p - 1;
     // 3 zones as broadcast peak meters: blue, yellow (the top 2 of odr-audioenc's 6 steps), red only on clipping
     ctx.fillStyle = !lit ? (silent ? METER_COLORS.silent : METER_COLORS.off) : f < 0.66 ? METER_COLORS.blue : clip && f >= 0.83 ? METER_COLORS.red : METER_COLORS.yellow;
-    ctx.fillRect(Math.round(i * 4 * dpr), 0, Math.round(3 * dpr), cv.height);
+    ctx.fillRect(i * pitch, 0, segW, cv.height);
   }
   ctx.fillStyle = led ? METER_COLORS.red : METER_COLORS.off;
-  ctx.fillRect(Math.round((m.tw - 3) * dpr), 0, Math.round(3 * dpr), cv.height);
+  ctx.fillRect(cv.width - segW, 0, segW, cv.height);
 }
 let _meterLast = Date.now(), _meterTwAt = 0;
 setInterval(() => {
@@ -904,11 +915,11 @@ setInterval(() => {
     const cv = td.querySelector(`.vu-cv[data-ch="${ch}"]`);
     if (!cv) continue;
     if (cv !== m.cv || remeasure) {
-      const w = cv.clientWidth || 0, dpr = window.devicePixelRatio || 1;
-      if (cv !== m.cv || w !== m.tw) { m.cv = cv; m.tw = w; m.drawn = ''; cv.width = Math.round(w * dpr); cv.height = Math.round(7 * dpr); }
+      const dpr = window.devicePixelRatio || 1, [w, h] = ledSize(cv, dpr);
+      if (cv !== m.cv || w !== m.tw || h !== m.th || dpr !== m.dpr) { m.cv = cv; m.tw = w; m.th = h; m.dpr = dpr; m.drawn = ''; cv.width = w; cv.height = h; }
     }
-    // whole segments (4 px: 3 lit + 1 gap)
-    const seg = (v) => Math.ceil(((v / 6) * m.tw) / 4 - 0.01);
+    // whole segments (4 px: 3 lit + 1 gap); m.tw = width in screen pixels
+    const seg = (v) => Math.ceil(((v / 6) * m.tw) / ledPitch(4, m.dpr).pitch - 0.01);
     const n = seg(m.disp), p = seg(m.peak);
     const led = Boolean(m.clipAt) && now - m.clipAt < METER_CLIP_LED_MS;
     const silent = silentIds.has(id);
@@ -4092,8 +4103,8 @@ function plVuDraw(ch, pct, peakPct) {
   // again (plVuObserver), else the canvas kept its last picture (full bar with the player stopped)
   if (!w || !h) { st.want = [pct, peakPct]; st.key = ''; return; }
   st.want = null;
-  if (st.w !== w || st.h !== h || st.dpr !== dpr) { st.w = w; st.h = h; st.dpr = dpr; cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); st.key = ''; }
-  const pitch = 5, total = Math.max(1, Math.floor((w + 1) / pitch));
+  if (st.w !== w || st.h !== h || st.dpr !== dpr) { st.w = w; st.h = h; st.dpr = dpr; [cv.width, cv.height] = ledSize(cv, dpr); st.key = ''; }
+  const { pitch, lit: segW } = ledPitch(5, dpr), total = Math.max(1, Math.floor((cv.width + pitch - segW) / pitch));
   const n = Math.ceil((pct / 100) * total - 0.01);
   const pk = peakPct < 0 ? -1 : Math.max(0, Math.ceil((peakPct / 100) * total - 0.01) - 1);
   const key = `${n}|${pk}|${total}`;
@@ -4105,7 +4116,7 @@ function plVuDraw(ch, pct, peakPct) {
     const db = PL_DB_FLOOR * (1 - (i + 0.5) / total);   // centre of the segment, dBFS
     const lit = i < n || i === pk;
     ctx.fillStyle = !lit ? METER_COLORS.off : db < -20 ? METER_COLORS.blue : db < -3 ? METER_COLORS.yellow : METER_COLORS.red;
-    ctx.fillRect(Math.round(i * pitch * dpr), 0, Math.round((pitch - 1) * dpr), cv.height);
+    ctx.fillRect(i * pitch, 0, segW, cv.height);
   }
 }
 const plVuObserver = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
