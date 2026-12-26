@@ -5,7 +5,7 @@
 // New language: tools/i18n/README.md (dictionary web/i18n-<code>.js + one line in LANGS).
 (() => {
   // Languages offered (code → own name). 'en' = the interface as written, no dictionary.
-  const LANGS = { en: 'English', fr: 'Français', de: 'Deutsch' };
+  const LANGS = { en: 'English', fr: 'Français', de: 'Deutsch', es: 'Español' };
   const q = new URLSearchParams(location.search).get('lang');
   if (LANGS[q]) localStorage.setItem('dabcast.lang', q);
   const saved = localStorage.getItem('dabcast.lang');
