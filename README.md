@@ -33,7 +33,31 @@ EDI transmitter or a local SDR (HackRF, LimeSDR) — on a Linux PC or a **Raspbe
 | LimeSDR / BladeRF / PlutoSDR (SDR output) | ⚠️ offered, **not tested** — feedback welcome |
 | Commercial modulators / converters (EDI, ETI) | ⚠️ outputs follow the ODR formats, not tested with commercial hardware |
 
-![DABcast screenshot](webpage/screenshot.png)
+![DABcast: services with their picture, current title, state and levels](webpage/screenshot.png)
+
+<details>
+<summary><b>More screenshots</b>: supervision, service details, slides, phone</summary>
+
+**Supervision**
+
+![Supervision page](webpage/shots/supervision.png)
+
+**Details of a service**
+
+![Details of a service](webpage/shots/detail.png)
+
+**Slides on air**
+
+![Slides page](webpage/shots/slides.png)
+
+**On a phone**
+
+<p align="center">
+  <img src="webpage/shots/phone-services.png" alt="Services on a phone" width="380" />
+  <img src="webpage/shots/phone-service.png" alt="One service on a phone" width="380" />
+</p>
+
+</details>
 
 ---
 
@@ -204,7 +228,7 @@ sudo systemctl restart dabcast
 | `XAUTHORITY` | X11 authority file | *(not set)* |
 | `XDG_RUNTIME_DIR` | PulseAudio/D-Bus runtime dir — required for Dablin audio | *(not set)* |
 
-To enable Telegram alerts from the WebUI, open **Telegram** in the top bar, enter
+To enable Telegram alerts from the WebUI, open **Alerts** in the menu (tab **Telegram**), enter
 the BotFather token and destination chat ID, enable notifications, and select
 **Send test**. The token is stored separately in `data/.telegram.json` with mode
 `0600`; it is never returned by the API or included in configuration exports.
@@ -297,14 +321,14 @@ The `dabcast.service` file at the root contains commented `Environment=` lines f
 - ✅ **Mux input buffer monitoring** (read-only): DABcast queries the odr-dabmux management port (ZMQ, `managementport`) every 5 s while ON AIR
   - Per-service tag in the Status column: `BUFFER OK`, `UNSTABLE`, `SILENCE`, `NO DATA` (hover for fill, underruns, overruns, peaks); `STARTING` (blue, no alarm) after Start, until one stats reading (5 s) shows no new underrun for that input (typically ~15 s, at most 60 s)
   - `UNSTABLE` in yellow = underruns increased in the last 30 s (listeners may hear dropouts, `▲` = since the previous reading); an input dabmux still reports `Unstable` for past glitches only (e.g. start-up prebuffering) is shown as `BUFFER OK`
-  - "Mux inputs" card in the summary row; `SILENCE` / `NO DATA` inputs count as alarms; full table in the About (?) dialog
+  - "Mux inputs" card on the Supervision page; `SILENCE` / `NO DATA` inputs count as alarms; full table on the Sys. info page
   - Detects dropouts the process watchdog cannot see (encoder alive but not delivering audio); no automatic action is taken
 - ✅ **Detailed logs**:
   - `data/logs/dabweb.log` (append-only, with timestamps)
   - `/api/logs/metadata` endpoint with filtering
   - JSON metadata logs (fetch, parse, download, resize)
 - ✅ **ODR command display**: inspection of odr-audioenc/padenc arguments
-- ✅ **About dialog**: real-time system information (CPU, RAM, uptime, ODR versions) and mux input buffer stats
+- ✅ **Sys. info page**: real-time system information (CPU, RAM, uptime, ODR versions) and mux input buffer stats
 
 ### Import/Export
 

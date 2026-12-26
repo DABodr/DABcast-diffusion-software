@@ -507,3 +507,17 @@ h1 { font-weight: 800; letter-spacing: -.01em; }
 .mock-gauge::after { background: var(--green); }
 .new-badge { background: rgba(46, 204, 113, .16); color: var(--green); }
 footer { background: var(--card); margin-top: 40px; }
+
+/* pictures of the interface */
+.screenshot-wrap { max-width: 1320px; }
+.screenshot-lightbox .lightbox-caption b { font-weight: 600; }
+.shots { padding: 0 0 80px; }
+.shots .section-inner { max-width: 1320px; }
+.shots h2 { text-align: center; margin-bottom: 12px; }
+.shots-intro { max-width: 720px; margin: 0 auto 32px; text-align: center; color: var(--muted); }
+.shots-grid { display: grid; gap: 36px; }
+.shot { margin: 0; min-width: 0; }
+.shot .screenshot-zoom { border: 1px solid var(--border); border-radius: 8px; }
+.shot figcaption { margin-top: 10px; text-align: center; color: var(--muted); font-size: 14px; }
+.shots-phones { display: grid; grid-template-columns: repeat(2, minmax(0, 390px)); justify-content: center; gap: 32px; }
+@media (max-width: 600px) { .shots-phones { gap: 12px; } }
