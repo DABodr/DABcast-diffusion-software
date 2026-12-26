@@ -536,6 +536,36 @@ describe('JSON: repaired DLS text (cleanDlsText) and cover downloads', () => {
   });
 });
 
+describe('picture download failure: one line of the station, without the address', () => {
+  it('names the station, the kind of picture, the reason and the site', async () => {
+    const http = await import('node:http');
+    const srv = http.createServer((req, res) => { res.writeHead(400); res.end(); });
+    await new Promise((r) => srv.listen(0, '127.0.0.1', r));
+    const host = `127.0.0.1:${srv.address().port}`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dabcast-imgfail-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'presets'), { recursive: true });
+      fs.copyFileSync(demoPreset, path.join(dir, 'presets', 'demo.json'));
+      const lines = [];
+      const state = new AppState({ settings: structuredClone(DEFAULT_SETTINGS), dataDir: dir, logger: { line: (scope, msg, level) => lines.push([scope, msg, level]) }, processManager: { isRunning: () => false } });
+      lines.length = 0;
+      const dest = path.join(dir, 'a.jpg');
+      assert.equal(await state._downloadImage(`http://${host}/iu/?u=long`, dest, { id: 'F001' }, 'logo'), false);
+      assert.deepEqual(lines.filter((l) => l[2] !== 'DEBUG'), [['svc:F001:meta', `[err] logo download failed: HTTP 400 (${host})`, 'WARN']]);
+      lines.length = 0;
+      srv.close(); srv.closeAllConnections();
+      assert.equal(await state._downloadImage(`http://${host}/b.jpg`, dest, { id: 'F001' }, 'cover (JSON)'), false);
+      const [line, ...more] = lines.filter((l) => l[2] !== 'DEBUG');
+      assert.equal(more.length, 0);
+      assert.equal(line[2], 'ERROR');
+      assert.match(line[1], /^\[err\] cover \(JSON\) download failed: \w+ \(127\.0\.0\.1:\d+\)$/);
+    } finally {
+      srv.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('cover download: a "?" belonging to the file name', () => {
   it('retries once with the "?" encoded after a 404; a working query string is left alone', async () => {
     const http = await import('node:http');
@@ -552,14 +582,14 @@ describe('cover download: a "?" belonging to the file name', () => {
       fs.mkdirSync(path.join(dir, 'presets'), { recursive: true });
       fs.copyFileSync(demoPreset, path.join(dir, 'presets', 'demo.json'));
       const state = new AppState({ settings: structuredClone(DEFAULT_SETTINGS), dataDir: dir, logger: { line() {} }, processManager: { isRunning: () => false } });
-      assert.equal(await state._downloadImage(`${base}/covers/o_que_sera?__tu_verras_.jpg`, path.join(dir, 'a.jpg')), true);
+      assert.equal(await state._downloadImage(`${base}/covers/o_que_sera?__tu_verras_.jpg`, path.join(dir, 'a.jpg'), { id: 'F001' }, 'cover (JSON)'), true);
       assert.equal(fs.readFileSync(path.join(dir, 'a.jpg'), 'utf8'), 'JPEG');
       assert.deepEqual(seen, ['/covers/o_que_sera?__tu_verras_.jpg', '/covers/o_que_sera%3F__tu_verras_.jpg']);
       seen.length = 0;
-      assert.equal(await state._downloadImage(`${base}/img.jpg?size=big`, path.join(dir, 'b.jpg')), true);
+      assert.equal(await state._downloadImage(`${base}/img.jpg?size=big`, path.join(dir, 'b.jpg'), { id: 'F001' }, 'cover (JSON)'), true);
       assert.deepEqual(seen, ['/img.jpg?size=big']);
       seen.length = 0;
-      assert.equal(await state._downloadImage(`${base}/missing.jpg?x=1`, path.join(dir, 'c.jpg')), false);
+      assert.equal(await state._downloadImage(`${base}/missing.jpg?x=1`, path.join(dir, 'c.jpg'), { id: 'F001' }, 'cover (JSON)'), false);
       assert.equal(seen.length, 2);   // one retry only
     } finally {
       srv.close();
