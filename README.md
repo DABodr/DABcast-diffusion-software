@@ -10,6 +10,7 @@
 Free **DAB+ multiplexer and encoder web interface** for the Opendigitalradio **ODR-mmbTools**:
 run a small-scale DAB+ multiplex from your browser and feed an **EasyDABV2** (ETI over ZMQ), an
 EDI transmitter or a local SDR (HackRF, LimeSDR) — on a Linux PC or a **Raspberry Pi**.
+The interface is available in **English, French, German, Spanish, Dutch and Italian**.
 
 [![Tests](https://github.com/DABodr/DABcast-diffusion-software/actions/workflows/tests.yml/badge.svg)](https://github.com/DABodr/DABcast-diffusion-software/actions/workflows/tests.yml)
 **[Latest release](https://github.com/DABodr/DABcast-diffusion-software/releases/latest)** ·
@@ -378,6 +379,12 @@ One or several transmitters fed at once by the same multiplex (**Multiplex & mod
 - ✅ **Network outputs**: a transmitter that was connected and is gone for 15 s is reported
 - ✅ **Telegram**: errors forwarded to a bot (minimum level, silent mode, test button), optional
   ✅ RESOLVED messages when a transmitter output or a service is back on air
+
+### Interface languages
+
+- ✅ **Six languages**: English, Français, Deutsch, Español, Nederlands, Italiano — the browser's language by default,
+  another one in *Settings › Language* (kept per browser); station names, broadcast texts and the log are not translated
+- Adding a language: see [tools/i18n/README.md](tools/i18n/README.md)
 
 ### Robustness and security
 
