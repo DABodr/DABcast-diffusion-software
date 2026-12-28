@@ -5311,7 +5311,7 @@ async function refreshLogosList() {
   if (logoManagingServiceId === editingId) updateOtherLogos();   // count beside Clear (upload / delete here)
   try {
     const slides = await api(`/api/mot/${logoManagingServiceId}/slides`);
-    const framable = (await api(`/api/mot/${logoManagingServiceId}/auto-logo`)).sources || [];
+    const generated = (await api(`/api/mot/${logoManagingServiceId}/auto-logo`)).auto;
     // Filter logo.jpg and logo_N.jpg files (exclude cover.jpg and other files)
     const logos = slides.filter(f => /^logo(_\d+)?\.jpg$/i.test(f)).sort();
 
@@ -5328,7 +5328,7 @@ async function refreshLogosList() {
         : `<button type="button" class="btn btn-del" data-filename="${esc(filename)}">Delete</button>`;
       return `
         <div class="logo-item">
-          <img src="${url}" alt="${esc(filename)}"${framable.includes(filename) ? ` class="can-frame" role="button" tabindex="0" data-filename="${esc(filename)}" title="Click to change the framing of this logo"` : ''} />
+          <img src="${url}" alt="${esc(filename)}"${!(generated && isMainLogo) ? ` class="can-frame" role="button" tabindex="0" data-filename="${esc(filename)}" title="Click to change the framing of this logo"` : ''} />
           <span class="logo-item-name">${esc(filename)}</span>
           ${deleteBtn}
         </div>
@@ -6394,13 +6394,50 @@ async function chooseFraming(file, ask = false) {
   if (choice === 'edge') return { dataUrl };
   return out[choice] ? { dataUrl: out[choice], source: dataUrl } : null;
 }
-// Logo already loaded: framing chosen again from the picture it was made from
+// Logo already loaded: framing chosen again from the picture it was made from, or, when it was not kept (logo loaded
+// before 2.2), from the slide itself without the bands added around the logo
 async function sourceOfLogo(key, name) {
   const res = await fetch(`/api/mot/${key}/logo-source/${encodeURIComponent(name)}`);
-  if (!res.ok) throw new Error('The original picture of this logo was not kept: upload it again.');
-  return res.blob();
+  if (res.ok) return res.blob();
+  const slide = await fetch(`/api/mot/${key}/slide/${encodeURIComponent(name)}?t=${Date.now()}`);
+  if (!slide.ok) throw new Error('No logos found. Click "Upload Logo" to add one.');
+  return withoutBands(await slide.blob());
 }
-let _logoFrame = '';   // main logo of the open service: 'source' | 'url' (picture address) | 'none' (original not kept) | ''
+// Bands made by the conversion: every row (side bands) or column (top / bottom) keeps one colour from the border to the
+// logo, black or the edge colour of the logo. Same width on both sides, at most that of a square logo at the sides.
+async function withoutBands(blob) {
+  const img = new Image();
+  img.src = URL.createObjectURL(blob);
+  try { await img.decode(); } finally { URL.revokeObjectURL(img.src); }
+  const W = img.naturalWidth, H = img.naturalHeight;
+  if (W !== 320 || H !== 240) return blob;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(img, 0, 0);
+  const d = x.getImageData(0, 0, W, H).data;
+  // length of the band from one border: lines whose pixels all look like the ones at the border (JPEG noise: 14)
+  const band = (len, across, at) => {
+    for (let i = 1; i <= len; i++) {
+      let off = 0;
+      for (let j = 0; j < across; j++) {
+        const a = at(i, j) * 4, b = at(1, j) * 4;
+        if (Math.max(Math.abs(d[a] - d[b]), Math.abs(d[a + 1] - d[b + 1]), Math.abs(d[a + 2] - d[b + 2])) > 14) off++;
+      }
+      if (off > across * 0.02) return i < 8 ? 0 : i + 5;   // the logo starts here: + the pixels blended with the band
+    }
+    return len;   // no visible limit (plain background)
+  };
+  const side = Math.min(band(40, H, (i, j) => j * W + i), band(40, H, (i, j) => j * W + W - 1 - i));
+  const top = side >= 8 ? 0 : Math.min(band(90, W, (i, j) => i * W + j), band(90, W, (i, j) => (H - 1 - i) * W + j));
+  const sx = side >= 8 ? side : 0, sy = top >= 8 ? top : 0;   // a band under 8 px is left as it is
+  if (!sx && !sy) return blob;
+  const o = document.createElement('canvas');
+  o.width = W - 2 * sx; o.height = H - 2 * sy;
+  o.getContext('2d').drawImage(img, -sx, -sy);
+  return new Promise((resolve) => o.toBlob((b) => resolve(b || blob), 'image/png'));
+}
+let _logoFrame = '';   // main logo of the open service: 'slide' | 'url' (picture address) | ''
 async function syncLogoFrame() {
   const wrap = $('#slsImgWrap'), forId = editingId;
   const svc = forId ? STATE?.preset?.services?.find((s) => s.id === forId) : null;
@@ -6408,7 +6445,7 @@ async function syncLogoFrame() {
   if (svc && !wrap.classList.contains('no-logo')) {
     if (/^https?:/i.test($('#f_sls_url').value.trim())) kind = 'url';
     else {
-      try { const i = await api(`/api/mot/${logoKeyOf(svc)}/auto-logo`); kind = i.auto ? '' : (i.sources || []).includes('logo.jpg') ? 'source' : i.logo ? 'none' : ''; } catch { /* not clickable */ }
+      try { const i = await api(`/api/mot/${logoKeyOf(svc)}/auto-logo`); kind = i.auto ? '' : i.logo ? 'slide' : ''; } catch { /* not clickable */ }
       if (editingId !== forId) return;
     }
   }
@@ -6420,10 +6457,6 @@ async function syncLogoFrame() {
 async function reframeMainLogo() {
   const forId = editingId, svc = STATE?.preset?.services?.find((s) => s.id === forId);
   if (!svc || !_logoFrame) return;
-  if (_logoFrame === 'none') {
-    showToast('The original picture of this logo was not kept: upload it again.', 'warn');
-    return $('#f_logo').click();
-  }
   let blob;
   if (_logoFrame === 'url') {
     const t = await api('/api/metadata/test/sls', { method: 'POST', body: JSON.stringify({ url: $('#f_sls_url').value.trim() }) });

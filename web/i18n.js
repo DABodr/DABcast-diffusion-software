@@ -91,10 +91,17 @@
     const tr = trText;
     // Hand-written patterns of the language file (texts built from several pieces), given tr() and the dictionary
     const RX = typeof opts.patterns === 'function' ? opts.patterns(tr, FR) : [];
+    // Text on several lines whose lines are all in the dictionary: before anything else (joined in one, a pattern
+    // such as '{0} = nothing is sent' took the first sentence as a value and left it in English)
+    const byLines = (t) => {
+      if (!t.includes('\n') || FR[t] !== undefined || FR[t.replace(/\s+/g, ' ')] !== undefined) return null;
+      const l = t.split('\n').map((x) => x.trim());
+      return l.every((x) => !x || FR[x] !== undefined) ? l.map((x) => (x ? FR[x] : x)).join('\n') : null;
+    };
     // Multi-line messages (confirm / alert / titles): line by line when the whole text is not known
     const trMsg = (s) => {
       if (typeof s !== 'string') return s;
-      const t = s.trim(); const f = tr(t);
+      const t = s.trim(); const f = byLines(t) ?? tr(t);
       if (f !== t) return s.replace(t, f);
       if (!s.includes('\n')) return s;
       const one = t.replace(/\s+/g, ' ');   // question on several lines: one text in the dictionary
@@ -126,7 +133,7 @@
     const doText = (n) => {
       const raw = n.nodeValue; const t = raw.trim();
       if (!t || !/[A-Za-z]/.test(t) || skipped(n.parentElement)) return;
-      let f = tr(t);
+      let f = byLines(t) ?? tr(t);
       if (f === t && /\s{2,}|\n/.test(t)) {   // indented HTML text: sentences on several lines
         const one = t.replace(/\s+/g, ' ');
         f = tr(one);
