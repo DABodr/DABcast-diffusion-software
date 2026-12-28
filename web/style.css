@@ -628,6 +628,7 @@ label.spi-check { flex-direction: row; align-items: center; gap: 6px; color: var
 .meta-adv summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .meta-adv[open] summary { margin-bottom: 8px; }
 .meta-adv .meta-help { margin-bottom: 8px; }
+[data-buf-custom][hidden] { display: none !important; }
 .dropout-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 10px; align-items: end; margin-top: 10px; }
 .dropout-live { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12px; min-height: 34px; }
 .dropout-live .dropout-ok { color: var(--green); }

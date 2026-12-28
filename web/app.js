@@ -1877,6 +1877,8 @@ function openDialogFor(service) {
   $('#f_zbuf').value = service ? (service.input?.zmqBuffer ?? 40) : 80;
   $('#f_zpre').value = service ? (service.input?.zmqPrebuffering ?? 20) : 40;
 
+  syncBufSel();
+
   $('#f_encbuf').value = service?.input?.encoderBufferMs ?? 200;
   if ($('#f_dropbuf')) $('#f_dropbuf').value = service ? (service.input?.dropoutBufferSec || 0) : 15;   // new service: 15 s, saved ones keep theirs (absent = 0 = off)
   if ($('#f_drift')) $('#f_drift').value = service?.input?.driftComp === true ? '1' : '0';
@@ -2032,6 +2034,7 @@ function openDialogFor(service) {
     if (p in waiting) el.title = 'Waiting for a multiplex restart (on air now: ' + String(pathGet(STATE.preset.services.find((x) => x.id === editingId), p) ?? '—') + ')';
     else if (el.title?.startsWith('Waiting for a multiplex restart')) el.removeAttribute('title');
   });
+  $('#f_bufsel')?.classList.toggle('pending-field', 'input.zmqBuffer' in waiting || 'input.zmqPrebuffering' in waiting);
   if (Object.keys(waiting).length) $('#dlgLockHint').textContent += ' · orange fields: saved, waiting for a multiplex restart';
   restartSnapshot = locked && editingId ? restartFieldValues() : null;
   encRestartSnapshot = locked && editingId ? encRestartFieldValues() : null;
@@ -3541,6 +3544,20 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
 });
 ['f_default_dls', 'f_dlplus_enabled', 'f_json_logoevery', 'f_meta_mode', 'f_sls_url'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 ['f_dlplus_enabled', 'f_meta_mode'].forEach((id) => document.getElementById(id)?.addEventListener('change', updateMetaSummaries));
+// 'Buffer / prebuffer' menu: usual pairs (prebuffer = half); any other pair = Custom, with the two fields
+function syncBufSel() {
+  const sel = $('#f_bufsel'), v = `${$('#f_zbuf').value}/${$('#f_zpre').value}`;
+  sel.value = [...sel.options].some((o) => o.value === v) ? v : 'custom';
+  showBufCustom();
+}
+function showBufCustom() {
+  document.querySelectorAll('[data-buf-custom]').forEach((l) => { l.hidden = $('#f_bufsel').value !== 'custom'; });
+}
+$('#f_bufsel')?.addEventListener('input', (e) => {
+  if (e.target.value !== 'custom') [$('#f_zbuf').value, $('#f_zpre').value] = e.target.value.split('/');
+  showBufCustom();
+  updateMetaSummaries();
+});
 ['f_zbuf', 'f_zpre', 'f_encbuf', 'f_dropbuf'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 document.getElementById('f_dropbuf')?.addEventListener('input', syncDriftWithBuffer);
 
@@ -6078,6 +6095,7 @@ $('#f_src')?.addEventListener('change', () => {
   const [b, p] = [$('#f_zbuf').value, $('#f_zpre').value];
   if (direct && b === '80' && p === '40') { $('#f_zbuf').value = 40; $('#f_zpre').value = 20; }
   else if (!direct && b === '40' && p === '20') { $('#f_zbuf').value = 80; $('#f_zpre').value = 40; }
+  if ($('#f_bufsel').value !== 'custom') syncBufSel();
   updateMetaSummaries();
 });
 
@@ -6742,8 +6760,9 @@ $('#svcForm').addEventListener('submit', async (e) => {
       return;
     }
   }
-  if (payload.input.mode === 'EDI' && payload.input.zmqPrebuffering > payload.input.zmqBuffer) {
-    showServiceError('EDI input: the prebuffer cannot be bigger than the buffer (it freezes odr-dabmux). Suggested: 40 / 20.');
+  // EDI: freezes odr-dabmux; ZMQ: frames dropped, longer silence at start, nothing gained
+  if (payload.input.zmqPrebuffering > payload.input.zmqBuffer) {
+    showServiceError('The prebuffer cannot be bigger than the buffer. Suggested: 40 / 20 for a direct input, 80 / 40 for a web stream.');
     return;
   }
   // Sound card: one ALSA device can be opened by one encoder only; its backup is a web stream
