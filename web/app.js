@@ -3960,15 +3960,49 @@ function plSlideInfo(src) {
     .then((r) => { const n = Number(r.headers.get('content-length')); _slideSizes.set(key, n); if (dlgPlayer.open) renderPlayer(); })
     .catch(() => { _slideSizes.delete(key); });
 }
+let plFail = () => {};   // set by plEnsureAudio
+// Network lost while listening (phone changing cell, Wi-Fi drop): the player stays on (status, meters down),
+// asks the server until it answers, then opens the stream again. Not for a multiplex stopped / restarted nor
+// a failure the server explains: plFail as before. Cancelled by Play / Stop (PL.lost).
+const PL_RETRY_MS = 10 * 60000, PL_STALL_MS = 8000, PL_MAX_TRIES = 5;
+async function plLost(fallback) {
+  if (!PL.playing || PL.lost) return;
+  const me = PL.lost = {};
+  const since = Date.now();
+  clearInterval(PL.bufTimer); PL.bufTimer = 0;
+  PL.audio.pause(); PL.audio.removeAttribute('src'); PL.audio.load();
+  plResetMeters();
+  plStatus('Connection lost — reconnecting…');
+  let info = null;
+  for (let n = 0; !info; n++) {
+    await new Promise((r) => setTimeout(r, Math.min(5000, 1000 * (n + 1))));
+    if (PL.lost !== me) return;
+    info = await api(`/api/player/info?k=${encodeURIComponent(PL.key)}`, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+    if (PL.lost !== me) return;
+    if (!info && Date.now() - since > PL_RETRY_MS) break;
+  }
+  if (info) await refresh();
+  if (PL.lost !== me) return;
+  PL.lost = null;
+  if (!info || info.lastError || PL.tries >= PL_MAX_TRIES || !STATE?.muxRunning || STATE.muxSinceMs !== PL.muxSince) { plFail(fallback); return; }
+  PL.tries++;
+  plConnect();
+}
+// a stream can also die without any event (phone back from a dead zone): sound not moving for PL_STALL_MS
+setInterval(() => {
+  if (!PL.playing || PL.lost || PL.bufTimer || PL.audio.paused) { PL.movedAt = 0; return; }
+  const t = PL.audio.currentTime;
+  if (!PL.movedAt || t !== PL.lastT) { PL.lastT = t; PL.movedAt = Date.now(); } else if (Date.now() - PL.movedAt > PL_STALL_MS) plLost('Stream unavailable');
+}, 2000);
 function plEnsureAudio() {
   if (PL.audio) return;
   PL.audio = new Audio();
   PL.audio.preload = 'auto';
-  PL.audio.addEventListener('playing', () => plStatus('Playing'));
+  PL.audio.addEventListener('playing', () => { PL.heard = true; PL.tries = 0; plStatus('Playing'); });
   // buffer ran dry: refill a full cushion instead of restarting on a few ms (repeated micro-cuts)
   PL.audio.addEventListener('waiting', () => { if (PL.playing && !PL.bufTimer) plPrebuffer(); });
   // stream failed or ended: show the reason recorded by the server for this listener (also in the logs)
-  const onFail = async (fallback) => {
+  plFail = async (fallback) => {
     if (!PL.playing) return;
     const key = PL.key;
     const since = PL.muxSince;
@@ -4003,6 +4037,8 @@ function plEnsureAudio() {
     plStatus(why, true);
     if (!dlgPlayer.open) showToast(`Player stopped: ${why}`, 'error');
   };
+  // sound already heard: network drop first supposed (plLost), it ends in plFail when the server gives a reason
+  const onFail = (fallback) => { if (PL.heard || PL.tries) plLost(fallback); else plFail(fallback); };
   PL.audio.addEventListener('ended', () => onFail('Stream ended (multiplex stopped or restarted)'));
   PL.audio.addEventListener('error', () => onFail('Stream unavailable'));
   try {
@@ -4030,10 +4066,13 @@ function plAhead() {
 function plPrebuffer() {
   clearInterval(PL.bufTimer);
   const started = Date.now();
+  let best = 0, bestAt = started;   // last time data arrived
+  const stallMs = PL.heard ? PL_STALL_MS : PL.tries ? 20000 : Infinity;   // new stream: the decoder needs a few seconds; first Play: the server decides
   PL.audio.pause();
   PL.bufTimer = setInterval(() => {
     if (!PL.playing) { clearInterval(PL.bufTimer); PL.bufTimer = 0; return; }
     const ahead = plAhead();
+    if (ahead > best + 0.05) { best = ahead; bestAt = Date.now(); } else if (ahead < PL_PREBUFFER_S && Date.now() - bestAt > stallMs) { plLost('Stream unavailable'); return; }
     if (ahead >= PL_PREBUFFER_S || (Date.now() - started > 8000 && ahead > 0.5)) {
       clearInterval(PL.bufTimer); PL.bufTimer = 0;
       PL.audio.play().then(() => {
@@ -4042,6 +4081,7 @@ function plPrebuffer() {
         PL.autoResume = false;
       }).catch((err) => {
         if (PL.autoResume && err?.name === 'NotAllowedError') { PL.autoResume = false; plResumeRefused(); return; }
+        if (PL.playing && PL.tries && err?.name === 'NotAllowedError') { plResumeRefused(); return; }
         if (PL.playing && err?.name === 'NotAllowedError') plStatus('Press Play to start', true);
       });
     } else {
@@ -4144,7 +4184,8 @@ function plMeterLoop() {
   } else if (PL.useServer) {
     dbs = audible ? plServerDbs() : null;
   }
-  if (dbs) PL.lastDbs = dbs;
+  // server levels come in bursts: the last one is held, but not without sound (network drop: the bars stayed lit)
+  if (dbs) { PL.lastDbs = dbs; PL.lastDbsAt = now; } else if (!audible || now - (PL.lastDbsAt || 0) > 1000) PL.lastDbs = null;
   (PL.lastDbs || [PL_DB_FLOOR - 1, PL_DB_FLOOR - 1]).forEach((db, i) => {
     const p = PL.peaks[i];
     p.v = db > p.v ? db : Math.max(db, p.v - 0.4);            // fast attack, ~24 dB/s release
@@ -4180,7 +4221,15 @@ function plPlay(id) {
   plSetResume(true);
   PL.ctx?.resume?.();
   PL.playing = true;
-  PL.muxSince = STATE?.muxSinceMs;   // a later change = multiplex stopped / restarted (onFail: no error)
+  PL.muxSince = STATE?.muxSinceMs;   // a later change = multiplex stopped / restarted (plFail: no error)
+  PL.lost = null; PL.tries = 0;
+  plConnect();
+  if (!PL.raf) PL.raf = requestAnimationFrame(plMeterLoop);
+  renderPlayer();
+  renderMiniPlayer();
+}
+function plConnect() {
+  PL.heard = false;
   plResetMeters();
   plStatus('Connecting… (the decoder needs a few seconds)');
   PL.key = `${PL_PAGE}-${Math.random().toString(36).slice(2, 12)}`;   // this page = one listener for the server (player.js)
@@ -4188,12 +4237,10 @@ function plPlay(id) {
   PL.audio.load();
   plPrebuffer();
   if (!PL.ctx || PL.useServer) plUseServerMeter();   // no Web Audio, or already known not to work here
-  if (!PL.raf) PL.raf = requestAnimationFrame(plMeterLoop);
-  renderPlayer();
-  renderMiniPlayer();
 }
 function plStop() {
   PL.playing = false;
+  PL.lost = null; PL.tries = 0; PL.heard = false;
   PL.autoResume = false;
   plSetResume(false);
   clearInterval(PL.bufTimer); PL.bufTimer = 0;
@@ -6694,6 +6741,10 @@ $('#svcForm').addEventListener('submit', async (e) => {
       showServiceError('With an AES67 source, the backup must be a web stream (http:// or https://).');
       return;
     }
+  }
+  if (payload.input.mode === 'EDI' && payload.input.zmqPrebuffering > payload.input.zmqBuffer) {
+    showServiceError('EDI input: the prebuffer cannot be bigger than the buffer (it freezes odr-dabmux). Suggested: 40 / 20.');
+    return;
   }
   // Sound card: one ALSA device can be opened by one encoder only; its backup is a web stream
   if ($('#f_src').value === 'ALSA') {
