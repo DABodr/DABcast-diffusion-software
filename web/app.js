@@ -347,7 +347,8 @@ function updateLowRateNote() {
   const bitrate = Number($('#f_bitrate')?.value) || 0;
   const v1Stereo = $('#f_codec')?.value === 'HE-AAC v1 (SBR)' && Number($('#f_ch')?.value || 2) === 2;
   let msg = '';
-  if (bitrate === 8) {
+  if (srcIsDirect()) msg = '';   // codec of the external encoder: not known here
+  else if (bitrate === 8) {
     msg = (v1Stereo ? '⚠ 8 kbps: HE-AAC v1 in stereo cannot be decoded by receivers — choose HE-AAC v2, or mono (saving is refused otherwise). ' : '8 kbps: ')
       + 'speech-grade audio, and no DLS and no slides at this bitrate.';
   } else if (bitrate === 16) {
@@ -390,7 +391,7 @@ function updatePadHelp() {
   const raw = String($('#f_padsize')?.value ?? '').trim();
   const pad = Number(raw);
   el.title = '';
-  if (raw === '') { el.textContent = ''; el.classList.remove('over'); return; }
+  if (raw === '' || srcIsDirect()) { el.textContent = ''; el.classList.remove('over'); return; }
   if (!padSizeValid(pad)) {
     el.textContent = 'Invalid size: odr-padenc accepts 0 (PAD off), 6 or 8 to 196 bytes';
     el.classList.add('over');
@@ -507,7 +508,19 @@ function syncDriftWithBuffer() {
   row.title = buffered ? 'No effect while the anti-dropout buffer is on: the buffer already keeps the encoder on the real-time clock.' : row.dataset.title;
 }
 
+const srcIsDirect = () => ['ZMQ', 'EDI'].includes($('#f_src')?.value);
+// Encoding card: a ZMQ / EDI direct input arrives already encoded, codec / sample rate / channels / PAD do nothing
+// (values kept). Bitrate, protection and slideshow stay: they are written into the .mux.
+function syncCodingDirect() {
+  const direct = srcIsDirect();
+  $('#codingDirectNote')?.classList.toggle('hidden', !direct);
+  for (const id of ['f_codec', 'f_sr', 'f_padsize']) { const el = document.getElementById(id); if (el) el.disabled = direct; }
+  $('#f_ch').disabled = direct || $('#f_codec').value === 'HE-AAC v2 (PS)';
+  updateLowRateNote();
+  updatePadHelp();
+}
 function updateSourceVisibility() {
+  syncCodingDirect();
   const mode = $('#f_src')?.value;
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
   // Metadata tab: text settings are not used for direct inputs (DLS / DL+ / slides from the remote encoder)
@@ -2022,8 +2035,9 @@ function openDialogFor(service) {
   // ON AIR: fields stay editable — edit restarts the mux on save, a new service is added OFF
   MUX_RESTART_FIELDS.forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.disabled = id === 'f_ch' && $('#f_codec').value === 'HE-AAC v2 (PS)';
+    if (el) el.disabled = false;
   });
+  syncCodingDirect();
   const waiting = (locked && pendingMuxOf(editingId)) || {};
   document.querySelectorAll('#dlgService .meta-card').forEach((c) => c.classList.remove('has-pending'));
   Object.entries(PENDING_MUX_UI).forEach(([p, [fid]]) => {
@@ -3513,8 +3527,8 @@ function updateMetaSummaries() {
   const json = metaMode === 'JSON' || metaMode === 'PUSH' || (metaMode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');   // covers on air
   const eep = (editingId && STATE?.preset?.services?.find((x) => x.id === editingId)?.dab?.eepMode) || 'A';
   if ($('#metaSumCoding')) $('#metaSumCoding').textContent = [`${$('#f_bitrate')?.value || '—'} kbps`,
-    ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
-    `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
+    srcIsDirect() ? '' : ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
+    srcIsDirect() ? '' : `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
   const ret = Number($('#f_return')?.value || 0);
   if ($('#metaSumFail')) $('#metaSumFail').textContent = $('#f_switch')?.value === '0' ? 'no automatic switch'
     : `switch to backup · ${ret > 0 ? `back to main after ${ret} s` : 'no automatic return'}`;
