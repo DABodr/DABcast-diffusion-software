@@ -20,6 +20,7 @@ import { FileLogger } from './logger.js';
 import { TelegramLogNotifier } from './telegramNotifier.js';
 import { WebhookLogNotifier, WEBHOOK_FORMATS, combineNotifiers } from './webhookNotifier.js';
 import { OutputMonitor } from './outputMonitor.js';
+import { MuxAlive, MUX_ALIVE_CHECK_MS } from './muxAlive.js';
 import { OdrProcessManager } from './odr/processManager.js';
 import { AppState } from './appState.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
@@ -535,6 +536,7 @@ app.get('/api/state', (req, res) => {
   res.json({
     ...state.getState(),
     localIp: pageIp(req),
+    muxFrozen: state.muxRunning && muxAlive.frozen,   // additive: odr-dabmux runs but sends nothing
     authUser: req.auth?.username || settings.auth.username,
     mustChangePassword: !!settings.auth.mustChangePassword,
     docker: process.env.DABCAST_DOCKER === '1',   // additive: the page hides what needs the server's desktop (Dablin window)
@@ -1767,6 +1769,21 @@ setInterval(async () => {
     _outputMonitorBusy = false;
   }
 }, 5000).unref();
+
+// odr-dabmux running but frozen (no frame sent): alert only, see muxAlive.js. Modes with the ETI monitoring output.
+const muxAlive = new MuxAlive({ logger });
+let _muxAliveBusy = false;
+setInterval(async () => {
+  if (_muxAliveBusy) return;
+  _muxAliveBusy = true;
+  try {
+    const dabmux = settings.dabmux || {};
+    const running = state.muxRunning && PLAYER_TX_MODES.includes(String(dabmux.txMode || 'EASYDAB').toUpperCase());
+    await muxAlive.tick({ running, runKey: state.muxSinceMs, port: Number(dabmux.easyDabOutput?.netPort) || 9901 });
+  } catch { /* monitoring only: never affects the broadcast */ } finally {
+    _muxAliveBusy = false;
+  }
+}, MUX_ALIVE_CHECK_MS).unref();
 
 // 'Check HackRF' (HackRF output / HACKRF mode): hackrf_info only reads the board (never transmits).
 // While hackrf_transfer runs it holds the device: reported as in use instead of a failing check.

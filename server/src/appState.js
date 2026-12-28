@@ -693,6 +693,7 @@ export class AppState {
     if (patch.identity.pty != null) next.identity.pty = patch.identity.pty;
     const { errors, normalized } = validateService(next, ALLOWED_BITRATES_KBPS);
     if (errors.length) return out;   // setService reports it
+    this._checkName(id, normalized.identity, svc.identity);
     const label = (v) => String(v ?? '').replace(/"/g, "'").replace(/[\u0000-\u001f\u007f]/g, ' ');   // as the .mux
     const nameChanged = normalized.identity.ps8 !== svc.identity.ps8 || (normalized.identity.ps16 || '') !== (svc.identity.ps16 || '');
     const ptyChanged = (normalized.identity.pty ?? 10) !== (svc.identity.pty ?? 10);
@@ -755,6 +756,19 @@ export class AppState {
     out.applied = Object.keys(done);
     this.logger.line(`svc:${id}`, `changed on air without restart: ${before} → ${cur.identity.ps8}${cur.identity.ps16 ? ` / ${cur.identity.ps16}` : ''} PTY ${cur.identity.pty ?? 10}${out.error ? ` (not applied: ${out.error})` : ''}`);
     return out;
+  }
+
+  // Station name: two services with the same PS8 (or the same PS16) cannot be told apart on a receiver.
+  // Upper / lower case ignored. Checked only when the name is new or changes: a multiplex that already
+  // has twins loads and stays editable. Names on air and names waiting for a restart both count.
+  _checkName(id, identity, before = null) {
+    const norm = (v) => String(v ?? '').trim().toLowerCase();
+    for (const f of ['ps8', 'ps16']) {
+      const name = norm(identity?.[f]);
+      if (!name || (before && name === norm(before[f]))) continue;
+      const other = [...this.preset.services, ...this.plannedServices()].find((s) => s.id !== id && norm(s.identity?.[f]) === name);
+      if (other) throw new Error(`Name "${String(identity[f]).trim()}" is already used by service ${other.id}: choose another name.`);
+    }
   }
 
   // Service linking: one linkage set number (LSN) per service of the multiplex (FIG 0/6 key)
@@ -972,6 +986,7 @@ export class AppState {
     }
     const next = structuredClone(service);
     if (!next.id) next.id = nanoid(8);
+    this._checkName(next.id, next.identity, this.preset.services.find((s) => s.id === next.id)?.identity);
     // ON AIR: an imported service is forced OFF (not in the running .mux; ON/OFF button puts it on air).
     // Replacing an existing service is only allowed if it is OFF and its encoder is not running.
     if (this.muxRunning) {
@@ -1043,6 +1058,7 @@ export class AppState {
     // encoder: same rule as deleteService) and stays OFF: nothing of it is on air, so editing it
     // never needs a multiplex restart. Turning it ON still goes through Stop → PATCH → Start.
     const existing = this.preset.services[idx];
+    if (patch.identity) this._checkName(id, patch.identity, withPendingMux(existing, this._pendingMux?.[id]).identity);
     const offAir = existing.enabled === false && patch.enabled !== true
       && !this.pm.isRunning(`svc:${id}:audioenc`) && !this.pm.isRunning(`svc:${id}:padenc`);
     const locked = this.muxRunning && !offAir;
@@ -1373,6 +1389,7 @@ export class AppState {
     if (this.preset.services.some((s) => s.id === id)) {
       throw new Error('Service id already exists');
     }
+    this._checkName(id, svc.identity);
 
     const newSvc = {
       id,
