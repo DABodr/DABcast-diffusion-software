@@ -1662,7 +1662,6 @@ DABCAST_I18N.start({
   "The Label (PS16) must contain all characters of the Short label (PS8), in the same order": "Il nome (PS16) deve contenere tutti i caratteri del nome breve (PS8), nello stesso ordine",
   "the logos of this SI.xml are not JPEG / PNG / WebP pictures": "i loghi di questo SI.xml non sono immagini JPEG / PNG / WebP",
   "The multiplex is already running (ON AIR).": "Il multiplex è già attivo (ON AIR).",
-  "The original picture of this logo was not kept: upload it again.": "L’immagine originale di questo logo non è stata conservata: caricarla di nuovo.",
   "The package database did not answer in time: available versions could not be checked (try ↻ again).": "Il database dei pacchetti non ha risposto in tempo: le versioni disponibili non sono state verificate (riprova con ↻).",
   "The package list was last refreshed {0} days ago: run": "L'elenco dei pacchetti è stato aggiornato l'ultima volta {0} giorni fa: esegui",
   "The PAD takes a large share of the bitrate: a smaller PAD leaves more for the audio": "Il PAD occupa gran parte del bitrate: un PAD più piccolo lascia più spazio all'audio",
