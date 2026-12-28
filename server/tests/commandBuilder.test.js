@@ -296,6 +296,7 @@ describe('HLS (.m3u8) streams: ffmpeg → odr-audioenc', () => {
     assert.equal(cmd.args[0], '-c');
     assert.ok(!cmd.args[1].includes(hls), 'URL never in the script text');
     assert.ok(cmd.args[1].includes('ffmpeg') && cmd.args[1].includes('-re') && cmd.args[1].includes('| odr-audioenc "$@"'));
+    assert.match(cmd.args[1], /-probesize 100000 -i "\$url"/, 'small probe, before the input');
     assert.deepEqual(cmd.args.slice(2, 6), ['odr-audioenc-hls', hls, '2', '48000']);
     const enc = cmd.args.slice(6);
     assert.deepEqual(enc.slice(0, 4), ['-i', '-', '-f', 'raw']);

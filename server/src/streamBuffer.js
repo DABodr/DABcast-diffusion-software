@@ -221,7 +221,8 @@ function workerMain(core) {
     // 128 kbps) before its first audio at every reconnection; 16 / 32 kB: first audio in ~50 ms (measured).
     return ['-nostdin', '-hide_banner', '-nostats', '-loglevel', 'level+verbose',
       '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_on_network_error', '1',
-      ...(hls ? [] : ['-reconnect_at_eof', '1',   // HLS: every segment ends with EOF
+      // HLS: a data track in the segments kept ffmpeg probing for minutes (same value as HLS_PROBE_BYTES, commandBuilder)
+      ...(hls ? ['-probesize', '100000'] : ['-reconnect_at_eof', '1',   // HLS: every segment ends with EOF
         '-probesize', '32768', '-formatprobesize', '16384', '-analyzeduration', '1000000']),
       '-reconnect_delay_max', '2', '-rw_timeout', '6000000',
       '-i', pl.uri, '-vn', '-ac', String(pl.ch), '-ar', String(pl.rate), '-f', 's16le', '-'];

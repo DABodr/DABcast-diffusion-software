@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { nanoid } from 'nanoid';
 import { ensureDir, readJson, writeJson, safeExists } from './fsutil.js';
 import { buildMuxConfig } from './odr/muxBuilder.js';
-import { convertToSlide as convertSlideImage } from './slideImage.js';
+import { convertToSlide as convertSlideImage, slideVersion } from './slideImage.js';
 import { buildAudioEncCommand, buildDabMuxCommand, buildPadEncCommand, buildDabModConfig, buildHackrfTransferCommand, buildProbeCommand } from './odr/commandBuilder.js';
 import { localHackrfOutput, sdrDeviceString, SDR_DEVICES, SDR_MAX_DIGITAL_GAIN, srtOutputs } from './odr/outputs.js';
 import { getDabmodValue } from './odr/dabmodRc.js';
@@ -2172,13 +2172,16 @@ export class AppState {
       // odr-padenc skips it (a missing file is skipped, never fatal) and sends the new one with its own id.
       const airName = (f, st) => {
         const ext = path.extname(f);
-        return `${path.basename(f, ext)}__v${Math.round(st.mtimeMs).toString(36)}${st.size.toString(36)}${ext}`;
+        return `${path.basename(f, ext)}__v${slideVersion(st)}${ext}`;
       };
       const names = [];
+      const versions = {};   // slide/ name -> version, for the page (picture kept by the browser until it changes)
       for (const f of want) {
         const from = path.join(slideDir, f);
-        const name = airName(f, fs.statSync(from));
+        const st = fs.statSync(from);
+        const name = airName(f, st);
         names.push(name);
+        versions[f] = slideVersion(st);
         const to = path.join(airDir, name);
         if (fs.existsSync(to)) continue;
         const tmp = path.join(motDirAbs, `.air_${f}`);
@@ -2189,7 +2192,7 @@ export class AppState {
         if (!names.includes(f)) { try { fs.unlinkSync(path.join(airDir, f)); } catch { /* ignore */ } }
       }
       const rt = this.serviceRuntime.get(svc.id);
-      if (rt) rt.airSlides = want;   // what odr-padenc sends now (UI hint)
+      if (rt) { rt.airSlides = want; rt.airSlideVersions = versions; }   // what odr-padenc sends now (UI hint)
       return airDir;
     } catch (err) {
       this.logger.line(`svc:${svc.id}`, `on-air slides sync failed, using slide/: ${err.message}`, 'WARN');
