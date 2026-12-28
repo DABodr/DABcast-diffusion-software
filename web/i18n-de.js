@@ -1205,6 +1205,8 @@ DABCAST_I18N.start({
   "odr-audioenc reported clipping {0}× in the window: crackles likely": "odr-audioenc meldete im Zeitraum {0}× Übersteuerung: Knackser wahrscheinlich",
   "odr-dabmux → SRT relay on 127.0.0.1": "odr-dabmux → SRT-Relay auf 127.0.0.1",
   "odr-dabmux stopped at start-up{0}": "odr-dabmux beim Start gestoppt{0}",
+  "odr-dabmux stopped at start-up: port already used by another program ({0})": "odr-dabmux wurde beim Start beendet: Port bereits von einem anderen Programm belegt ({0})",
+  "odr-dabmux stopped at start-up (reason in the log, DEBUG level)": "odr-dabmux wurde beim Start beendet (Grund im Protokoll, Stufe DEBUG)",
   "ODR-DabMux, ODR-AudioEnc and ODR-PadEnc (GPL v2), ODR-DabMod (GPL v3). The DABcast license does not change the rights the GPL grants on these tools.": "ODR-DabMux, ODR-AudioEnc und ODR-PadEnc (GPL v2), ODR-DabMod (GPL v3). Die DABcast-Lizenz ändert nichts an den Rechten, die die GPL an diesen Werkzeugen gewährt.",
   "of the station (RadioDNS): its own logos in the DAB sizes, found by its PI.": "der Station (RadioDNS): ihre eigenen Logos in den DAB-Größen, über den PI gefunden.",
   "off": "aus",
