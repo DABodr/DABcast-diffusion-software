@@ -78,6 +78,13 @@ export function splitSuperframe(sf) {
   return aus;
 }
 
+// Audio format written in the superframe header (TS 102 563 §5.2): what the external encoder really sends
+export function superframeFormat(sf) {
+  const b = sf[2], sbr = !!(b & 0x20), ps = !!(b & 0x08);
+  return { codec: ps ? 'HE-AAC v2 (PS)' : sbr ? 'HE-AAC v1 (SBR)' : 'AAC-LC',
+    sampleRateHz: b & 0x40 ? 48000 : 32000, channels: (b & 0x10) || ps ? 2 : 1 };   // PS = mono core, stereo output
+}
+
 // PAD of an AU: carried in a data_stream_element at the start of the raw data block.
 // Returns { xpad, fpad } (xpad in transmission order, i.e. byte-reversed back) or null.
 export function extractPad(au) {
@@ -393,7 +400,7 @@ export function createPadDecoder({ onSlide = null } = {}) {
 
 // ── Superframe alignment of one sub-channel ──
 // push(frameBytes) per ETI frame; calls onAu(au) for each valid AU.
-export function createSuperframeSync(onAu) {
+export function createSuperframeSync(onAu, onFormat = () => {}) {
   let frames = [];
   return (bytes) => {
     frames.push(Buffer.from(bytes));
@@ -402,6 +409,7 @@ export function createSuperframeSync(onAu) {
     const aus = splitSuperframe(sf);
     if (!aus) { frames.shift(); return false; }               // not aligned yet (or a damaged frame)
     frames = [];
+    onFormat(aus.length ? superframeFormat(sf) : null);        // input without data = frames of zeros: they pass the Fire code
     for (const au of aus) onAu(au);
     return true;
   };
@@ -422,7 +430,7 @@ export function createPadMonitor({ getTargets, log = () => {}, connect = (port) 
   };
 
   function entryFor(id) {
-    if (!results.has(id)) results.set(id, { dls: null, tags: [], artist: null, title: null, at: 0, superframes: 0, lastSf: 0, slide: null });
+    if (!results.has(id)) results.set(id, { dls: null, tags: [], artist: null, title: null, at: 0, superframes: 0, lastSf: 0, slide: null, audio: null });
     return results.get(id);
   }
 
@@ -443,7 +451,7 @@ export function createPadMonitor({ getTargets, log = () => {}, connect = (port) 
         const tag = (n) => l.tags.find((x) => DLPLUS_TYPES[x.type] === n)?.text || null;
         Object.assign(r, { dls: l.text, tags: l.tags, artist: tag('artist'), title: tag('title'), at: Date.now() });
       };
-      const sync = createSuperframeSync(onAu);
+      const sync = createSuperframeSync(onAu, (a) => { r.audio = a; });
       next.set(t.subchId, { id: t.id, sync: (b) => { if (sync(b)) { r.superframes++; r.lastSf = Date.now(); } } });
     }
     bySubch = next;
@@ -508,7 +516,7 @@ export function createPadMonitor({ getTargets, log = () => {}, connect = (port) 
     const now = Date.now();
     for (const [id, r] of results) {
       out[id] = { dls: r.dls, artist: r.artist, title: r.title, tags: r.tags, updatedAt: r.at || null,
-        receiving: now - r.lastSf < 5000,
+        receiving: now - r.lastSf < 5000, audio: now - r.lastSf < 5000 ? r.audio : null,
         slide: r.slide ? { at: r.slide.at, mime: r.slide.mime, size: r.slide.data.length } : null };
     }
     return { connected: !!sock, services: out };

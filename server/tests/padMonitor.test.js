@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import zlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import {
-  ETI_FRAME_LEN, crcCcitt, fireCode, parseEtiFrame, splitSuperframe, extractPad, decodeDabText,
+  ETI_FRAME_LEN, crcCcitt, fireCode, parseEtiFrame, splitSuperframe, superframeFormat, extractPad, decodeDabText,
   createPadDecoder, createSuperframeSync, createPadMonitor, createMotAssembler,
 } from '../src/padMonitor.js';
 
@@ -210,6 +210,22 @@ describe('padMonitor — monitor', () => {
     assert.equal(st.artist, 'Artist');
     assert.equal(st.title, 'Title');
     assert.equal(st.receiving, true);
+    assert.deepEqual(st.audio, superframeFormat([0, 0, 0b01100000]));
+  });
+
+  it('audio format of the superframe header (dac_rate, sbr, channel mode, ps)', () => {
+    const f = (b) => { const a = superframeFormat([0, 0, b]); return `${a.codec} ${a.sampleRateHz} ${a.channels}`; };
+    assert.equal(f(0b01110000), 'HE-AAC v1 (SBR) 48000 2');
+    assert.equal(f(0b01101000), 'HE-AAC v2 (PS) 48000 2');
+    assert.equal(f(0b01010000), 'AAC-LC 48000 2');
+    assert.equal(f(0b00000000), 'AAC-LC 32000 1');
+  });
+
+  it('no audio format for an input without data (frames of zeros)', () => {
+    const got = [];
+    const sync = createSuperframeSync(() => {}, (x) => got.push(x));
+    for (let i = 0; i < 5; i++) sync(Buffer.alloc(264));
+    assert.deepEqual(got, [null]);
   });
 
   it('resyncs after garbage and never throws on random bytes', () => {
@@ -232,6 +248,7 @@ describe('padMonitor — monitor', () => {
       const st = m.state().services[id];
       assert.equal(st.dls, 'Édith Piaf - La Vie en rose');
       assert.deepEqual(st.tags.map((t) => t.type), [4, 1]);
+      assert.deepEqual(st.audio, { codec: 'HE-AAC v1 (SBR)', sampleRateHz: 48000, channels: 1 });
     }
     assert.equal(m._stats().resyncs, 0);
   });

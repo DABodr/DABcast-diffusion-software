@@ -1474,6 +1474,7 @@ DABCAST_I18N.start({
   "Services": "Servizi",
   "Services changed:": "Servizi modificati:",
   "Set by the external encoder": "Impostato dall'encoder esterno",
+  "external": "esterno",
   "Set the same bitrate in the external encoder of: {0}": "Imposta lo stesso bitrate sull'encoder esterno di: {0}",
   "Settings": "Impostazioni",
   "Settings saved": "Impostazioni salvate",

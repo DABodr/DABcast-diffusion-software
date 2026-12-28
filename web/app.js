@@ -226,6 +226,10 @@ function maybeFetchDirectMeta() {
 }
 // { dls, artist, title } read from the multiplex for a direct service, null when nothing decoded yet
 const directMeta = (svc) => (STATE?.muxRunning ? DIRECT_META?.services?.[svc.id] : null) || null;
+// Audio format on air { codec, sampleRateHz, channels }: the service's settings, or for a ZMQ / EDI direct input the
+// one read from the multiplex (external encoder), null while not known — never the unused settings of the preset
+const audioOf = (svc) => (['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase()) ? directMeta(svc)?.audio || null
+  : { codec: svc.audio?.codec || 'HE-AAC v1', sampleRateHz: svc.audio?.sampleRateHz ?? 48000, channels: svc.audio?.channels ?? 2 });
 
 // v1.4 table view prefs (display only — never written to ui.order)
 // compact by default on phones (≤ 820 px, same limit as the mobile layout) until the user picks Full / Compact
@@ -1369,9 +1373,10 @@ function render() {
       ['col-bitrate', `${svc.dab.bitrateKbps} kbps`],
       ['col-cu', `${svc.cu ?? ''}`],
       ['col-prot', esc(String(svc.dab.protectionLevel ?? 3))],
-      ['col-codec', ((c) => `<span title="${esc(c)}">${esc(c.replace(/\s*\((SBR|PS)\)$/, ''))}</span>`)(svc.audio?.codec || 'HE-AAC v1')],   // short label, full name on hover
-      ['col-ch', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'],
-      ['col-sr', `${esc(String((svc.audio?.sampleRateHz ?? 48000) / 1000))} kHz`],
+      ['col-codec', ((c) => c ? `<span title="${esc(c)}">${esc(c.replace(/\s*\((SBR|PS)\)$/, ''))}</span>`   // short label, full name on hover
+        : '<span title="Set by the external encoder">external</span>')(audioOf(svc)?.codec)],
+      ['col-ch', ((a) => !a ? '—' : a.channels === 1 ? 'Mono' : 'Stereo')(audioOf(svc))],
+      ['col-sr', ((a) => a ? `${esc(String(a.sampleRateHz / 1000))} kHz` : '—')(audioOf(svc))],
       // PAD size (odr-padenc -p); ZMQ/EDI direct: set by the external encoder
       ['col-pad', isDirectInput ? '<span class="muted" title="Set by the external encoder">—</span>'
         : (svc.dab?.padSize ?? 58) === 0 ? '<span title="PAD off: no DLS, no slides">off</span>'
@@ -1523,8 +1528,8 @@ function svcInfoHtml(svc) {
   const tags = direct ? directMeta(svc) : dlplusParts(rt, rt.currentDls || '');
   const sections = [
     ['Identity', [['PS8', svc.identity?.ps8], ['PS16', svc.identity?.ps16], ['PI', `0x${svc.id}`], ['PTY', opt('#f_pty', svc.identity?.pty ?? 10)], ['Language', opt('#f_lang', svc.identity?.languageHex || '0x0F')]]],
-    ['Encoding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', svc.audio?.codec || 'HE-AAC v1'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
-      ['Channels', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'], ['Sample rate', `${(svc.audio?.sampleRateHz ?? 48000) / 1000} kHz`], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
+    ['Encoding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', audioOf(svc)?.codec || 'Set by the external encoder'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
+      ['Channels', !audioOf(svc) ? '—' : audioOf(svc).channels === 1 ? 'Mono' : 'Stereo'], ['Sample rate', audioOf(svc) ? `${audioOf(svc).sampleRateHz / 1000} kHz` : '—'], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
     ['Source', direct ? [['Input', `${svc.input.mode} (external encoder)`]]
       : [['Input', svc.input?.mode || '—'], ['Main stream', svc.input?.uri || '—'], ['Backup stream', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
     ['Now', [['Status', svc.enabled === false ? 'OFF (not in the multiplex)' : (rt.status || '—')], ['DLS', dls || '—'],
@@ -3858,7 +3863,7 @@ function renderPlayer() {
   $('#plName').textContent = svc.identity?.ps16 || svc.identity?.ps8 || svc.id;
   const ptyOpt = $(`#f_pty option[value="${svc.identity?.pty}"]`);
   $('#plInfo').textContent = [`PI ${String(svc.identity?.pi || svc.id).replace(/^0x/i, '').toUpperCase()}`,
-    `${svc.dab?.bitrateKbps ?? '?'} kbps${plDirect(svc) ? '' : plBitrateSplit(svc)}`, plDirect(svc) ? `${svc.input.mode} input` : (svc.audio?.codec || 'HE-AAC v1'),
+    `${svc.dab?.bitrateKbps ?? '?'} kbps${plDirect(svc) ? '' : plBitrateSplit(svc)}`, plDirect(svc) ? [`${svc.input.mode} input`, audioOf(svc)?.codec].filter(Boolean).join(' · ') : (svc.audio?.codec || 'HE-AAC v1'),
     ptyOpt ? ptyOpt.textContent : ''].filter(Boolean).join(' · ');
   // DLS / DL+ (same text as the services table)
   const dm = plDirect(svc) ? directMeta(svc) : null;   // direct input: DLS / DL+ read from the multiplex
