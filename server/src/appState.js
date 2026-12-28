@@ -16,6 +16,7 @@ import { ALLOWED_BITRATES_KBPS, DEFAULT_BITRATE_KBPS, DEFAULT_ZMQ_BUFFER, DEFAUL
 import { estimateCU, sumCU } from './cu.js';
 import { buildDlPlusFileContent, buildDlPlusForText, writeTextFileAtomicIfChanged, parseNowPlaying, cleanDlsText, stripTitleJunk } from './utils/dlplus.js';
 import { parseJsonFeed, decodeHtmlEntities } from './utils/jsonKeys.js';
+import { takenMuxPorts } from './utils/portsInUse.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 import { StreamBufferManager, DROPOUT_START_PREFILL_MAX_SEC, DROPOUT_SWITCH_PREFILL_SEC, DROPOUT_BUFFER_MAX_SEC } from './streamBuffer.js';
 const APP_VERSION = typeof __APP_VERSION__ !== 'undefined'
@@ -258,7 +259,8 @@ export function encoderErrorLine(text) {
 // (e.g. a short label not in its label) or the what() of an exception ("Address already in use").
 export function dabmuxErrorLine(line) {
   const l = String(line || '').trim();
-  const m = /\b(?:ERROR|ALERT|CRITICAL)\s+(\S.*)$/.exec(l) || /^what\(\):\s*(\S.*)$/.exec(l);
+  if (/ZMQ RC error/.test(l)) return null;   // remote control port taken: odr-dabmux goes on without it
+  const m = /\b(?:ERROR|ALERT|CRITICAL)\s+(\S.*)$/.exec(l) || /\bwhat\(\):\s*(\S.*)$/.exec(l);   // what(): may follow a piece of date
   return m ? m[1].slice(0, 200) : null;
 }
 // Restarts in a row without a stable run: the service is shown ERROR (not RUNNING) until it runs
@@ -2844,7 +2846,15 @@ export class AppState {
       const dabmuxCmd = buildDabMuxCommand(muxPath);
       // why odr-dabmux stops (its stderr is only logged at DEBUG level): added to the messages below
       let muxErrLine = null;
-      const muxWhy = () => (muxErrLine ? `: ${muxErrLine}` : '');
+      const muxWhy = () => {
+        // 'Address already in use' does not say which port: looked up (odr-dabmux is dead, its own ports are free)
+        const taken = /address already in use|could not bind to port/i.test(muxErrLine || '') ? takenMuxPorts(muxText) : [];
+        if (taken.length) {
+          const nameOf = (p) => { const s = this.preset.services.find((x) => Number(x.network?.ediOutputTcp?.port) === p); return s ? `${p} ${s.identity?.ps8 || s.id}` : `${p}`; };
+          return `: port already used by another program (${taken.map(nameOf).join(', ')})`;
+        }
+        return muxErrLine ? `: ${muxErrLine}` : '';
+      };
       this.pm.spawn('mux:odr-dabmux', dabmuxCmd.bin, dabmuxCmd.args, {
         onStderr: (line) => { if (!muxErrLine) muxErrLine = dabmuxErrorLine(line); },
         onExit: (code) => {
@@ -2866,7 +2876,7 @@ export class AppState {
       await new Promise((resolve) => setTimeout(resolve, 500));
       stillWanted();
       // ON AIR is declared only with odr-dabmux alive: an exit during these 500 ms went unnoticed before
-      if (!this.pm.isRunning('mux:odr-dabmux')) throw new Error(`odr-dabmux stopped at start-up${muxWhy() || ' (see the logs)'}`);
+      if (!this.pm.isRunning('mux:odr-dabmux')) throw new Error(`odr-dabmux stopped at start-up${muxWhy() || ' (reason in the log, DEBUG level)'}`);
 
       const localHk = this._localHackrf();   // HACKRF mode, or the HackRF output of the NETWORK mode
       if (localHk) {
