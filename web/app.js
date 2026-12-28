@@ -510,12 +510,17 @@ function syncDriftWithBuffer() {
 
 const srcIsDirect = () => ['ZMQ', 'EDI'].includes($('#f_src')?.value);
 // Encoding card: a ZMQ / EDI direct input arrives already encoded, codec / sample rate / channels / PAD do nothing
-// (values kept). Bitrate, protection and slideshow stay: they are written into the .mux.
+// (values kept). Bitrate and protection are shown in the Audio source tab only (f_direct_*, same values);
+// slideshow stays: it is written into the .mux.
 function syncCodingDirect() {
   const direct = srcIsDirect();
   $('#codingDirectNote')?.classList.toggle('hidden', !direct);
   for (const id of ['f_codec', 'f_sr', 'f_padsize']) { const el = document.getElementById(id); if (el) el.disabled = direct; }
   $('#f_ch').disabled = direct || $('#f_codec').value === 'HE-AAC v2 (PS)';
+  for (const [id, directId] of [['f_bitrate', 'f_direct_bitrate'], ['f_prot', 'f_direct_prot']]) {
+    document.getElementById(id).closest('label').classList.toggle('hidden', direct);
+    document.getElementById(directId).value = document.getElementById(id).value;   // changed in the General tab before the switch
+  }
   updateLowRateNote();
   updatePadHelp();
 }
@@ -2048,6 +2053,8 @@ function openDialogFor(service) {
     if (p in waiting) el.title = 'Waiting for a multiplex restart (on air now: ' + String(pathGet(STATE.preset.services.find((x) => x.id === editingId), p) ?? '—') + ')';
     else if (el.title?.startsWith('Waiting for a multiplex restart')) el.removeAttribute('title');
   });
+  $('#f_direct_bitrate')?.classList.toggle('pending-field', 'dab.bitrateKbps' in waiting);
+  $('#f_direct_prot')?.classList.toggle('pending-field', 'dab.protectionLevel' in waiting);
   $('#f_bufsel')?.classList.toggle('pending-field', 'input.zmqBuffer' in waiting || 'input.zmqPrebuffering' in waiting);
   if (Object.keys(waiting).length) $('#dlgLockHint').textContent += ' · orange fields: saved, waiting for a multiplex restart';
   restartSnapshot = locked && editingId ? restartFieldValues() : null;

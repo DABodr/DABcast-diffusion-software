@@ -1565,7 +1565,7 @@ DABCAST_I18N.start({
   "The prebuffer cannot be bigger than the buffer. Suggested: 40 / 20 for a direct input, 80 / 40 for a web stream.": "De voorbuffer mag niet groter zijn dan de buffer. Voorstel: 40 / 20 voor een directe ingang, 80 / 40 voor een webstream.",
   "Buffer / prebuffer": "Buffer / voorbuffer",
   "Codec, sample rate, channels and PAD are set in the external encoder": "Codec, samplefrequentie, kanalen en PAD: ingesteld in de externe encoder",
-  "ZMQ / EDI direct input: the audio arrives already encoded. Bitrate and protection must match the external encoder; they and the slideshow announcement are still used by the multiplex.": "Directe ZMQ-/EDI-ingang: de audio komt al gecodeerd binnen. Bitrate en bescherming moeten overeenkomen met de externe encoder; de multiplex gebruikt ze nog, net als de aankondiging van de slideshow.",
+  "ZMQ / EDI direct input: the audio arrives already encoded. Bitrate and protection are in the Audio source tab.": "Directe ZMQ-/EDI-ingang: de audio komt al gecodeerd binnen. Bitrate en bescherming staan op het tabblad ‘Audiobron’.",
   "Custom…": "Aangepast…",
   "Buffer / prebuffer of the multiplex input, in frames of 24 ms: it starts once the prebuffer is full, and drops what is above the buffer. Also used by an EDI input.": "Buffer / voorbuffer van de multiplexingang, in frames van 24 ms: hij start zodra de voorbuffer vol is en gooit weg wat boven de buffer komt. Geldt ook voor een EDI-ingang.",
   "Stream reconnected": "Stream weer verbonden",
