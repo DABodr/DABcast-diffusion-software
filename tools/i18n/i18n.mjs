@@ -106,14 +106,14 @@ function readLang(code) {
   const DABCAST_I18N = { start: (d, o = {}) => { dict = d; opts = o; } };
   new Function('DABCAST_I18N', readFileSync(f, 'utf8'))(DABCAST_I18N);
   const header = readFileSync(f, 'utf8').split('\n').filter((l) => l.startsWith('//')).slice(0, 4);
-  return { dict, same: opts.same || [], patterns: opts.patterns ? opts.patterns.toString() : null, header };
+  return { dict, same: opts.same || [], patterns: opts.patterns ? opts.patterns.toString() : null, log: opts.log || {}, header };
 }
 const GENERIC_PATTERNS = `(tr, D) => [
     // stat card details 'Title: value · sub', chart title + unit
     [/^([A-Za-z. ]{1,24}): (.*)$/, (m, k, v) => { const tk = D[k] ?? k; const tv = tr(v); return tk !== k || tv !== v ? \`\${tk}: \${tv}\` : m; }],
     [/^(.+) \\(([^()]+)\\)$/, (m, k, u) => (D[k] !== undefined || D[u] !== undefined ? \`\${D[k] ?? k} (\${tr(u)})\` : m)],
   ]`;
-function writeLang(code, { dict, same, patterns, header }, name) {
+function writeLang(code, { dict, same, patterns, log, header }, name) {
   const sorted = Object.keys(dict).sort((a, b) => a.localeCompare(b, 'en'));
   const out = [
     ...(header?.length ? header : [
@@ -126,6 +126,10 @@ function writeLang(code, { dict, same, patterns, header }, name) {
     '}, {',
     '  // English texts kept as they are on purpose (codes, names…): tools/i18n does not report them as missing',
     `  same: [${[...new Set(same)].sort().map((s) => `\n    ${JSON.stringify(s)},`).join('')}${same.length ? '\n  ' : ''}],`,
+    '  // Log lines written by DABcast (Log page, Recent events): the file itself stays in English',
+    '  log: {',
+    ...Object.keys(log || {}).map((k) => `    ${JSON.stringify(k)}: ${JSON.stringify(log[k])},`),
+    '  },',
     '  // Texts built from several pieces (hand-written): [regexp, replacement] tried after the dictionary',
     `  patterns: ${patterns || GENERIC_PATTERNS},`,
     '});',

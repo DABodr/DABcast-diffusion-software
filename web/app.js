@@ -2489,15 +2489,23 @@ function logMessageHtml(msg) {
     return i > 0 ? `<span class="${LOG_MSG_CLASSES[i + 1]}">${all}</span>` : all;
   });
 }
+// Message of a line in the language of the interface (display only, the file stays in English): the lines written by
+// DABcast; DEBUG lines and the output of the ODR tools are left as they are
+const LOG_LINE_RE = /^(\[[^\]]+\])(\s+)(?:\[([A-Z]+)\]\s+)?(?:\[([^\]]+)\]\s?)?(.*)$/;
+function logMessageShown(line) {
+  const m = LOG_LINE_RE.exec(line);
+  return !m ? line : m[3] === 'DEBUG' || !m[5] ? m[5] : (window.DABCAST_I18N?.log?.(m[5]) ?? m[5]);
+}
 function logLineHtml(line) {
-  const m = /^(\[[^\]]+\])(\s+)(?:\[([A-Z]+)\]\s+)?(?:\[([^\]]+)\]\s?)?(.*)$/.exec(line);
+  const m = LOG_LINE_RE.exec(line);
   if (!m) return `<span class="lg-line">${logMessageHtml(line)}</span>`;
   const [, ts, , lvl, scope, msg] = m;
   const lv = (lvl || 'INFO').toLowerCase();
   const svc = scope && (/^svc:/.test(scope) || /^[0-9A-F]{4} /.test(scope));
   const scopeHtml = scope ? `<span class="${svc ? 'lg-svc' : 'lg-scope'}">[${esc(scope)}]</span> ` : '';
   const lvlHtml = lvl ? `<span class="lg-lvl lg-lvl-${esc(lv)}">${esc(lvl)}</span> ` : '';
-  return `<span class="lg-line lg-l-${esc(lv)}"><span class="lg-ts">${esc(ts)}</span> ${lvlHtml}${scopeHtml}${logMessageHtml(msg)}</span>`;
+  const shown = logMessageShown(line);   // translated: the original on hover
+  return `<span class="lg-line lg-l-${esc(lv)}"${shown !== msg ? ` title="${esc(msg)}"` : ''}><span class="lg-ts">${esc(ts)}</span> ${lvlHtml}${scopeHtml}${logMessageHtml(shown)}</span>`;
 }
 
 // Tab with no line: say so (an empty black box looked broken)
@@ -2515,7 +2523,7 @@ function renderLogs() {
   const names = new Map((STATE?.preset?.services || []).filter((s) => String(s.identity?.ps8 || '').trim()).map((s) => [String(s.id), String(s.identity.ps8).trim()]));
   let lines = filterLogsByTab(activeLogTab).split('\n').map((l) => logServiceName(logLocalTime(l), names));   // after the tab filters (they read the raw lines)
   const q = ($('#logSearch')?.value || '').trim().toLowerCase();
-  if (q) lines = lines.filter((l) => l.toLowerCase().includes(q));
+  if (q) lines = lines.filter((l) => l.toLowerCase().includes(q) || logMessageShown(l).toLowerCase().includes(q));   // English or shown language
   const count = $('#logCount');
   if (count) count.textContent = q ? `${lines.filter(Boolean).length} line(s)` : '';
   // one block per line, coloured by part (logLineHtml); copy keeps the plain text

@@ -1,7 +1,8 @@
 // DABcast — interface language. Display only: the English text written by index.html / app.js / login.js
 // is the key of web/i18n-<code>.js; a text with no translation stays in English.
 // Language: ?lang=<code> (kept in localStorage 'dabcast.lang'), else the first browser language in LANGS.
-// Never translated: user content (station names, DLS, logs, stream titles…), the log, ODR tools' output.
+// Never translated: user content (station names, DLS, stream titles…), ODR tools' output. The log file is in English:
+// the lines written by DABcast are translated when shown (log(), section 'log' of the language file).
 // New language: tools/i18n/README.md (dictionary web/i18n-<code>.js + one line in LANGS).
 (() => {
   // Languages offered (code → own name). 'en' = the interface as written, no dictionary.
@@ -24,7 +25,7 @@
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bindSelect); else bindSelect();
 
-  window.DABCAST_I18N = { lang, langs: LANGS, start: () => {}, t: (s) => s };
+  window.DABCAST_I18N = { lang, langs: LANGS, start: () => {}, t: (s) => s, log: (s) => s };
   if (lang === 'en') return;
   document.documentElement.lang = lang;
 
@@ -37,8 +38,9 @@
   window.DABCAST_I18N.start = (FR, opts = {}) => {
     // Patterns: '{0} s ago' → /^(.*?) s ago$/, tried only when the text holds its longest fixed part
     const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const compile = (dict) => {
     const TPL = [];
-    for (const [en, fr] of Object.entries(FR)) {
+    for (const [en, fr] of Object.entries(dict)) {
       if (!/\{\d+\}/.test(en)) continue;
       const parts = en.split(/(\{\d+\})/);
       const order = [];
@@ -47,9 +49,11 @@
       if (!/[A-Za-z]{2}/.test(anchor)) continue;   // a pattern with no word of its own would match anything
       TPL.push({ re, anchor, order, fr, glued: /\}\{/.test(en) });   // '{1}{2}': split point ambiguous
     }
-    TPL.sort((a, b) => b.anchor.length - a.anchor.length);
-    const tpl = (s) => {
-      for (const t of TPL) {
+    return TPL.sort((a, b) => b.anchor.length - a.anchor.length || b.order.length - a.order.length);
+    };
+    const TPL = compile(FR);
+    const tpl = (s, list = TPL, tr = trText) => {
+      for (const t of list) {
         if (!s.includes(t.anchor)) continue;
         const m = t.re.exec(s);
         if (!m) continue;
@@ -79,11 +83,12 @@
       }
       return s;
     };
-    const tr = (s) => {
+    const trText = (s) => {
       let r = memo.get(s);
       if (r === undefined) { if (memo.size > 20000) memo.clear(); r = tr0(s); memo.set(s, r); }
       return r;
     };
+    const tr = trText;
     // Hand-written patterns of the language file (texts built from several pieces), given tr() and the dictionary
     const RX = typeof opts.patterns === 'function' ? opts.patterns(tr, FR) : [];
     // Multi-line messages (confirm / alert / titles): line by line when the whole text is not known
@@ -98,6 +103,20 @@
       return s.split('\n').map((l) => { const lt = l.trim(); return lt ? l.replace(lt, tr(lt)) : l; }).join('\n');
     };
     window.DABCAST_I18N.t = trMsg;
+    // Message of a log line ('[failover] …', 'F9A3: …' = prefix kept); unknown = as it is in the file
+    const LOG = opts.log || {}, LOG_TPL = compile(LOG), logMemo = new Map();
+    const trLog = (s) => LOG[s] ?? tpl(s, LOG_TPL, (x) => { const f = trLog(x); return f !== x ? f : trText(x); }) ?? s;
+    window.DABCAST_I18N.log = (s) => {
+      let r = logMemo.get(s);
+      if (r === undefined) {
+        const [, pre, msg] = /^((?:\[[a-z]+\] )?(?:(?:svc:)?[0-9A-F]{4}(?:\/[^\s:]+)?: )?)([\s\S]*)$/.exec(s);
+        const f = trLog(msg);
+        r = pre + (f !== msg ? f : trText(msg));   // else a message of the page (validation errors…)
+        if (logMemo.size > 20000) logMemo.clear();
+        logMemo.set(s, r);
+      }
+      return r;
+    };
     for (const fn of ['confirm', 'alert', 'prompt']) {
       const orig = window[fn].bind(window);
       window[fn] = (msg, ...rest) => orig(trMsg(msg), ...rest);

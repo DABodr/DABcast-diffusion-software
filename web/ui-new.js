@@ -675,6 +675,7 @@
     }
     return out;
   }
+  const trLog = (s) => window.DABCAST_I18N?.log?.(s) ?? s;   // log line in the language of the interface
   function eventsHtml(only) {
     const today = new Date().toDateString(), lang = document.documentElement.lang || undefined;
     let day = today;
@@ -683,7 +684,7 @@
       let head = '';
       if (d.toDateString() !== day) { day = d.toDateString(); head = `<div class="nx-day" translate="no">${esc(d.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long' }))}</div>`; }
       const why = e.plain ? null : / download failed: (.+?)(?: \([^()]*\))?$/.exec(e.raw);   // reason (HTTP 404…), site in the tooltip
-      const body = `<span class="nx-what"${e.plain ? ' translate="no"' : ''}${why ? ` title="${esc(e.raw)}"` : ''}>${esc(e.text)}</span>${why ? `<span translate="no"> · ${esc(why[1])}</span>` : ''}`;
+      const body = `<span class="nx-what"${e.plain ? ' translate="no"' : ''}${why || e.plain ? ` title="${esc(e.raw)}"` : ''}>${esc(e.plain ? trLog(e.text) : e.text)}</span>${why ? `<span translate="no"> · ${esc(trLog(why[1]))}</span>` : ''}`;
       return `${head}<div class="nx-ev"${!only && e.id && e.names.length === 1 ? ` data-svc="${esc(e.id)}"` : ''}><time>${d.toTimeString().slice(0, 5)}</time><i class="nx-dot ${e.cls}"></i><span>${e.name && !only ? `<b class="ps">${esc(e.names.slice(0, 3).join(', '))}${e.names.length > 3 ? ` +${e.names.length - 3}` : ''}</b> ` : ''}${body}${e.n > 1 ? ` <em>×${e.n}</em>` : ''}</span></div>`;
     }).join('') || '<p class="nx-none"><span>No event recorded</span></p>';
   }

@@ -7,7 +7,7 @@ Development tools only: nothing here is shipped in the .deb or the Docker image.
 - The English text written by `web/index.html`, `web/app.js` and `web/login.js` is the key.
 - `web/i18n.js` (the engine) loads `web/i18n-<code>.js` (one dictionary per language) and translates what is displayed. The English text in the code never changes.
 - The languages offered in *Settings › Language* are the `LANGS` line of `web/i18n.js`.
-- Server messages shown in the page (red banner, form errors) are keys too. The log stays in English.
+- Server messages shown in the page (red banner, form errors) are keys too. The log file stays in English; the lines written by DABcast (warnings, errors, main events) are translated when shown: section `log: { … }` of the language file, written by hand (same `{n}` rules).
 
 A language file looks like this:
 
