@@ -27,6 +27,7 @@ import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
 import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder, slideVersion } from './slideImage.js';
 import { gzipStatic } from './gzipStatic.js';
 import { autoLogoInfo, markAutoLogo } from './autoLogo.js';
+import { logoSourceFile, logoSources, updateLogoSources } from './logoSource.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES, eventLinesSince } from './alertReport.js';
 import { pickLocalIp, plainIp } from './utils/netAddr.js';
@@ -2495,6 +2496,23 @@ app.post('/api/streams/test', async (req, res) => {
 });
 
 // Download/refresh slides for all services (or a single one)
+// Logo about to be uploaded, converted as it would be on air (choice of the framing): nothing is kept
+app.post('/api/slides/preview', (req, res) => {
+  const base = path.join(os.tmpdir(), `dabcast-preview-${process.pid}-${Date.now()}`);
+  try {
+    const m = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/i.exec(String(req.body?.dataUrl || ''));
+    if (!m) return res.status(400).json({ error: 'Invalid dataUrl' });
+    fs.writeFileSync(`${base}.in`, Buffer.from(m[1], 'base64'), { mode: 0o600 });
+    if (!imageCoder(`${base}.in`)) return res.status(400).json({ error: 'Not a JPEG / PNG / GIF / WebP picture' });
+    if (!convertToSlideFile(`${base}.in`, `${base}.jpg`)) return res.status(500).json({ error: 'Image conversion failed. ImageMagick may not be installed.' });
+    res.json({ dataUrl: `data:image/jpeg;base64,${fs.readFileSync(`${base}.jpg`).toString('base64')}` });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  } finally {
+    for (const f of [`${base}.in`, `${base}.jpg`]) { try { fs.unlinkSync(f); } catch { /* not written */ } }
+  }
+});
+
 app.post('/api/slides/refresh', async (req, res) => {
   try {
     const results = [];
@@ -2531,6 +2549,17 @@ app.post('/api/services/:id/logo/download', async (req, res) => {
   }
 });
 
+// Picture sent by the page with a logo it framed itself (`source`), else the logo as sent: kept to change the framing
+// later (logoSource.js). Never fails the upload.
+function keepLogoSource(motDir, name, body) {
+  try {
+    const m = /^data:image\/[a-z0-9.+-]+;base64,(.+)$/i.exec(String(body?.source || body?.dataUrl || ''));
+    updateLogoSources(motDir, m ? { name, buf: Buffer.from(m[1], 'base64') } : null);
+  } catch (e) {
+    logger.line('upload', `${path.basename(motDir)}: original of ${name} not kept: ${e.message}`, 'WARN');
+  }
+}
+
 // Upload logo immediately for a service (from file - expects base64 data: URL)
 app.post('/api/services/:id/logo/upload', async (req, res) => {
   try {
@@ -2552,6 +2581,7 @@ app.post('/api/services/:id/logo/upload', async (req, res) => {
     svc.metadata.slsUrl = originalSlsUrl;
 
     if (ok) {
+      keepLogoSource(state._resolveMotDir(svc), 'logo.jpg', req.body);
       res.json({ ok: true, message: 'Logo uploaded successfully' });
     } else {
       res.status(400).json({ error: 'Failed to upload logo' });
@@ -2879,6 +2909,7 @@ app.delete('/api/mot/:svcId/logo', (req, res) => {
     for (const p of candidates) {
       try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch { /* ignore */ }
     }
+    try { updateLogoSources(path.dirname(dir)); } catch { /* removed at the next change */ }
     res.json({ ok: true });
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
@@ -2888,7 +2919,15 @@ app.delete('/api/mot/:svcId/logo', (req, res) => {
 // Generated logo (station name on a colour, drawn by the page as a 320x240 JPEG): autoLogo.js.
 // A logo of the station is replaced only with replace: true (button of the service form, after a question).
 app.get('/api/mot/:svcId/auto-logo', (req, res) => {
-  res.json(autoLogoInfo(path.resolve(dataDir, 'mot', String(req.params.svcId).toUpperCase())));
+  const motDir = path.resolve(dataDir, 'mot', String(req.params.svcId).toUpperCase());
+  res.json({ ...autoLogoInfo(motDir), sources: logoSources(motDir) });
+});
+// Picture a logo was made from (404 = not kept: logo loaded before 2.2, downloaded or generated)
+app.get('/api/mot/:svcId/logo-source/:filename', (req, res) => {
+  const file = logoSourceFile(path.resolve(dataDir, 'mot', String(req.params.svcId).toUpperCase()), String(req.params.filename));
+  const coder = file && imageCoder(file);
+  if (!coder) return res.status(404).end();
+  res.set({ 'Content-Type': `image/${coder.toLowerCase()}`, 'Cache-Control': 'no-store' }).send(fs.readFileSync(file));
 });
 app.post('/api/mot/:svcId/auto-logo', (req, res) => {
   const motDir = path.resolve(dataDir, 'mot', String(req.params.svcId).toUpperCase());
@@ -2942,37 +2981,28 @@ app.post('/api/mot/:svcId/upload-logo', (req, res) => {
       .filter(n => !isNaN(n));
     const nextNum = existingLogos.length > 0 ? Math.max(...existingLogos) + 1 : 1;
 
-    // Save temp file first
-    const tmpPath = path.resolve(dir, `logo_${nextNum}_tmp.${ext}`);
-    fs.writeFileSync(tmpPath, buf);
-
-    // Convert to 320x240 JPEG using ImageMagick
-    const finalPath = path.resolve(dir, `logo_${nextNum}.jpg`);
+    // Same conversion as the main logo (bands in the picture's edge colours). Temp files outside the slide dir:
+    // odr-padenc reads every picture there
+    const motDir = path.dirname(dir);
+    const tmpPath = path.resolve(motDir, `.upload_${process.pid}_n.${ext}`);
+    const conv = path.resolve(motDir, `.upload_${process.pid}_nc.jpg`);
     try {
-      execFileSync('convert', [
-        tmpPath,
-        '-resize', '320x240',
-        '-background', 'black',
-        '-gravity', 'center',
-        '-extent', '320x240',
-        '-quality', '85',
-        finalPath
-      ], { timeout: 10000 });
-
-      // Clean up temp file
-      try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
-
+      fs.writeFileSync(tmpPath, buf);
+      if (!convertToSlideFile(tmpPath, conv)) {
+        return res.status(500).json({ error: 'Image conversion failed. ImageMagick may not be installed.' });
+      }
       // first real logo: it takes the place of the generated one instead of turning with it
-      const saved = autoLogoInfo(path.dirname(dir)).auto ? 'logo.jpg' : `logo_${nextNum}.jpg`;
-      if (saved === 'logo.jpg') fs.renameSync(finalPath, path.resolve(dir, saved));
+      // (replace: a logo already there, framed again)
+      const again = String(req.body.replace || '');
+      const saved = /^logo(_\d+)?\.jpg$/i.test(again) && fs.existsSync(path.resolve(dir, again)) ? again
+        : autoLogoInfo(motDir).auto ? 'logo.jpg' : `logo_${nextNum}.jpg`;
+      fs.renameSync(conv, path.resolve(dir, saved));
+      keepLogoSource(motDir, saved, req.body);
 
       logger.line('upload', `${svcId}: ${saved} saved (320x240)`);
       res.json({ ok: true, filename: saved });
-    } catch (err) {
-      // Clean up temp file on error
-      try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
-      logger.line('upload', `${svcId}: convert error: ${err.message}`, 'ERROR');
-      res.status(500).json({ error: 'Image conversion failed. ImageMagick may not be installed.' });
+    } finally {
+      for (const f of [tmpPath, conv]) { try { fs.unlinkSync(f); } catch { /* moved */ } }
     }
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });
@@ -2996,6 +3026,7 @@ app.delete('/api/mot/:svcId/logo/:filename', (req, res) => {
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
       logger.line('upload', `${svcId}: deleted ${filename}`);
+      try { updateLogoSources(path.dirname(dir)); } catch { /* removed at the next change */ }
     }
 
     res.json({ ok: true });

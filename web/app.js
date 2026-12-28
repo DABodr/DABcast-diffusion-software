@@ -5311,6 +5311,7 @@ async function refreshLogosList() {
   if (logoManagingServiceId === editingId) updateOtherLogos();   // count beside Clear (upload / delete here)
   try {
     const slides = await api(`/api/mot/${logoManagingServiceId}/slides`);
+    const framable = (await api(`/api/mot/${logoManagingServiceId}/auto-logo`)).sources || [];
     // Filter logo.jpg and logo_N.jpg files (exclude cover.jpg and other files)
     const logos = slides.filter(f => /^logo(_\d+)?\.jpg$/i.test(f)).sort();
 
@@ -5327,13 +5328,17 @@ async function refreshLogosList() {
         : `<button type="button" class="btn btn-del" data-filename="${esc(filename)}">Delete</button>`;
       return `
         <div class="logo-item">
-          <img src="${url}" alt="${esc(filename)}" />
+          <img src="${url}" alt="${esc(filename)}"${framable.includes(filename) ? ` class="can-frame" role="button" tabindex="0" data-filename="${esc(filename)}" title="Click to change the framing of this logo"` : ''} />
           <span class="logo-item-name">${esc(filename)}</span>
           ${deleteBtn}
         </div>
       `;
     }).join('');
 
+    list.querySelectorAll('img.can-frame').forEach((im) => {
+      im.addEventListener('click', () => uploadAdditionalLogo(im.dataset.filename));
+      im.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); im.click(); } });
+    });
     // Add delete event listeners
     list.querySelectorAll('.btn-del').forEach(btn => {
       btn.addEventListener('click', async () => {
@@ -5354,13 +5359,16 @@ async function refreshLogosList() {
   }
 }
 
-async function uploadAdditionalLogo() {
+// again = name of a logo already there, framed again
+async function uploadAdditionalLogo(again = '') {
   if (!logoManagingServiceId) {
     showToast('No service selected', 'error');
     return;
   }
 
-  const file = fileUploadLogo.files[0];
+  const managedId = logoManagingServiceId;
+  let file;
+  try { file = again ? await sourceOfLogo(encodeURIComponent(managedId), again) : fileUploadLogo.files[0]; } catch (err) { showToast(String(err.message || err), 'error'); return; }
   if (!file) return;
 
   // Check file type
@@ -5370,18 +5378,14 @@ async function uploadAdditionalLogo() {
   }
 
   try {
-    // Read file as data URL
-    const dataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = reject;
-      reader.readAsDataURL(file);
-    });
+    fileUploadLogo.value = '';   // the same file can be chosen again with another framing
+    const pic = await chooseFraming(file, Boolean(again));
+    if (!pic || logoManagingServiceId !== managedId) return;
 
     // Upload to server
     await api(`/api/mot/${logoManagingServiceId}/upload-logo`, {
       method: 'POST',
-      body: JSON.stringify({ dataUrl })
+      body: JSON.stringify(again ? { ...pic, replace: again } : pic)
     });
 
     showToast('Logo uploaded successfully! (320×240 JPEG)', 'success');
@@ -5401,7 +5405,6 @@ async function uploadAdditionalLogo() {
         };
       }
     }
-    fileUploadLogo.value = ''; // Reset file input
   } catch (err) {
     showToast(String(err.message || err), 'error');
   }
@@ -6291,25 +6294,164 @@ async function downloadLogo(url = '') {
   }
 }
 
+// ── Framing of an uploaded logo that is not 4:3, or see-through (dlgFraming): edge colours (done by the server, as before), soft
+// background (as the generated logos) or fill (cut). Returns { dataUrl, source } to upload (source: the picture before
+// framing, kept by the server to change the framing later), null = cancelled. ask: question even for a 4:3 picture.
+const readDataUrl = (file) => new Promise((resolve, reject) => {
+  const rd = new FileReader();
+  rd.onload = () => resolve(String(rd.result || ''));
+  rd.onerror = () => reject(new Error('read error'));
+  rd.readAsDataURL(file);
+});
+// Colours of the logo: { clear: see-through edges, light: mean lightness 0-1, hue / sat of its main colour }
+function logoColors(img) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 48;
+  const x = c.getContext('2d', { willReadFrequently: true });
+  x.drawImage(img, 0, 0, 48, 48);
+  const d = x.getImageData(0, 0, 48, 48).data;
+  const bins = Array.from({ length: 24 }, () => ({ w: 0, h: 0, s: 0 }));
+  let clear = 0, edge = 0, light = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4) {
+    const px = (i / 4) % 48, py = Math.floor(i / 4 / 48);
+    if (px === 0 || py === 0 || px === 47 || py === 47) { edge++; if (d[i + 3] < 128) clear++; }
+    if (d[i + 3] < 128) continue;
+    const [r, g, b] = [d[i] / 255, d[i + 1] / 255, d[i + 2] / 255];
+    const max = Math.max(r, g, b), v = max - Math.min(r, g, b);
+    light += 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    n++;
+    if (v < 0.12) continue;   // black, white, grey: no hue
+    const h = (60 * (max === r ? ((g - b) / v) % 6 : max === g ? (b - r) / v + 2 : (r - g) / v + 4) + 360) % 360;
+    const q = bins[Math.floor(h / 15) % 24];
+    q.w += v; q.h += h * v; q.s += v * v / max;
+  }
+  const best = bins.reduce((a, q) => (q.w > a.w ? q : a));
+  const coloured = best.w > n * 0.01;
+  return { clear: clear > edge / 4, light: n ? light / n : 1, hue: coloured ? best.h / best.w : 225, sat: coloured ? Math.min(0.75, Math.max(0.35, best.s / best.w)) : 0.12 };
+}
+function frameLogo(img, mode) {
+  const c = document.createElement('canvas');
+  c.width = 320; c.height = 240;
+  const x = c.getContext('2d');
+  x.imageSmoothingQuality = 'high';
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (mode === 'fill') {
+    const k = Math.max(320 / w, 240 / h);
+    x.fillStyle = '#fff';   // see-through logo
+    x.fillRect(0, 0, 320, 240);
+    x.drawImage(img, (320 - w * k) / 2, (240 - h * k) / 2, w * k, h * k);
+    return c.toDataURL('image/jpeg', 0.92);
+  }
+  const q = logoColors(img);
+  const hsl = (dh, l) => `hsl(${Math.round(q.hue + dh + 360) % 360}, ${Math.round(q.sat * 100)}%, ${l}%)`;
+  const turn = q.hue < 60 || q.hue > 300 ? -25 : 28;
+  // a see-through dark logo needs a light background, any other one the coloured background of the generated logos
+  const pale = q.clear && q.light < 0.5;
+  if (pale) softBackground(x, hsl(0, 95), hsl(turn, 82), '0,0,0');
+  else softBackground(x, hsl(0, 38), hsl(turn, 22));
+  const k = Math.min(280 / w, 204 / h), lw = w * k, lh = h * k, lx = (320 - lw) / 2, ly = (240 - lh) / 2;
+  x.shadowColor = `rgba(0,0,0,${pale ? 0.18 : 0.35})`;
+  x.shadowBlur = 14;
+  x.shadowOffsetY = 3;
+  if (q.clear) x.drawImage(img, lx, ly, lw, lh);
+  else {   // picture with its own background: a card with round corners
+    x.fillStyle = '#fff';
+    const path = new Path2D();
+    const rad = 14;
+    path.moveTo(lx + rad, ly);
+    path.arcTo(lx + lw, ly, lx + lw, ly + lh, rad);
+    path.arcTo(lx + lw, ly + lh, lx, ly + lh, rad);
+    path.arcTo(lx, ly + lh, lx, ly, rad);
+    path.arcTo(lx, ly, lx + lw, ly, rad);
+    path.closePath();
+    x.fill(path);
+    x.shadowColor = 'transparent';
+    x.clip(path);
+    x.drawImage(img, lx, ly, lw, lh);
+  }
+  return c.toDataURL('image/jpeg', 0.92);
+}
+async function chooseFraming(file, ask = false) {
+  let dataUrl = await readDataUrl(file);
+  const img = new Image();
+  img.src = dataUrl;
+  try { await img.decode(); } catch { return { dataUrl }; }   // not readable here: the server says why
+  const w = img.naturalWidth, h = img.naturalHeight;
+  if (dataUrl.length > 1400000) {   // the server takes 2 MB: reduced here (a slide is 320x240)
+    const k = Math.min(1, 800 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+    dataUrl = c.toDataURL(file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png', 0.92);
+  }
+  if (!ask && Math.abs(w / h - 4 / 3) < 0.02 && !logoColors(img).clear) return { dataUrl };   // already the format of a slide
+  const out = { soft: frameLogo(img, 'soft'), fill: frameLogo(img, 'fill') };
+  const edge = await api('/api/slides/preview', { method: 'POST', body: JSON.stringify({ dataUrl }) });
+  const dlgF = $('#dlgFraming');
+  dlgF.querySelectorAll('.framing-opt').forEach((b) => { b.querySelector('img').src = b.value === 'edge' ? edge.dataUrl : out[b.value]; });
+  dlgF.returnValue = '';
+  dlgF.showModal();
+  const choice = await new Promise((resolve) => dlgF.addEventListener('close', () => resolve(dlgF.returnValue), { once: true }));
+  if (choice === 'edge') return { dataUrl };
+  return out[choice] ? { dataUrl: out[choice], source: dataUrl } : null;
+}
+// Logo already loaded: framing chosen again from the picture it was made from
+async function sourceOfLogo(key, name) {
+  const res = await fetch(`/api/mot/${key}/logo-source/${encodeURIComponent(name)}`);
+  if (!res.ok) throw new Error('The original picture of this logo was not kept: upload it again.');
+  return res.blob();
+}
+let _logoFrame = '';   // main logo of the open service: 'source' | 'url' (picture address) | 'none' (original not kept) | ''
+async function syncLogoFrame() {
+  const wrap = $('#slsImgWrap'), forId = editingId;
+  const svc = forId ? STATE?.preset?.services?.find((s) => s.id === forId) : null;
+  let kind = '';
+  if (svc && !wrap.classList.contains('no-logo')) {
+    if (/^https?:/i.test($('#f_sls_url').value.trim())) kind = 'url';
+    else {
+      try { const i = await api(`/api/mot/${logoKeyOf(svc)}/auto-logo`); kind = i.auto ? '' : (i.sources || []).includes('logo.jpg') ? 'source' : i.logo ? 'none' : ''; } catch { /* not clickable */ }
+      if (editingId !== forId) return;
+    }
+  }
+  _logoFrame = kind;
+  wrap.classList.toggle('can-frame', Boolean(kind));
+  wrap.title = kind ? 'Click to change the framing of this logo' : '';
+  if (kind) { wrap.tabIndex = 0; wrap.setAttribute('role', 'button'); } else { wrap.removeAttribute('tabindex'); wrap.removeAttribute('role'); }
+}
+async function reframeMainLogo() {
+  const forId = editingId, svc = STATE?.preset?.services?.find((s) => s.id === forId);
+  if (!svc || !_logoFrame) return;
+  if (_logoFrame === 'none') {
+    showToast('The original picture of this logo was not kept: upload it again.', 'warn');
+    return $('#f_logo').click();
+  }
+  let blob;
+  if (_logoFrame === 'url') {
+    const t = await api('/api/metadata/test/sls', { method: 'POST', body: JSON.stringify({ url: $('#f_sls_url').value.trim() }) });
+    if (!/^data:image\//i.test(t?.dataUrl || '')) throw new Error('This picture could not be read from its address: upload it as a file.');
+    blob = await (await fetch(t.dataUrl)).blob();
+  } else blob = await sourceOfLogo(logoKeyOf(svc), 'logo.jpg');
+  const pic = await chooseFraming(blob, true);
+  if (pic && editingId === forId) await sendMainLogo(pic);
+}
+
 async function uploadLogo() {
   if (!editingId) return alert('Save the service before uploading a logo.');
   const file = $('#f_logo')?.files?.[0];
   if (!file) return;
 
+  const forId = editingId;
+  $('#f_logo').value = '';   // the same file can be chosen again with another framing
+  const pic = await chooseFraming(file);
+  if (pic && editingId === forId) await sendMainLogo(pic);
+}
+async function sendMainLogo(pic) {
   const statusEl = $('#slsTestStatus');
   if (statusEl) statusEl.textContent = 'Upload...';
-
-  const dataUrl = await new Promise((resolve, reject) => {
-    const r = new FileReader();
-    r.onload = () => resolve(String(r.result || ''));
-    r.onerror = () => reject(new Error('read error'));
-    r.readAsDataURL(file);
-  });
 
   try {
     await api(`/api/services/${encodeURIComponent(editingId)}/logo/upload`, {
       method: 'POST',
-      body: JSON.stringify({ dataUrl })
+      body: JSON.stringify(pic)
     });
 
     // refresh preview
@@ -6353,18 +6495,16 @@ const logoKeyOf = (svc) => encodeURIComponent(String(svc.pad?.fifoName || svc.id
 function autoLogoShade(hex) {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   const max = Math.max(r, g, b), d = max - Math.min(r, g, b), l = max - d / 2;
+  if (d < 0.02) return `hsl(230, 12%, ${Math.round(l * 70)}%)`;   // grey
   const h = 60 * (max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
   const warm = h < 60 || h > 300;
   return `hsl(${Math.round(h + (warm ? -25 : 28) + 360) % 360}, ${Math.round(d / (1 - Math.abs(2 * l - 1)) * 80)}%, ${Math.round(l * 70)}%)`;
 }
-function drawAutoLogo(name, color) {
-  const c = document.createElement('canvas');
-  c.width = 320; c.height = 240;
-  const x = c.getContext('2d');
-  // soft background: the colour fading to a darker neighbour, light from the top left, radio waves from a corner
+// The colour fading to a darker neighbour, light from the top left, radio waves from a corner
+function softBackground(x, from, to, wave = '255,255,255') {
   const g = x.createLinearGradient(0, 0, 320, 240);
-  g.addColorStop(0, color);
-  g.addColorStop(1, autoLogoShade(color));
+  g.addColorStop(0, from);
+  g.addColorStop(1, to);
   x.fillStyle = g;
   x.fillRect(0, 0, 320, 240);
   const light = x.createRadialGradient(60, 20, 0, 60, 20, 230);
@@ -6374,11 +6514,17 @@ function drawAutoLogo(name, color) {
   x.fillRect(0, 0, 320, 240);
   x.lineWidth = 16;
   for (let i = 1; i <= 5; i++) {
-    x.strokeStyle = `rgba(255,255,255,${0.085 - 0.011 * i})`;
+    x.strokeStyle = `rgba(${wave},${0.085 - 0.011 * i})`;
     x.beginPath();
     x.arc(320, 240, i * 48, 0, 2 * Math.PI);
     x.stroke();
   }
+}
+function drawAutoLogo(name, color) {
+  const c = document.createElement('canvas');
+  c.width = 320; c.height = 240;
+  const x = c.getContext('2d');
+  softBackground(x, color, autoLogoShade(color));
   const font = (px) => `bold ${px}px "Helvetica Neue", Arial, "Liberation Sans", "DejaVu Sans", sans-serif`;
   // one line, or two when the name has a space and gets bigger letters that way
   const fit = (lines) => {
@@ -6443,6 +6589,7 @@ async function clearLogo() {
   img.removeAttribute('src');
   img.style.display = 'none';
   $('#slsImgWrap')?.classList.add('no-logo');
+  syncLogoFrame();
   updateOtherLogos();
   dropLogoUrl();
 }
@@ -6458,6 +6605,10 @@ function dropLogoUrl() {
 }
 
 
+$('#slsImg').addEventListener('load', syncLogoFrame);
+$('#slsImg').addEventListener('error', syncLogoFrame);
+$('#slsImgWrap').addEventListener('click', () => reframeMainLogo().catch((e) => alert(e.message || String(e))));
+$('#slsImgWrap').addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } });
 $('#btnAutoLogo').addEventListener('click', () => autoLogoButton().catch((e) => alert(e.message || String(e))));
 $('#btnClearLogo').addEventListener('click', () => clearLogo().catch((e) => alert(e.message || String(e))));
 $('#btnManageLogos')?.addEventListener('click', () => {

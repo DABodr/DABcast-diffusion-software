@@ -412,6 +412,21 @@
     </form>
   </dialog>
   <!-- Service form, ON AIR, .mux fields changed: restart now or apply later -->
+  <dialog id="dlgFraming" class="modal">
+    <form method="dialog" class="modal-body">
+      <div class="modal-head">
+        <div><div class="modal-title">How should the logo fill the picture?</div>
+          <div class="modal-sub">Slides are 320×240. The logo is never stretched: choose what goes around it.</div></div>
+        <button class="icon" value="cancel" aria-label="Close">✕</button>
+      </div>
+      <div class="framing-list" id="framingList">
+        <button type="submit" class="framing-opt" value="edge"><img alt="" /><b>Edge colours</b><span>Whole logo, its sides continued</span></button>
+        <button type="submit" class="framing-opt" value="soft"><img alt="" /><b>Soft background</b><span>Whole logo on a gradient in its colours</span></button>
+        <button type="submit" class="framing-opt" value="fill"><img alt="" /><b>Fill</b><span>No bands, the edges are cut</span></button>
+      </div>
+      <div class="modal-actions"><button class="btn" value="cancel">Cancel</button></div>
+    </form>
+  </dialog>
   <dialog id="dlgDeferChoice" class="modal">
     <form method="dialog" class="modal-body">
       <div class="modal-head">
@@ -1019,6 +1034,7 @@
                     <img id="slsImg" alt="SLS" />
                   </div>
                   <div class="meta-logo-note">320×240 JPEG</div>
+                  <div class="meta-logo-note logo-frame-note">Click the logo to change its framing</div>
                   <div class="sls-size" id="slsSize"></div>
                 </div>
                 <div class="slsctl">
