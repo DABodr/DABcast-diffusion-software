@@ -226,6 +226,10 @@ function maybeFetchDirectMeta() {
 }
 // { dls, artist, title } read from the multiplex for a direct service, null when nothing decoded yet
 const directMeta = (svc) => (STATE?.muxRunning ? DIRECT_META?.services?.[svc.id] : null) || null;
+// Audio format on air { codec, sampleRateHz, channels }: the service's settings, or for a ZMQ / EDI direct input the
+// one read from the multiplex (external encoder), null while not known — never the unused settings of the preset
+const audioOf = (svc) => (['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase()) ? directMeta(svc)?.audio || null
+  : { codec: svc.audio?.codec || 'HE-AAC v1', sampleRateHz: svc.audio?.sampleRateHz ?? 48000, channels: svc.audio?.channels ?? 2 });
 
 // v1.4 table view prefs (display only — never written to ui.order)
 // compact by default on phones (≤ 820 px, same limit as the mobile layout) until the user picks Full / Compact
@@ -347,7 +351,8 @@ function updateLowRateNote() {
   const bitrate = Number($('#f_bitrate')?.value) || 0;
   const v1Stereo = $('#f_codec')?.value === 'HE-AAC v1 (SBR)' && Number($('#f_ch')?.value || 2) === 2;
   let msg = '';
-  if (bitrate === 8) {
+  if (srcIsDirect()) msg = '';   // codec of the external encoder: not known here
+  else if (bitrate === 8) {
     msg = (v1Stereo ? '⚠ 8 kbps: HE-AAC v1 in stereo cannot be decoded by receivers — choose HE-AAC v2, or mono (saving is refused otherwise). ' : '8 kbps: ')
       + 'speech-grade audio, and no DLS and no slides at this bitrate.';
   } else if (bitrate === 16) {
@@ -390,7 +395,7 @@ function updatePadHelp() {
   const raw = String($('#f_padsize')?.value ?? '').trim();
   const pad = Number(raw);
   el.title = '';
-  if (raw === '') { el.textContent = ''; el.classList.remove('over'); return; }
+  if (raw === '' || srcIsDirect()) { el.textContent = ''; el.classList.remove('over'); return; }
   if (!padSizeValid(pad)) {
     el.textContent = 'Invalid size: odr-padenc accepts 0 (PAD off), 6 or 8 to 196 bytes';
     el.classList.add('over');
@@ -507,7 +512,25 @@ function syncDriftWithBuffer() {
   row.title = buffered ? 'No effect while the anti-dropout buffer is on: the buffer already keeps the encoder on the real-time clock.' : row.dataset.title;
 }
 
+const srcIsDirect = () => ['ZMQ', 'EDI'].includes($('#f_src')?.value);
+// Encoding card: a ZMQ / EDI direct input arrives already encoded, codec / sample rate / channels / PAD do nothing
+// (values kept). Bitrate and protection are shown in the Audio source tab only (f_direct_*, same values).
+// Slideshow greyed too: its saved value is still written into the .mux (announcement only, the pictures come from the encoder).
+function syncCodingDirect() {
+  const direct = srcIsDirect();
+  $('#codingDirectNote')?.classList.toggle('hidden', !direct);
+  for (const id of ['f_codec', 'f_sr', 'f_padsize', 'f_slideshow']) { const el = document.getElementById(id); if (el) el.disabled = direct; }
+  $('#f_ch').disabled = direct || $('#f_codec').value === 'HE-AAC v2 (PS)';
+  for (const [id, directId] of [['f_bitrate', 'f_direct_bitrate'], ['f_prot', 'f_direct_prot']]) {
+    document.getElementById(id).closest('label').classList.toggle('hidden', direct);
+    document.getElementById(directId).value = document.getElementById(id).value;   // changed in the General tab before the switch
+  }
+  updateLowRateNote();
+  updatePadHelp();
+  applyMetaFold();
+}
 function updateSourceVisibility() {
+  syncCodingDirect();
   const mode = $('#f_src')?.value;
   const isDirect = mode === 'ZMQ' || mode === 'EDI';
   // Metadata tab: text settings are not used for direct inputs (DLS / DL+ / slides from the remote encoder)
@@ -1350,9 +1373,10 @@ function render() {
       ['col-bitrate', `${svc.dab.bitrateKbps} kbps`],
       ['col-cu', `${svc.cu ?? ''}`],
       ['col-prot', esc(String(svc.dab.protectionLevel ?? 3))],
-      ['col-codec', ((c) => `<span title="${esc(c)}">${esc(c.replace(/\s*\((SBR|PS)\)$/, ''))}</span>`)(svc.audio?.codec || 'HE-AAC v1')],   // short label, full name on hover
-      ['col-ch', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'],
-      ['col-sr', `${esc(String((svc.audio?.sampleRateHz ?? 48000) / 1000))} kHz`],
+      ['col-codec', ((c) => c ? `<span title="${esc(c)}">${esc(c.replace(/\s*\((SBR|PS)\)$/, ''))}</span>`   // short label, full name on hover
+        : '<span title="Set by the external encoder">external</span>')(audioOf(svc)?.codec)],
+      ['col-ch', ((a) => !a ? '—' : a.channels === 1 ? 'Mono' : 'Stereo')(audioOf(svc))],
+      ['col-sr', ((a) => a ? `${esc(String(a.sampleRateHz / 1000))} kHz` : '—')(audioOf(svc))],
       // PAD size (odr-padenc -p); ZMQ/EDI direct: set by the external encoder
       ['col-pad', isDirectInput ? '<span class="muted" title="Set by the external encoder">—</span>'
         : (svc.dab?.padSize ?? 58) === 0 ? '<span title="PAD off: no DLS, no slides">off</span>'
@@ -1504,8 +1528,8 @@ function svcInfoHtml(svc) {
   const tags = direct ? directMeta(svc) : dlplusParts(rt, rt.currentDls || '');
   const sections = [
     ['Identity', [['PS8', svc.identity?.ps8], ['PS16', svc.identity?.ps16], ['PI', `0x${svc.id}`], ['PTY', opt('#f_pty', svc.identity?.pty ?? 10)], ['Language', opt('#f_lang', svc.identity?.languageHex || '0x0F')]]],
-    ['Encoding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', svc.audio?.codec || 'HE-AAC v1'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
-      ['Channels', (svc.audio?.channels ?? 2) === 1 ? 'Mono' : 'Stereo'], ['Sample rate', `${(svc.audio?.sampleRateHz ?? 48000) / 1000} kHz`], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
+    ['Encoding', [['Bitrate', `${svc.dab?.bitrateKbps} kbps`], ['Codec', audioOf(svc)?.codec || 'Set by the external encoder'], ['Protection', `EEP-${svc.dab?.protectionLevel ?? 3}${svc.dab?.eepMode || 'A'}`],
+      ['Channels', !audioOf(svc) ? '—' : audioOf(svc).channels === 1 ? 'Mono' : 'Stereo'], ['Sample rate', audioOf(svc) ? `${audioOf(svc).sampleRateHz / 1000} kHz` : '—'], ['CU', svc.cu ?? '—'], ['Input port', svc.network?.ediOutputTcp?.port]]],
     ['Source', direct ? [['Input', `${svc.input.mode} (external encoder)`]]
       : [['Input', svc.input?.mode || '—'], ['Main stream', svc.input?.uri || '—'], ['Backup stream', svc.input?.backupUri || '—'], ['On air from', STATE.muxRunning && svc.enabled !== false && ['RUNNING', 'WARNING'].includes(rt.status) ? active : '—']]],
     ['Now', [['Status', svc.enabled === false ? 'OFF (not in the multiplex)' : (rt.status || '—')], ['DLS', dls || '—'],
@@ -1877,6 +1901,8 @@ function openDialogFor(service) {
   $('#f_zbuf').value = service ? (service.input?.zmqBuffer ?? 40) : 80;
   $('#f_zpre').value = service ? (service.input?.zmqPrebuffering ?? 20) : 40;
 
+  syncBufSel();
+
   $('#f_encbuf').value = service?.input?.encoderBufferMs ?? 200;
   if ($('#f_dropbuf')) $('#f_dropbuf').value = service ? (service.input?.dropoutBufferSec || 0) : 15;   // new service: 15 s, saved ones keep theirs (absent = 0 = off)
   if ($('#f_drift')) $('#f_drift').value = service?.input?.driftComp === true ? '1' : '0';
@@ -2020,8 +2046,9 @@ function openDialogFor(service) {
   // ON AIR: fields stay editable — edit restarts the mux on save, a new service is added OFF
   MUX_RESTART_FIELDS.forEach((id) => {
     const el = document.getElementById(id);
-    if (el) el.disabled = id === 'f_ch' && $('#f_codec').value === 'HE-AAC v2 (PS)';
+    if (el) el.disabled = false;
   });
+  syncCodingDirect();
   const waiting = (locked && pendingMuxOf(editingId)) || {};
   document.querySelectorAll('#dlgService .meta-card').forEach((c) => c.classList.remove('has-pending'));
   Object.entries(PENDING_MUX_UI).forEach(([p, [fid]]) => {
@@ -2032,6 +2059,9 @@ function openDialogFor(service) {
     if (p in waiting) el.title = 'Waiting for a multiplex restart (on air now: ' + String(pathGet(STATE.preset.services.find((x) => x.id === editingId), p) ?? '—') + ')';
     else if (el.title?.startsWith('Waiting for a multiplex restart')) el.removeAttribute('title');
   });
+  $('#f_direct_bitrate')?.classList.toggle('pending-field', 'dab.bitrateKbps' in waiting);
+  $('#f_direct_prot')?.classList.toggle('pending-field', 'dab.protectionLevel' in waiting);
+  $('#f_bufsel')?.classList.toggle('pending-field', 'input.zmqBuffer' in waiting || 'input.zmqPrebuffering' in waiting);
   if (Object.keys(waiting).length) $('#dlgLockHint').textContent += ' · orange fields: saved, waiting for a multiplex restart';
   restartSnapshot = locked && editingId ? restartFieldValues() : null;
   encRestartSnapshot = locked && editingId ? encRestartFieldValues() : null;
@@ -3510,8 +3540,8 @@ function updateMetaSummaries() {
   const json = metaMode === 'JSON' || metaMode === 'PUSH' || (metaMode === 'STREAM' && $('#f_cover_lookup')?.value === 'web');   // covers on air
   const eep = (editingId && STATE?.preset?.services?.find((x) => x.id === editingId)?.dab?.eepMode) || 'A';
   if ($('#metaSumCoding')) $('#metaSumCoding').textContent = [`${$('#f_bitrate')?.value || '—'} kbps`,
-    ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
-    `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
+    srcIsDirect() ? '' : ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
+    srcIsDirect() ? `${$('#f_cu')?.value || '—'} CU` : `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
   const ret = Number($('#f_return')?.value || 0);
   if ($('#metaSumFail')) $('#metaSumFail').textContent = $('#f_switch')?.value === '0' ? 'no automatic switch'
     : `switch to backup · ${ret > 0 ? `back to main after ${ret} s` : 'no automatic return'}`;
@@ -3522,13 +3552,16 @@ function updateMetaSummaries() {
 function applyMetaFold() {
   const st = metaFoldState();
   document.querySelectorAll('.meta-card[data-fold]').forEach((card) => {
-    const folded = Boolean(st[card.dataset.fold]);
+    const locked = card.dataset.fold === 'coding' && srcIsDirect();   // ZMQ / EDI direct: nothing to set there, stays folded
+    const folded = locked || Boolean(st[card.dataset.fold]);
+    card.classList.toggle('fold-locked', locked);
     card.classList.toggle('folded', folded);
     card.querySelector('.meta-card-title')?.setAttribute('aria-expanded', folded ? 'false' : 'true');
   });
   updateMetaSummaries();
 }
 function toggleMetaFold(card) {
+  if (card.classList.contains('fold-locked')) return;
   const st = metaFoldState();
   st[card.dataset.fold] = !card.classList.contains('folded');
   try { localStorage.setItem('dabcast.metaFold', JSON.stringify(st)); } catch { /* ignore */ }
@@ -3541,6 +3574,20 @@ document.querySelectorAll('.meta-card[data-fold] > .meta-card-title').forEach((t
 });
 ['f_default_dls', 'f_dlplus_enabled', 'f_json_logoevery', 'f_meta_mode', 'f_sls_url'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 ['f_dlplus_enabled', 'f_meta_mode'].forEach((id) => document.getElementById(id)?.addEventListener('change', updateMetaSummaries));
+// 'Buffer / prebuffer' menu: usual pairs (prebuffer = half); any other pair = Custom, with the two fields
+function syncBufSel() {
+  const sel = $('#f_bufsel'), v = `${$('#f_zbuf').value}/${$('#f_zpre').value}`;
+  sel.value = [...sel.options].some((o) => o.value === v) ? v : 'custom';
+  showBufCustom();
+}
+function showBufCustom() {
+  document.querySelectorAll('[data-buf-custom]').forEach((l) => { l.hidden = $('#f_bufsel').value !== 'custom'; });
+}
+$('#f_bufsel')?.addEventListener('input', (e) => {
+  if (e.target.value !== 'custom') [$('#f_zbuf').value, $('#f_zpre').value] = e.target.value.split('/');
+  showBufCustom();
+  updateMetaSummaries();
+});
 ['f_zbuf', 'f_zpre', 'f_encbuf', 'f_dropbuf'].forEach((id) => document.getElementById(id)?.addEventListener('input', updateMetaSummaries));
 document.getElementById('f_dropbuf')?.addEventListener('input', syncDriftWithBuffer);
 
@@ -3816,7 +3863,7 @@ function renderPlayer() {
   $('#plName').textContent = svc.identity?.ps16 || svc.identity?.ps8 || svc.id;
   const ptyOpt = $(`#f_pty option[value="${svc.identity?.pty}"]`);
   $('#plInfo').textContent = [`PI ${String(svc.identity?.pi || svc.id).replace(/^0x/i, '').toUpperCase()}`,
-    `${svc.dab?.bitrateKbps ?? '?'} kbps${plDirect(svc) ? '' : plBitrateSplit(svc)}`, plDirect(svc) ? `${svc.input.mode} input` : (svc.audio?.codec || 'HE-AAC v1'),
+    `${svc.dab?.bitrateKbps ?? '?'} kbps${plDirect(svc) ? '' : plBitrateSplit(svc)}`, plDirect(svc) ? [`${svc.input.mode} input`, audioOf(svc)?.codec].filter(Boolean).join(' · ') : (svc.audio?.codec || 'HE-AAC v1'),
     ptyOpt ? ptyOpt.textContent : ''].filter(Boolean).join(' · ');
   // DLS / DL+ (same text as the services table)
   const dm = plDirect(svc) ? directMeta(svc) : null;   // direct input: DLS / DL+ read from the multiplex
@@ -6078,6 +6125,7 @@ $('#f_src')?.addEventListener('change', () => {
   const [b, p] = [$('#f_zbuf').value, $('#f_zpre').value];
   if (direct && b === '80' && p === '40') { $('#f_zbuf').value = 40; $('#f_zpre').value = 20; }
   else if (!direct && b === '40' && p === '20') { $('#f_zbuf').value = 80; $('#f_zpre').value = 40; }
+  if ($('#f_bufsel').value !== 'custom') syncBufSel();
   updateMetaSummaries();
 });
 
@@ -6090,11 +6138,13 @@ $('#f_direct_bitrate')?.addEventListener('change', () => {
   const el = $('#f_bitrate');
   if (el) el.value = $('#f_direct_bitrate').value;
   updateCuPreview();
+  updateMetaSummaries();
 });
 $('#f_direct_prot')?.addEventListener('change', () => {
   const el = $('#f_prot');
   if (el) el.value = $('#f_direct_prot').value;
   updateCuPreview();
+  updateMetaSummaries();
 });
 
 $('#f_codec')?.addEventListener('change', () => {
@@ -6742,8 +6792,9 @@ $('#svcForm').addEventListener('submit', async (e) => {
       return;
     }
   }
-  if (payload.input.mode === 'EDI' && payload.input.zmqPrebuffering > payload.input.zmqBuffer) {
-    showServiceError('EDI input: the prebuffer cannot be bigger than the buffer (it freezes odr-dabmux). Suggested: 40 / 20.');
+  // EDI: freezes odr-dabmux; ZMQ: frames dropped, longer silence at start, nothing gained
+  if (payload.input.zmqPrebuffering > payload.input.zmqBuffer) {
+    showServiceError('The prebuffer cannot be bigger than the buffer. Suggested: 40 / 20 for a direct input, 80 / 40 for a web stream.');
     return;
   }
   // Sound card: one ALSA device can be opened by one encoder only; its backup is a web stream

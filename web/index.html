@@ -624,7 +624,7 @@
             </div>
           </div>
           <div class="meta-card" data-fold="coding">
-            <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Encoding <span class="meta-fold-sum" id="metaSumCoding"></span></div>
+            <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Encoding <span class="coding-direct hidden" id="codingDirectNote" title="ZMQ / EDI direct input: the audio arrives already encoded. Bitrate and protection are in the Audio source tab.">These settings come from the external encoder</span><span class="meta-fold-sum" id="metaSumCoding"></span></div>
             <div class="grid3">
               <label>
                 <span>Bitrate (kbps)</span>
@@ -819,11 +819,24 @@
             <div class="meta-card-title" role="button" tabindex="0" aria-expanded="true">Advanced buffers <span class="meta-fold-sum" id="metaSumAdv"></span></div>
             <p class="meta-help">Leave the defaults unless audio drops out: ZMQ buffers are in AAC frames (24 ms) — a stream that pauses then catches up needs a bigger ZMQ buffer (80 ≈ 1.9 s). The encoder buffer is the VLC network cache: VLC mode only, no effect in GStreamer. The anti-dropout buffer keeps a few seconds of the web stream in advance so short drops of the stream are not heard.</p>
             <div class="grid3">
-              <label>
+              <!-- the two values below are what is saved; the menu fills them, "Custom" shows them -->
+              <label title="Buffer / prebuffer of the multiplex input, in frames of 24 ms: it starts once the prebuffer is full, and drops what is above the buffer. Also used by an EDI input.">
+                <span>Buffer / prebuffer</span>
+                <select id="f_bufsel">
+                  <option translate="no" value="40/20">40 / 20 (≈ 1.0 s)</option>
+                  <option translate="no" value="60/30">60 / 30 (≈ 1.4 s)</option>
+                  <option translate="no" value="80/40">80 / 40 (≈ 1.9 s)</option>
+                  <option translate="no" value="120/60">120 / 60 (≈ 2.9 s)</option>
+                  <option translate="no" value="160/80">160 / 80 (≈ 3.8 s)</option>
+                  <option translate="no" value="240/120">240 / 120 (≈ 5.8 s)</option>
+                  <option value="custom">Custom…</option>
+                </select>
+              </label>
+              <label data-buf-custom hidden>
                 <span>ZMQ buffer</span>
                 <input id="f_zbuf" type="number" min="1" max="4000" />
               </label>
-              <label>
+              <label data-buf-custom hidden>
                 <span>ZMQ prebuffer</span>
                 <input id="f_zpre" type="number" min="0" max="4000" />
               </label>
