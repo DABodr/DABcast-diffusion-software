@@ -577,6 +577,7 @@
   function alarms() {
     const out = sysAlarms();
     if (!STATE.muxRunning) return bySeverity(out);
+    if (STATE.muxFrozen) out.unshift({ sys: 'mux', name: 'Multiplex', cls: 'err', text: 'Frozen: nothing goes on air — Stop, then Start' });
     for (const s of STATE.preset.services || []) {
       if (s.enabled === false) continue;
       const rt = s.runtime || {}, st = String(rt.status || '').toUpperCase();
@@ -633,6 +634,8 @@
     [/cover \(web\) download failed/, 'warn', 'Cover (web): download failed'],
     [/cover \(push\) download failed/, 'warn', 'Cover (push): download failed'],
     [/cover (\(JSON\) )?download failed/, 'warn', 'Cover (JSON): download failed'],
+    [/^odr-dabmux is frozen/, 'err', 'Multiplexer frozen: every service off air'],
+    [/^odr-dabmux sends frames again/, 'ok', 'Multiplexer working again'],
     [/START SEQUENCE/, 'ok', 'Multiplex started'],
     [/STOP SEQUENCE/, 'info', 'Multiplex stopped'],
     [/^WebUI on /, 'info', 'DABcast started'],
