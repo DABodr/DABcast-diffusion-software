@@ -166,8 +166,11 @@ export function buildMuxConfig({ settings, preset }) {
       lines.push('        inputproto edi');
       lines.push(svc.input?.ediTransport === 'tcp' ? `        inputuri "tcp://0.0.0.0:${port}"` : `        inputuri "udp://:${port}"`);
       lines.push('        buffer-management prebuffering');
-      lines.push(`        buffer ${svc.input.zmqBuffer ?? 40}`);
-      lines.push(`        prebuffering ${svc.input.zmqPrebuffering ?? 20}`);
+      // prebuffering > buffer: odr-dabmux (5.1.0, Edi::readFrame) computes a negative number of frames to drop
+      // and loops for ever: whole multiplex frozen, process alive at 100 % CPU. Such settings get twice the prebuffer.
+      const pre = Number(svc.input.zmqPrebuffering ?? 20), buf = Number(svc.input.zmqBuffer ?? 40);
+      lines.push(`        buffer ${pre > buf ? pre * 2 : buf}`);
+      lines.push(`        prebuffering ${pre}`);
     } else {
       // Default: ZMQ from local odr-audioenc (GSTREAMER / VLC modes)
       lines.push('        inputproto "zmq"');

@@ -114,6 +114,18 @@ describe('buildMuxConfig', () => {
     assert.ok(!mux.includes('127.0.0.1'));
   });
 
+  it('EDI direct mode: never a prebuffer bigger than the buffer (odr-dabmux loops for ever)', () => {
+    const lines = (zmqBuffer, zmqPrebuffering) => {
+      const cfg = makeConfig();
+      Object.assign(cfg.preset.services[0].input, { mode: 'EDI', zmqBuffer, zmqPrebuffering });
+      return buildMuxConfig(cfg).match(/^ +(?:buffer|prebuffering) \d+$/gm).slice(0, 2).map((l) => Number(l.trim().split(' ')[1]));
+    };
+    assert.deepEqual(lines(20, 40), [80, 40]);
+    assert.deepEqual(lines(undefined, 60), [120, 60]);
+    assert.deepEqual(lines(40, 40), [40, 40]);
+    assert.deepEqual(lines(80, 40), [80, 40]);
+  });
+
   it('EDI direct mode: inputproto edi, udp://, buffer-management', () => {
     const cfg = makeConfig();
     cfg.preset.services[0].input.mode = 'EDI';
