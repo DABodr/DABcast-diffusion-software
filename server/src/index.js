@@ -24,7 +24,9 @@ import { MuxAlive, MUX_ALIVE_CHECK_MS } from './muxAlive.js';
 import { OdrProcessManager } from './odr/processManager.js';
 import { AppState } from './appState.js';
 import { queryDabmux, normalizeValues } from './odr/dabmuxStats.js';
-import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder } from './slideImage.js';
+import { convertToSlide as convertSlideImage, removeBlackBands, imageCoder, slideVersion } from './slideImage.js';
+import { gzipStatic } from './gzipStatic.js';
+import { autoLogoInfo, markAutoLogo } from './autoLogo.js';
 import { lookupCover, splitArtistTitle } from './coverLookup.js';
 import { normalizeReportSettings, reportDue, periodStart, readEvents, buildReport, splitReport, REPORT_FREQUENCIES, eventLinesSince } from './alertReport.js';
 import { pickLocalIp, plainIp } from './utils/netAddr.js';
@@ -150,11 +152,12 @@ function issueSession(req, res, { remember = false } = {}) {
 }
 
 // Public login assets. The main application and every sensitive asset remain protected.
+const gzipWeb = gzipStatic(webDir);
 for (const filename of ['login.html', 'login.css', 'login.js', 'i18n.js', 'logodab.png', 'favicon.png']) {
-  app.get(`/${filename}`, (req, res) => res.sendFile(path.resolve(webDir, filename), { headers: { 'Cache-Control': 'no-cache' } }));
+  app.get(`/${filename}`, gzipWeb, (req, res) => res.sendFile(path.resolve(webDir, filename), { headers: { 'Cache-Control': 'no-cache' } }));
 }
 // Interface dictionaries (web/i18n-<code>.js, one per language): public too, the login page is translated.
-app.get(/^\/i18n-([a-z]{2})\.js$/, (req, res, next) => {
+app.get(/^\/i18n-([a-z]{2})\.js$/, gzipWeb, (req, res, next) => {
   const file = path.resolve(webDir, `i18n-${req.params[0]}.js`);
   if (!fs.existsSync(file)) return next();
   res.sendFile(file, { headers: { 'Cache-Control': 'no-cache' } });
@@ -507,6 +510,7 @@ alertServiceName = (id) => (state.preset?.services || []).find((s) => s.id === i
 // static web
 // no-cache: the browser checks its copy at each load (ETag, 304 when unchanged) — after an update the
 // new app.js / style.css are used instead of the cached ones
+app.use(gzipWeb);
 app.use('/', express.static(webDir, { setHeaders: (res) => res.setHeader('Cache-Control', 'no-cache') }));
 // /data: only the pictures of the services (data/mot/…/*.jpg|png|webp). settings.json (password hash),
 // logs, presets and runtime files are not served (security review; the web UI uses /api/mot).
@@ -2881,6 +2885,33 @@ app.delete('/api/mot/:svcId/logo', (req, res) => {
   }
 });
 
+// Generated logo (station name on a colour, drawn by the page as a 320x240 JPEG): autoLogo.js.
+// A logo of the station is replaced only with replace: true (button of the service form, after a question).
+app.get('/api/mot/:svcId/auto-logo', (req, res) => {
+  res.json(autoLogoInfo(path.resolve(dataDir, 'mot', String(req.params.svcId).toUpperCase())));
+});
+app.post('/api/mot/:svcId/auto-logo', (req, res) => {
+  const motDir = path.resolve(dataDir, 'mot', String(req.params.svcId).toUpperCase());
+  const raw = path.join(motDir, `.auto_${process.pid}.jpg`);
+  try {
+    const m = /^data:image\/jpeg;base64,(.+)$/.exec(String(req.body?.dataUrl || ''));
+    if (!m) return res.status(400).json({ error: 'Invalid dataUrl' });
+    const now = autoLogoInfo(motDir);
+    if (now.logo && !now.auto && req.body.replace !== true) return res.status(409).json({ error: 'This service already has a logo' });
+    ensureDir(path.join(motDir, 'slide'));
+    fs.writeFileSync(raw, Buffer.from(m[1], 'base64'));
+    if (imageCoder(raw) !== 'JPEG') return res.status(400).json({ error: 'Not a JPEG / PNG / GIF / WebP picture' });
+    fs.renameSync(raw, path.join(motDir, 'slide', 'logo.jpg'));
+    markAutoLogo(motDir, { ps8: req.body.ps8, color: req.body.color });
+    logger.line('upload', `${path.basename(motDir)}: logo generated from the station name`);
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: String(e.message || e) });
+  } finally {
+    try { fs.unlinkSync(raw); } catch { /* moved */ }
+  }
+});
+
 // Upload additional logos (logo_1.jpg, logo_2.jpg...) with 320x240 conversion
 app.post('/api/mot/:svcId/upload-logo', (req, res) => {
   try {
@@ -2931,8 +2962,12 @@ app.post('/api/mot/:svcId/upload-logo', (req, res) => {
       // Clean up temp file
       try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
 
-      logger.line('upload', `${svcId}: logo_${nextNum}.jpg saved (320x240)`);
-      res.json({ ok: true, filename: `logo_${nextNum}.jpg` });
+      // first real logo: it takes the place of the generated one instead of turning with it
+      const saved = autoLogoInfo(path.dirname(dir)).auto ? 'logo.jpg' : `logo_${nextNum}.jpg`;
+      if (saved === 'logo.jpg') fs.renameSync(finalPath, path.resolve(dir, saved));
+
+      logger.line('upload', `${svcId}: ${saved} saved (320x240)`);
+      res.json({ ok: true, filename: saved });
     } catch (err) {
       // Clean up temp file on error
       try { fs.unlinkSync(tmpPath); } catch { /* ignore */ }
@@ -2992,6 +3027,12 @@ app.get('/api/mot/:svcId/slide/:filename', (req, res) => {
     if (!/\.(jpe?g|png|webp)$/i.test(filename)) return res.status(400).end();
     const file = path.resolve(dataDir, 'mot', svcId, 'slide', filename);
     if (!fs.existsSync(file)) return res.status(404).end();
+    // ?ver= (runtime.airSlideVersions): the browser keeps the picture as long as it is this version. Another
+    // version on disk (cover replaced meanwhile): sent, but never kept under that address
+    if (req.query.ver) {
+      const same = req.query.ver === slideVersion(fs.statSync(file));
+      return res.sendFile(file, { cacheControl: false, headers: { 'Cache-Control': same ? 'private, max-age=604800, immutable' : 'no-store' } });
+    }
     res.sendFile(file);
   } catch (e) {
     res.status(500).json({ error: String(e.message || e) });

@@ -1325,7 +1325,7 @@ function render() {
     // ON AIR: thumbnails show what odr-padenc really sends (runtime.airSlides: the cover alone, or a
     // logo during its turn, or the logos), not every image of slide/
     const airFiles = STATE.muxRunning && Array.isArray(svc.runtime?.airSlides) && svc.runtime.airSlides.length ? svc.runtime.airSlides : null;
-    const trackKey = `${dlsPreview || ''}${airFiles ? `|${airFiles.join(',')}` : ''}`;
+    const trackKey = `${dlsPreview || ''}${airFiles ? `|${airFiles.map((f) => f + (svc.runtime.airSlideVersions?.[f] || '')).join(',')}` : ''}`;
     const svcKey = encodeURIComponent(svc.pad?.fifoName || svc.id);
     const backupUri = svc.input?.backupUri || '';
     const isDirectInput = ['ZMQ', 'EDI'].includes(String(svc.input?.mode || '').toUpperCase());
@@ -1596,6 +1596,9 @@ async function _refreshSlideList(svcId, svcKey, trackKey, force = false, airFile
   if (!force && rot && rot.key === trackKey) return; // already up-to-date
   try {
     let files = airFiles ? [...airFiles] : await api(`/api/mot/${svcKey}/slides`);
+    // ON AIR the list is already known: let render() put a new row in the page first, else _showSlide() did not
+    // find it and the thumbnail only came with the next 5 s rotation (at each page load)
+    if (airFiles) await null;
     if (!Array.isArray(files)) return;
     // Not on air (mux stopped or service OFF): logos only — the last track cover stays in slide/
     // after a stop but is not sent any more
@@ -1615,7 +1618,7 @@ async function _forceRefreshSlides(svcId) {
   const svcKey = encodeURIComponent(svc.pad?.fifoName || svc.id);
   const dlsPreview = svc.runtime?.currentDls || (svc.metadata?.defaultDlsAllowed !== false ? (svc.metadata?.defaultDls || '') : '');
   const airFiles = STATE.muxRunning && Array.isArray(svc.runtime?.airSlides) && svc.runtime.airSlides.length ? svc.runtime.airSlides : null;
-  const trackKey = `${dlsPreview || ''}${airFiles ? `|${airFiles.join(',')}` : ''}`;
+  const trackKey = `${dlsPreview || ''}${airFiles ? `|${airFiles.map((f) => f + (svc.runtime.airSlideVersions?.[f] || '')).join(',')}` : ''}`;
   await _refreshSlideList(svcId, svcKey, trackKey, true, airFiles);
 }
 
@@ -1636,8 +1639,11 @@ function _showSlide(svcId) {
     return;
   }
   const file = rot.files[rot.index % rot.files.length];
-  // Add timestamp for cache-busting (especially important for single-slide services where cover updates)
-  const url = `/api/mot/${rot.svcKey}/slide/${encodeURIComponent(file)}?v=${encodeURIComponent(rot.key)}&t=${Date.now()}`;
+  // ON AIR: address with the version of the picture (new cover = new version), kept by the browser and not asked
+  // for again while it is the same. Version unknown: timestamp, as before.
+  const ver = STATE?.muxRunning && dsvc?.runtime?.airSlideVersions?.[file];
+  const url = `/api/mot/${rot.svcKey}/slide/${encodeURIComponent(file)}?${ver ? `ver=${encodeURIComponent(ver)}` : `v=${encodeURIComponent(rot.key)}&t=${Date.now()}`}`;
+  if (ver && img.getAttribute('src') === url && img.style.display !== 'none') return;
   const tmp = new Image();
   tmp.onload = () => {
     img.src = url; img.style.display = '';
@@ -6339,6 +6345,95 @@ async function updateOtherLogos() {
   el.title = n ? 'Clear removes only the main logo: the other logos stay in the slideshow (on air). Delete them in Manage logos.' : '';
 }
 
+// ── Generated logo: station name (PS8) in white on a colour taken from the PI, drawn here (no font needed on the
+// server) and saved as the service logo (server: autoLogo.js). Colours dark enough for white text (contrast ≥ 4.5).
+const AUTO_LOGO_COLORS = ['#1d4ed8', '#b91c1c', '#15803d', '#7e22ce', '#b45309', '#0f766e', '#be185d', '#4338ca', '#4d7c0f', '#0369a1', '#c2410c', '#86198f', '#475569'];
+const logoKeyOf = (svc) => encodeURIComponent(String(svc.pad?.fifoName || svc.identity?.ps8 || svc.id));
+// End of the background gradient: darker, hue turned towards purple (never brown: reds and oranges turn the other way)
+function autoLogoShade(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b), l = max - d / 2;
+  const h = 60 * (max === r ? ((g - b) / d) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4);
+  const warm = h < 60 || h > 300;
+  return `hsl(${Math.round(h + (warm ? -25 : 28) + 360) % 360}, ${Math.round(d / (1 - Math.abs(2 * l - 1)) * 80)}%, ${Math.round(l * 70)}%)`;
+}
+function drawAutoLogo(name, color) {
+  const c = document.createElement('canvas');
+  c.width = 320; c.height = 240;
+  const x = c.getContext('2d');
+  // soft background: the colour fading to a darker neighbour, light from the top left, radio waves from a corner
+  const g = x.createLinearGradient(0, 0, 320, 240);
+  g.addColorStop(0, color);
+  g.addColorStop(1, autoLogoShade(color));
+  x.fillStyle = g;
+  x.fillRect(0, 0, 320, 240);
+  const light = x.createRadialGradient(60, 20, 0, 60, 20, 230);
+  light.addColorStop(0, 'rgba(255,255,255,0.08)');
+  light.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = light;
+  x.fillRect(0, 0, 320, 240);
+  x.lineWidth = 16;
+  for (let i = 1; i <= 5; i++) {
+    x.strokeStyle = `rgba(255,255,255,${0.085 - 0.011 * i})`;
+    x.beginPath();
+    x.arc(320, 240, i * 48, 0, 2 * Math.PI);
+    x.stroke();
+  }
+  const font = (px) => `bold ${px}px "Helvetica Neue", Arial, "Liberation Sans", "DejaVu Sans", sans-serif`;
+  // one line, or two when the name has a space and gets bigger letters that way
+  const fit = (lines) => {
+    let px = lines.length > 1 ? 80 : 92;
+    for (; px > 20; px -= 2) { x.font = font(px); if (Math.max(...lines.map((l) => x.measureText(l).width)) <= 264) break; }
+    return { lines, px };
+  };
+  const cut = name.lastIndexOf(' ');
+  const one = fit([name]), two = cut > 0 ? fit([name.slice(0, cut).trim(), name.slice(cut + 1)]) : null;
+  const { lines, px } = two && two.px > one.px ? two : one;
+  x.font = font(px);
+  x.fillStyle = '#fff';
+  x.shadowColor = 'rgba(0,0,0,0.28)';
+  x.shadowBlur = 10;
+  x.shadowOffsetY = 2;
+  x.textAlign = 'center';
+  x.textBaseline = 'alphabetic';
+  // centred on the letters really drawn (accents, descenders)
+  const step = px * 1.08, m = lines.map((l) => x.measureText(l));
+  const top = -m[0].actualBoundingBoxAscent, bottom = (lines.length - 1) * step + m[m.length - 1].actualBoundingBoxDescent;
+  lines.forEach((l, k) => x.fillText(l, 160, 120 - (top + bottom) / 2 + k * step));
+  return c.toDataURL('image/jpeg', 0.82);   // 5-9 kB: sent in a few seconds
+}
+// when: 'missing' = only a service without logo, 'renamed' = only a generated logo showing another name,
+// 'button' = asked by the user (generated logo already there: next colour)
+async function makeAutoLogo(svc, when) {
+  const name = String(svc?.identity?.ps8 || '').trim();
+  if (!name || (when !== 'button' && plDirect(svc))) return false;   // ZMQ / EDI direct: slides come from the external encoder
+  const url = `/api/mot/${logoKeyOf(svc)}/auto-logo`;
+  const now = await api(url);
+  if (when === 'missing' && now.logo) return false;
+  if (when === 'renamed' && (!now.auto || now.ps8 === name)) return false;
+  if (when === 'button' && now.logo && !now.auto && !confirm('Replace the main logo of this service with a generated one?')) return false;
+  const n = AUTO_LOGO_COLORS.length;
+  const color = now.auto ? (now.color + (when === 'button' ? 1 : 0)) % n : (parseInt(String(svc.identity?.pi || svc.id).replace(/^0x/i, ''), 16) || 0) % n;
+  await api(url, { method: 'POST', body: JSON.stringify({ dataUrl: drawAutoLogo(name, AUTO_LOGO_COLORS[color]), ps8: name, color, replace: when === 'button' }) });
+  return true;
+}
+// After a save: never fails it (the service is saved, its logo can be made with the button)
+async function autoLogoAfterSave(svc, when) {
+  try { if (svc && await makeAutoLogo(svc, when)) await _forceRefreshSlides(svc.id); } catch (e) { console.warn('generated logo:', e); }
+}
+async function autoLogoButton() {
+  const svc = editingId ? STATE?.preset?.services?.find((s) => s.id === editingId) : null;
+  if (!svc) return alert('Save the service first: a logo with its name is then made by itself.');
+  if (!await makeAutoLogo(svc, 'button')) return;
+  const img = $('#slsImg');
+  img.src = `/api/mot/${logoKeyOf(svc)}/logo?ts=${Date.now()}`;
+  img.style.display = 'block';
+  $('#slsImgWrap')?.classList.remove('no-logo');
+  dropLogoUrl();
+  updateOtherLogos();
+  await _forceRefreshSlides(svc.id);
+}
+
 async function clearLogo() {
   if (!editingId) return;
   const key = (STATE.preset.services.find((s) => s.id === editingId)?.pad?.fifoName ||
@@ -6363,6 +6458,7 @@ function dropLogoUrl() {
 }
 
 
+$('#btnAutoLogo').addEventListener('click', () => autoLogoButton().catch((e) => alert(e.message || String(e))));
 $('#btnClearLogo').addEventListener('click', () => clearLogo().catch((e) => alert(e.message || String(e))));
 $('#btnManageLogos')?.addEventListener('click', () => {
   if (editingId) {
@@ -6866,6 +6962,7 @@ $('#svcForm').addEventListener('submit', async (e) => {
     if (choice === 'later') payload.deferMux = true;
   }
   const restartNow = needMuxRestart && !payload.deferMux;
+  const wasEdit = Boolean(editingId);
 
   try {
     if (restartNow) {
@@ -6900,6 +6997,13 @@ $('#svcForm').addEventListener('submit', async (e) => {
     }
     dlg.close();
     await refresh();
+    // new service without a picture address: logo made from its name; renamed: a generated logo follows the name
+    const pi = String(payload.identity?.pi || '').replace(/^0x/i, '').toUpperCase();
+    const savedSvc = STATE?.preset?.services?.find((s) => String(s.identity?.pi || '').replace(/^0x/i, '').toUpperCase() === pi);
+    if (savedSvc && (wasEdit || !savedSvc.metadata?.slsUrl)) {
+      const name = payload.identity?.ps8 || savedSvc.identity?.ps8;   // may still wait for a restart in the preset
+      await autoLogoAfterSave({ ...savedSvc, identity: { ...savedSvc.identity, ps8: name } }, wasEdit ? 'renamed' : 'missing');
+    }
   } catch (err) {
     alert(err.message || String(err));
   }

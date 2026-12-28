@@ -122,6 +122,9 @@ describe('on-air slides (cover has priority over the logos)', () => {
     state._syncAirSlides(svc);
     assert.deepEqual(air(), ['cover.jpg']);
     assert.deepEqual(state.serviceRuntime.get(svc.id).airSlides, ['cover.jpg']);
+    const vers = state.serviceRuntime.get(svc.id).airSlideVersions;   // page thumbnails: same version as on air
+    assert.deepEqual(Object.keys(vers), ['cover.jpg']);
+    assert.ok(fs.readdirSync(airDir).includes(`cover__v${vers['cover.jpg']}.jpg`));
   });
 
   it('a new cover (next track) replaces the on-air copy, under a NEW file name', () => {

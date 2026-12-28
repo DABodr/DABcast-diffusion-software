@@ -11,8 +11,12 @@ export function isHlsStream(uri) {
   if (!isHttpStream(uri)) return false;
   try { return /\.m3u8$/i.test(new URL(uri).pathname); } catch { return false; }
 }
+// -probesize: a segment may hold a data track ffmpeg cannot identify (Apple ID3 timestamps, streamABC): with the
+// default 5 MB it kept reading for minutes before the first audio. 100 kB is enough for the audio track.
+export const HLS_PROBE_BYTES = 100000;
 const HLS_SCRIPT = 'url="$1"; ch="$2"; rate="$3"; shift 3; '
-  + 'ffmpeg -nostdin -hide_banner -loglevel error -re -i "$url" -vn -ac "$ch" -ar "$rate" -f s16le - | odr-audioenc "$@"';
+  + 'ffmpeg -nostdin -hide_banner -loglevel error -re -probesize ' + HLS_PROBE_BYTES
+  + ' -i "$url" -vn -ac "$ch" -ar "$rate" -f s16le - | odr-audioenc "$@"';
 const hlsCommand = (uri, args, channels, rate) => ({
   bin: '/bin/sh',
   args: ['-c', HLS_SCRIPT, 'odr-audioenc-hls', uri, String(channels), String(rate), '-i', '-', '-f', 'raw', ...args],

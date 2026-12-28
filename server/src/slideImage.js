@@ -15,6 +15,8 @@ import path from 'node:path';
 
 export const SLIDE_W = 320;
 export const SLIDE_H = 240;
+// Version of a slide file (on-air file names, addresses of the page's thumbnails): changes with the picture
+export const slideVersion = (st) => `${Math.round(st.mtimeMs).toString(36)}${st.size.toString(36)}`;
 
 // Input formats, recognised from the first bytes of the file and given explicitly to ImageMagick
 // ("JPEG:file[0]"). Otherwise ImageMagick guesses the format from the content and also reads script
