@@ -510,12 +510,12 @@ function syncDriftWithBuffer() {
 
 const srcIsDirect = () => ['ZMQ', 'EDI'].includes($('#f_src')?.value);
 // Encoding card: a ZMQ / EDI direct input arrives already encoded, codec / sample rate / channels / PAD do nothing
-// (values kept). Bitrate and protection are shown in the Audio source tab only (f_direct_*, same values);
-// slideshow stays: it is written into the .mux.
+// (values kept). Bitrate and protection are shown in the Audio source tab only (f_direct_*, same values).
+// Slideshow greyed too: its saved value is still written into the .mux (announcement only, the pictures come from the encoder).
 function syncCodingDirect() {
   const direct = srcIsDirect();
   $('#codingDirectNote')?.classList.toggle('hidden', !direct);
-  for (const id of ['f_codec', 'f_sr', 'f_padsize']) { const el = document.getElementById(id); if (el) el.disabled = direct; }
+  for (const id of ['f_codec', 'f_sr', 'f_padsize', 'f_slideshow']) { const el = document.getElementById(id); if (el) el.disabled = direct; }
   $('#f_ch').disabled = direct || $('#f_codec').value === 'HE-AAC v2 (PS)';
   for (const [id, directId] of [['f_bitrate', 'f_direct_bitrate'], ['f_prot', 'f_direct_prot']]) {
     document.getElementById(id).closest('label').classList.toggle('hidden', direct);
@@ -523,6 +523,7 @@ function syncCodingDirect() {
   }
   updateLowRateNote();
   updatePadHelp();
+  applyMetaFold();
 }
 function updateSourceVisibility() {
   syncCodingDirect();
@@ -3535,7 +3536,7 @@ function updateMetaSummaries() {
   const eep = (editingId && STATE?.preset?.services?.find((x) => x.id === editingId)?.dab?.eepMode) || 'A';
   if ($('#metaSumCoding')) $('#metaSumCoding').textContent = [`${$('#f_bitrate')?.value || '—'} kbps`,
     srcIsDirect() ? '' : ($('#f_codec')?.selectedOptions?.[0]?.textContent || '').replace(/\s*\(.*\)\s*$/, ''), `EEP-${$('#f_prot')?.value || '—'}${eep}`,
-    srcIsDirect() ? '' : `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
+    srcIsDirect() ? `${$('#f_cu')?.value || '—'} CU` : `PAD ${$('#f_padsize')?.value || '—'}`].filter(Boolean).join(' · ');
   const ret = Number($('#f_return')?.value || 0);
   if ($('#metaSumFail')) $('#metaSumFail').textContent = $('#f_switch')?.value === '0' ? 'no automatic switch'
     : `switch to backup · ${ret > 0 ? `back to main after ${ret} s` : 'no automatic return'}`;
@@ -3546,13 +3547,16 @@ function updateMetaSummaries() {
 function applyMetaFold() {
   const st = metaFoldState();
   document.querySelectorAll('.meta-card[data-fold]').forEach((card) => {
-    const folded = Boolean(st[card.dataset.fold]);
+    const locked = card.dataset.fold === 'coding' && srcIsDirect();   // ZMQ / EDI direct: nothing to set there, stays folded
+    const folded = locked || Boolean(st[card.dataset.fold]);
+    card.classList.toggle('fold-locked', locked);
     card.classList.toggle('folded', folded);
     card.querySelector('.meta-card-title')?.setAttribute('aria-expanded', folded ? 'false' : 'true');
   });
   updateMetaSummaries();
 }
 function toggleMetaFold(card) {
+  if (card.classList.contains('fold-locked')) return;
   const st = metaFoldState();
   st[card.dataset.fold] = !card.classList.contains('folded');
   try { localStorage.setItem('dabcast.metaFold', JSON.stringify(st)); } catch { /* ignore */ }
@@ -6129,11 +6133,13 @@ $('#f_direct_bitrate')?.addEventListener('change', () => {
   const el = $('#f_bitrate');
   if (el) el.value = $('#f_direct_bitrate').value;
   updateCuPreview();
+  updateMetaSummaries();
 });
 $('#f_direct_prot')?.addEventListener('change', () => {
   const el = $('#f_prot');
   if (el) el.value = $('#f_direct_prot').value;
   updateCuPreview();
+  updateMetaSummaries();
 });
 
 $('#f_codec')?.addEventListener('change', () => {

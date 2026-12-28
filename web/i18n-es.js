@@ -1612,7 +1612,7 @@ DABCAST_I18N.start({
   "Name \"{0}\" is already used by service {1}: choose another name.": "El nombre «{0}» ya lo usa el servicio {1}: elija otro nombre.",
   "The prebuffer cannot be bigger than the buffer. Suggested: 40 / 20 for a direct input, 80 / 40 for a web stream.": "El prebúfer no puede ser mayor que el búfer. Sugerido: 40 / 20 para una entrada directa, 80 / 40 para un stream web.",
   "Buffer / prebuffer": "Búfer / prebúfer",
-  "Codec, sample rate, channels and PAD are set in the external encoder": "Códec, frecuencia, canales y PAD: se ajustan en el codificador externo",
+  "These settings come from the external encoder": "Estos ajustes vienen del codificador externo",
   "ZMQ / EDI direct input: the audio arrives already encoded. Bitrate and protection are in the Audio source tab.": "Entrada directa ZMQ / EDI: el audio llega ya codificado. La tasa de bits y la protección están en la pestaña «Fuente de audio».",
   "Custom…": "Personalizado…",
   "Buffer / prebuffer of the multiplex input, in frames of 24 ms: it starts once the prebuffer is full, and drops what is above the buffer. Also used by an EDI input.": "Búfer / prebúfer de la entrada del múltiplex, en tramas de 24 ms: arranca cuando el prebúfer está lleno y descarta lo que supera el búfer. También sirve para una entrada EDI.",
