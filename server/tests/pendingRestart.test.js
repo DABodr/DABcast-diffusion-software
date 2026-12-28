@@ -206,7 +206,7 @@ describe('upsertService (import) — ON AIR', () => {
   it('imports a new service OFF while ON AIR, even if the file says enabled', () => {
     state.muxRunning = true;
     const src = structuredClone(state.preset.services[0]);
-    src.id = 'FAE1'; src.identity.pi = 'FAE1'; src.identity.serviceIdHex = '0xFAE1'; src.enabled = true;
+    src.id = 'FAE1'; src.identity.pi = 'FAE1'; src.identity.ps8 = 'FAE1'; src.identity.ps16 = ''; src.identity.serviceIdHex = '0xFAE1'; src.enabled = true;
     const svc = state.upsertService(src);
     assert.equal(svc.enabled, false);
   });
@@ -221,7 +221,7 @@ describe('upsertService (import) — ON AIR', () => {
   it('keeps the enabled flag from the file when the mux is stopped', () => {
     state.muxRunning = false;
     const src = structuredClone(state.preset.services[0]);
-    src.id = 'FAE2'; src.identity.pi = 'FAE2'; src.identity.serviceIdHex = '0xFAE2'; src.enabled = true;
+    src.id = 'FAE2'; src.identity.pi = 'FAE2'; src.identity.ps8 = 'FAE2'; src.identity.ps16 = ''; src.identity.serviceIdHex = '0xFAE2'; src.enabled = true;
     assert.equal(state.upsertService(src).enabled, true);
   });
 });
@@ -283,7 +283,7 @@ describe('duplicate input ports', () => {
   it('an imported service whose port is taken gets a free port', () => {
     const { dir, state } = mk();
     const src = structuredClone(state.preset.services[0]);
-    src.id = 'FA01'; src.identity.pi = 'FA01'; src.identity.serviceIdHex = '0xFA01';
+    src.id = 'FA01'; src.identity.pi = 'FA01'; src.identity.ps8 = 'FA01'; src.identity.ps16 = ''; src.identity.serviceIdHex = '0xFA01';
     const svc = state.upsertService(src);
     assert.notEqual(svc.network.ediOutputTcp.port, state.preset.services[0].network.ediOutputTcp.port);
     assert.equal(new Set(ports(state)).size, state.preset.services.length);
@@ -293,7 +293,7 @@ describe('duplicate input ports', () => {
   it('an imported service keeps its port when it is free', () => {
     const { dir, state } = mk();
     const src = structuredClone(state.preset.services[0]);
-    src.id = 'FA02'; src.identity.pi = 'FA02'; src.identity.serviceIdHex = '0xFA02'; src.network.ediOutputTcp.port = 9444;
+    src.id = 'FA02'; src.identity.pi = 'FA02'; src.identity.ps8 = 'FA02'; src.identity.ps16 = ''; src.identity.serviceIdHex = '0xFA02'; src.network.ediOutputTcp.port = 9444;
     assert.equal(state.upsertService(src).network.ediOutputTcp.port, 9444);
     fs.rmSync(dir, { recursive: true, force: true });
   });
